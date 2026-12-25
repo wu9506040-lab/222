@@ -146,3 +146,37 @@ def test_cockpit_page1_remediation_truth_and_trace_alignment():
         assert abs(float(tr_rev["value"]) - round(float(m["revenue_forecast"]) / 10000.0, 1)) <= 0.01
         assert abs(float(tr_kr["value"]) - round(float(m["kitting_rate"]), 1)) <= 0.01
         assert abs(float(tr_otd["value"]) - round(float(m["otd_14d"]), 1)) <= 0.01
+
+
+def test_demand_page2_remediation_ssot_and_trace():
+    """验证第二页需求预测 7 项修复：FVA 单一真相源、事件工厂隔离、净缺口对齐、WP-04/05 净需求与 demand_total Trace 闭合。"""
+    from backend.app.services import consensus, forecasting, fva_audit
+
+    with connection.db_session() as conn:
+        # 1. FVA 同源一致（demand/overview 与 fva_audit 误差 <= 0.01）
+        dm_all = forecasting.get_demand_overview(conn, factory="all")
+        fva_all = fva_audit.get_fva_audit_report(conn, factory="all")["summary"]
+        assert abs(float(dm_all["kpis"]["fva"]) - float(fva_all["avg_fva_pp"])) <= 0.01
+        assert int(dm_all["kpis"]["fva_negative_skus"]) == int(fva_all["value_destroying_count"])
+
+        # 2. 事件工厂隔离：FS 待审事件 <= all，且 overview 与 scope 一致
+        dm_fs = forecasting.get_demand_overview(conn, factory="FS")
+        sc_fs = consensus.get_scope(conn, version=None, factory="FS", horizon_weeks=8)
+        assert dm_fs["kpis"]["pending_events"] == sc_fs["summary"]["pending_events"]
+        assert dm_fs["kpis"]["pending_events"] <= dm_all["kpis"]["pending_events"]
+
+        # 3. reconciliation_summary 含 net_gap_after_prebuild 与 prebuild_resolved_units
+        board = consensus.get_consensus_board(conn, version=None, factory="all", horizon_weeks=8)
+        rec = board["reconciliation_summary"]
+        assert "net_gap_after_prebuild" in rec and "prebuild_resolved_units" in rec
+
+        # 4. compute_net_requirements 携带 ss_source 与 qms_blocked
+        nr = consensus.compute_net_requirements(conn, version=None, factory="all")
+        assert nr["items"]
+        assert all("ss_source" in it and "qms_blocked" in it for it in nr["items"])
+
+        # 5. demand_total Trace 节点公式闭合 <= 0.01
+        tr_dt = calc_trace.resolve_trace(conn, ref="demand_total:all:main", factory="all")
+        assert tr_dt["node_type"] == "demand_total"
+        inp_sum = sum(float(i["value"]) for i in tr_dt["inputs"] if isinstance(i.get("value"), (int, float)))
+        assert abs(float(tr_dt["value"]) - inp_sum) <= 0.01

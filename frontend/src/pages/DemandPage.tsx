@@ -2,6 +2,7 @@ import { PlanVersionBar } from '../components/PlanVersionBar';
 import FvaAuditCard from '../components/FvaAuditCard';
 import ActiveFeaturesStrip from '../components/ActiveFeaturesStrip';
 import TraceNumber from '../components/TraceNumber';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from '../components/PlanBranchDiffModal';
 import { isAbortError } from '../api/client';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -152,6 +153,10 @@ export default function DemandPage() {
   const [promoName, setPromoName] = useState<string>('双旦多品联动大促');
   const [promoSim, setPromoSim] = useState<PromoSimResult | null>(null);
   const [promoBusy, setPromoBusy] = useState<boolean>(false);
+  const [promoSkuSearch, setPromoSkuSearch] = useState<string>('');
+  const [netReqOnlyPending, setNetReqOnlyPending] = useState<boolean>(true);
+  const [demandBranch, setDemandBranch] = useState<PlanBranchDiffRecord | null>(null);
+  const [branchBusy, setBranchBusy] = useState<boolean>(false);
   const urlIntentHandled = useRef(false);
 
   const activeVersion = meta?.enterprise.active_version || '';
@@ -1134,12 +1139,35 @@ export default function DemandPage() {
     setEventsOpen(true);
     setEventLoading(true);
     try {
-      const rows = await apiGet<Activity[]>('/demand/events', { status: '待审核' });
+      const rows = await apiGet<Activity[]>('/demand/events', { status: '待审核', factory });
       setEventRows(rows);
     } catch {
       setEventRows([]);
     } finally {
       setEventLoading(false);
+    }
+  }
+
+  async function openForecastBranchPreview(title: string, payload: Record<string, unknown>) {
+    setBranchBusy(true);
+    try {
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
+        kind: 'forecast_adjust',
+        title,
+        payload: { ...payload, factory },
+        precision: 'fast',
+        owner_role: currentUser?.role || '需求计划员',
+        actor: currentUser?.display_name || '需求计划员',
+      });
+      if (res?.branch) {
+        setDemandBranch(res.branch);
+      } else {
+        pushToast('ok', '已创建待确认分支，请前往决策中心审阅');
+      }
+    } catch (e) {
+      pushToast('err', `生成分支失败：${e instanceof Error ? e.message : '未知错误'}`);
+    } finally {
+      setBranchBusy(false);
     }
   }
 
@@ -1296,14 +1324,6 @@ export default function DemandPage() {
   return (
     <div className="v3-demand">
       <ActiveFeaturesStrip domain="demand_feature" onUpdated={() => refreshAll()} />
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, color: '#475569', marginBottom: 6 }}>
-        <TraceNumber traceRef={`demand_week:${selectedSkuId || 'all'}:main`}>
-          <span>🔍 {selectedSkuId || '全品'} 预测公式链</span>
-        </TraceNumber>
-        <TraceNumber traceRef={`forecast_factor:${selectedSkuId || 'all'}:main`}>
-          <span>🔍 因子贡献拆解</span>
-        </TraceNumber>
-      </div>
       <FvaAuditCard
         onInspectSku={(sid) => {
           const normalized = sid.replace(/^(?:spu|sku):/i, '');
@@ -1444,7 +1464,7 @@ export default function DemandPage() {
           <button className="btn btn-sm" disabled={pipelineBusy} onClick={() => void handleRunPipeline()}>
             {pipelineBusy ? '重算中…' : '智能重算（草稿态）'}
           </button>
-          <PlanVersionBar domain="demand" onChanged={() => window.location.reload()} />
+          <PlanVersionBar domain="demand" onChanged={() => refreshAll()} />
             <button className="btn btn-sm btn-primary" disabled={busy === 'publish'} onClick={() => void handlePublish()}>
             {busy === 'publish' ? '生成排产中…' : '一键生成/更新生产工单'}
           </button>
@@ -1485,7 +1505,15 @@ export default function DemandPage() {
             footer: '点击下方「模型与算法配置 ⚙」可人工切换模型或调整清洗开关',
           }}
         >
-          <span>{isCustomDateRange ? `区间内 ${activeFutureN} 周预测总额` : `未来 ${activeFutureN} 周预测总额`}</span><strong>{fmtNum(metric === 'amount' ? total8AmountWan : total8, metric === 'amount' ? 1 : 0)} {metric === 'amount' ? '万元' : _uom}</strong>
+          <span>{isCustomDateRange ? `区间内 ${activeFutureN} 周预测总额` : `未来 ${activeFutureN} 周预测总额`}</span>
+          <strong>
+            <TraceNumber
+              traceRef={isSkuScope && selectedSkuId ? `demand_week:${selectedSkuId}:main` : 'demand_total:all:main'}
+              title="点击查看与当前范围 100% 同源的白盒预测公式链"
+            >
+              {fmtNum(metric === 'amount' ? total8AmountWan : total8, metric === 'amount' ? 1 : 0)} {metric === 'amount' ? '万元' : _uom}
+            </TraceNumber>
+          </strong>
         </RichHoverCard>
         <RichHoverCard
           as="div"
@@ -1533,7 +1561,7 @@ export default function DemandPage() {
             ],
           }}
         >
-          <span>事件与共识贡献 (<TermTip term="FVA" label="FVA" />)</span><strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pt` : '待核验'}</strong>
+          <span>事件与共识贡献 (<TermTip term="FVA" label="FVA" />)</span><strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pp` : '待核验'}</strong>
         </RichHoverCard>
         <button type="button" className="v3-scope-item is-action" onClick={() => void openEvents()}>
           <span>待确认商业活动</span><strong>{scopePending} 条 <i>→</i></strong>
@@ -2034,10 +2062,20 @@ export default function DemandPage() {
                   <span>可排产出（前2周APS实排 / 3–8周产能估算）</span>
                   <strong className="tnum" data-recon="aps">{fmtNum(totalAps, 0)} {_uom}</strong>
                 </div>
-                <div className={`v3-recon-card ${totalGap < 0 ? 'is-neg' : 'is-ok'}`}>
-                  <span>产销缺口（实排 − 共识）<small style={{ display: 'block', fontWeight: 400, color: '#64748b', marginTop: 1 }}>含产能与齐套未排差</small></span>
-                  <strong className="tnum" data-recon="gap">{totalGap > 0 ? `+${fmtNum(totalGap, 0)}` : fmtNum(totalGap, 0)} {_uom}</strong>
-                  <small className="sub-text">= {fmtNum(totalAps, 0)} − {fmtNum(totalCons, 0)}；人工调整合计 {fmtSignedQty(totalManual)}</small>
+                <div className={`v3-recon-card ${(!isSkuScope && rec?.net_gap_after_prebuild != null ? rec.net_gap_after_prebuild > 0 : totalGap < 0) ? 'is-neg' : 'is-ok'}`}>
+                  <span>
+                    {!isSkuScope && rec?.net_gap_after_prebuild != null ? '备库后净缺口（与总览同源）' : '产销缺口（实排 − 共识）'}
+                  </span>
+                  <strong className="tnum" data-recon="gap">
+                    {!isSkuScope && rec?.net_gap_after_prebuild != null
+                      ? `${fmtNum(rec.net_gap_after_prebuild, 0)} ${_uom}`
+                      : `${totalGap > 0 ? `+${fmtNum(totalGap, 0)}` : fmtNum(totalGap, 0)} ${_uom}`}
+                  </strong>
+                  <small className="sub-text">
+                    {!isSkuScope && rec?.net_gap_after_prebuild != null
+                      ? `实排差 ${fmtNum(totalGap, 0)} · 已提前备库化解 ${fmtNum(rec.prebuild_resolved_units ?? 0, 0)} ${_uom}`
+                      : `= ${fmtNum(totalAps, 0)} − ${fmtNum(totalCons, 0)}；人工调整合计 ${fmtSignedQty(totalManual)}`}
+                  </small>
                 </div>
                 <div className={`v3-recon-card ${fulfillPct < 90 ? 'is-neg' : 'is-ok'}`}>
                   <span>预测满足率</span>
@@ -2067,6 +2105,14 @@ export default function DemandPage() {
                   data-bulk-apply-btn="1"
                 >
                   {busy === 'bulk' ? '调参中…' : '应用比例调整'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={branchBusy || archived}
+                  onClick={() => void openForecastBranchPreview(`批量预测调整试算（${scopedLabel} ${bulkPct >= 0 ? '+' : ''}${bulkPct}%）`, { scope_type: selectedNode?.level === 'category' ? 'category' : (isSkuScope ? 'sku' : 'all'), scope_value: isSkuScope ? selectedSkuId : (selectedNode?.level === 'category' ? selectedNode.label : ''), delta_pct: bulkPct })}
+                >
+                  {branchBusy ? '试算中…' : '生成分支试算影响'}
                 </button>
               </div>
             </div>
@@ -2465,6 +2511,9 @@ export default function DemandPage() {
                       <button type="button" className="btn btn-sm btn-soft" disabled={busy === `preview-${ws}`} onClick={() => void runConsensusPreview()} data-gov-preview-btn="1">
                         {busy === `preview-${ws}` ? '试算中…' : '① 试算草稿'}
                       </button>
+                      <button type="button" className="btn btn-sm btn-soft" disabled={branchBusy} onClick={() => void openForecastBranchPreview(`共识预测调整试算（${isSkuScope ? selectedSkuId : '集团'} · ${ws}）`, { sku_id: isSkuScope && selectedSkuId ? selectedSkuId : 'ALL', week_start: ws, consensus_qty: draftVal ?? currentQty, reason_code: reasonCode, reason_text: reasonText })}>
+                        生成分支试算影响
+                      </button>
                       <button type="button" className="btn btn-sm btn-primary" disabled={!pv || busy === `cell-${ws}`} onClick={() => void saveConsensusDraft(ws)} data-gov-save-btn="1">
                         {busy === `cell-${ws}` ? '保存中…' : '② 保存生效'}
                       </button>
@@ -2579,9 +2628,19 @@ export default function DemandPage() {
         {/* 可展开：按 SKU 待生产净需求明细（效期剔除 + WIP/在途 + MOQ/整锅批量成型 + 正式/弹性分层） */}
         {netReq && (
           <div className="v3-netreq-detail-wrap">
-            <div className="sub-text" style={{ marginBottom: 6 }}>
-              已按三仓效期允收门槛自动剔除临期库存 <strong>{fmtNum(netReq.total_excluded_near_expiry_qty ?? 0, 0)} {_uom}</strong>，
-              成型 <strong>{netReq.formal_mo_count ?? 0} 笔正式生产工单 (MO)</strong> 与 <strong>{netReq.planned_order_count ?? 0} 笔弹性计划订单</strong>（按「计划与排程规则」中 <TermTip term="MOQ" label="MOQ" />/整批倍数与工艺损耗放大）。
+            <div className="sub-text" style={{ marginBottom: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>
+                已剔除临期库存 <strong>{fmtNum(netReq.total_excluded_near_expiry_qty ?? 0, 0)} {_uom}</strong>，
+                成型 <strong>{netReq.formal_mo_count ?? 0} 笔正式工单 (MO)</strong> 与 <strong>{netReq.planned_order_count ?? 0} 笔弹性计划单</strong>（接通 WP-04 安全线与 WP-05 QMS 隔离）。
+              </span>
+              <div className="seg-group">
+                <button type="button" className={`seg-btn ${netReqOnlyPending ? 'active' : ''}`} onClick={() => setNetReqOnlyPending(true)}>
+                  仅看有缺口 ({netReq.pending_order_count})
+                </button>
+                <button type="button" className={`seg-btn ${!netReqOnlyPending ? 'active' : ''}`} onClick={() => setNetReqOnlyPending(false)}>
+                  全部 SKU ({netReq.items.length})
+                </button>
+              </div>
             </div>
             <table className="tbl v3-compact-tbl">
               <thead>
@@ -2599,14 +2658,14 @@ export default function DemandPage() {
                 </tr>
               </thead>
               <tbody>
-                {netReq.items.slice(0, 14).map((it) => {
+                {(netReqOnlyPending ? netReq.items.filter((x) => (x.planned_order_qty ?? x.net_qty) > 0) : netReq.items).map((it) => {
                   const effSs = skuSsOverrides[it.sku_id] ?? it.safety_stock_qty;
                   const wip = it.wip_and_transit_qty ?? 0;
                   const effNet = Math.max(0, Math.round(it.gross_qty - it.available_inv - wip + effSs));
                   const plannedQty = it.planned_order_qty ?? effNet;
                   const isFormal = (it.order_tier || '').includes('正式');
                   const atp = effectiveBoard.atp_feedback_by_sku?.[it.sku_id];
-                  const kitOk = (it.kitting_status || '齐套') === '齐套';
+                  const kitOk = !it.qms_blocked && (it.kitting_status || '齐套') === '齐套';
                   return (
                     <tr key={it.sku_id}>
                       <td><strong>{it.sku_name}</strong> <small className="tnum">{it.sku_id}</small></td>
@@ -2620,15 +2679,22 @@ export default function DemandPage() {
                       </td>
                       <td className="num tnum">{fmtNum(wip, 0)}</td>
                       <td className="num">
-                        <input
-                          type="number"
-                          className="v3-cell-input tnum"
-                          style={{ width: 74 }}
-                          min={0}
-                          step={50}
-                          value={effSs}
-                          onChange={(e) => setSkuSsOverrides((prev) => ({ ...prev, [it.sku_id]: Math.max(0, Number(e.target.value) || 0) }))}
-                        />
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <input
+                            type="number"
+                            className="v3-cell-input tnum"
+                            style={{ width: 68 }}
+                            min={0}
+                            step={50}
+                            value={effSs}
+                            onChange={(e) => setSkuSsOverrides((prev) => ({ ...prev, [it.sku_id]: Math.max(0, Number(e.target.value) || 0) }))}
+                          />
+                          <TraceNumber traceRef={`safety_stock:${it.sku_id}:main`}>
+                            <span className={`pill ${it.ss_source === 'manual' ? 'pill-warn' : 'pill-info'}`} style={{ fontSize: 9.5, padding: '0 4px' }}>
+                              {it.ss_source === 'manual' ? '手工' : '模型'}
+                            </span>
+                          </TraceNumber>
+                        </div>
                       </td>
                       <td className={`num tnum ${effNet > 0 ? 'is-gap-neg' : 'is-gap-ok'}`}>
                         <strong>{fmtNum(plannedQty, 0)} {_uom}</strong>
@@ -2715,18 +2781,13 @@ export default function DemandPage() {
         width={580}
       >
         <div className="v3-drawer-stack">
-
-        <div className="card-head">
-          <div>
-            <h3 className="card-title">当前选中周活动与需求构成拆解（Demand Building Blocks）</h3>
-            <p className="v3-chart-subtitle">{formulaBlock ? `${formatWeekRange(formulaBlock.week_start, anchorYear)} · 共识会口径` : '请选择周次'}</p>
-          </div>
-          {formulaBlock && (
+        {formulaBlock && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
             <span className={`v3-closed-pill ${formulaBlock.formula_closed ? 'is-ok' : 'is-risk'}`}>
               {formulaBlock.formula_closed ? '✓ 等式严格闭合' : '× 等式存在尾差'}
             </span>
-          )}
-        </div>
+          </div>
+        )}
         {formulaBlock ? (
           <div className="v3-blocks-grid">
             <div className="v3-formula-side">
@@ -2923,8 +2984,23 @@ export default function DemandPage() {
               <div className="v3-promo-grid">
                 <div className="v3-promo-skus">
                   <div className="v3-promo-sec-title">1. 勾选参与促销 SKU（已选 {promoSkus.length} 个）</div>
-                  <div className="v3-promo-sku-list">
-                    {overview.skus.filter((s) => s.status !== '停产').slice(0, 12).map((s) => {
+                  <input
+                    type="text"
+                    className="text-input"
+                    style={{ width: '100%', marginBottom: 6, height: 28, fontSize: 12 }}
+                    placeholder="搜索全部在售 SKU 名称 / 编码 / 品类…"
+                    value={promoSkuSearch}
+                    onChange={(e) => setPromoSkuSearch(e.target.value)}
+                  />
+                  <div className="v3-promo-sku-list" style={{ maxHeight: 280, overflowY: 'auto' }}>
+                    {overview.skus
+                      .filter((s) => s.status !== '停产')
+                      .filter((s) => {
+                        const kw = promoSkuSearch.trim().toLowerCase();
+                        if (!kw) return true;
+                        return `${s.sku_id} ${s.sku_name} ${s.category}`.toLowerCase().includes(kw);
+                      })
+                      .map((s) => {
                       const checked = promoSkus.includes(s.sku_id);
                       return (
                         <label key={s.sku_id} className={`v3-promo-sku-item ${checked ? 'is-on' : ''}`}>
@@ -3107,6 +3183,18 @@ export default function DemandPage() {
         onSubmit={() => void submitActivityForm()}
         onEditActivity={editActivity}
         onCancelActivity={(a) => void cancelActivity(a)}
+      />
+
+      <PlanBranchDiffModal
+        open={Boolean(demandBranch)}
+        branch={demandBranch}
+        onClose={() => setDemandBranch(null)}
+        onBranchChange={(next) => setDemandBranch(next)}
+        onMerged={() => {
+          setDemandBranch(null);
+          pushToast('ok', '预测调整分支已合并生效');
+          refreshAll();
+        }}
       />
     </div>
   );

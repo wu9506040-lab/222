@@ -112,13 +112,27 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
           <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
             {s.headline} · {s.bias_direction}
           </div>
+        </div>
+        <button
+          type="button"
+          className="btn"
+          data-fva-toggle="1"
+          style={{ fontSize: 12, whiteSpace: 'nowrap' }}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? '收起对比明细' : '查看 AI vs 人工对比明细'}
+        </button>
+      </div>
+
+      {expanded && (
+        <>
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 8,
               flexWrap: 'wrap',
-              marginTop: 6,
+              marginTop: 10,
               fontSize: 11.5,
               color: '#334155',
             }}
@@ -133,23 +147,10 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
               ③ <b>人工手工改数</b>（下方共识治理台）→ 历史出实绩后算 FVA，帮倒忙的商品可一键切为「未来改用 AI」（不改历史）
             </span>
           </div>
-        </div>
-        <button
-          type="button"
-          className="btn"
-          data-fva-toggle="1"
-          style={{ fontSize: 12, whiteSpace: 'nowrap' }}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? '收起对比明细' : '查看 AI vs 人工对比明细'}
-        </button>
-      </div>
-
-      {expanded && (
-        <div
-          data-fva-detail-grid="1"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 12, marginTop: 12 }}
-        >
+          <div
+            data-fva-detail-grid="1"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 12, marginTop: 10 }}
+          >
           <div style={{ padding: 10, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 12.5, fontWeight: 700, color: '#991b1b' }}>
@@ -296,6 +297,7 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
             )}
           </div>
         </div>
+        </>
       )}
     </section>
   );

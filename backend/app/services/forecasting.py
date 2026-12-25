@@ -2010,16 +2010,31 @@ def get_demand_overview(
     avg_fva: float | None = round(avg_wape_base - avg_wape_ev, 1) if avg_wape_ev is not None else None
 
     versions = [dict(r) for r in conn.execute("SELECT * FROM forecast_versions ORDER BY published_at DESC").fetchall()]
-    pending_events_all = int(conn.execute("SELECT COUNT(*) c FROM demand_events WHERE status = '待审核'").fetchone()["c"])
-    adopted_events_total = int(conn.execute("SELECT COUNT(*) c FROM demand_events WHERE status = '已采纳'").fetchone()["c"])
-    intercepted_total = int(conn.execute("SELECT COUNT(*) c FROM demand_events WHERE status = '已拦截'").fetchone()["c"])
+    fac_key = (factory or "all").strip() or "all"
+    if fac_key != "all":
+        _ev_fac_sql = " AND (sku_id = 'ALL' OR sku_id IN (SELECT sku_id FROM skus WHERE factory_code = ?))"
+        _ev_fac_params: tuple[Any, ...] = (fac_key,)
+    else:
+        _ev_fac_sql = ""
+        _ev_fac_params = ()
+    pending_events_all = int(conn.execute(f"SELECT COUNT(*) c FROM demand_events WHERE status = '待审核'{_ev_fac_sql}", _ev_fac_params).fetchone()["c"])
+    adopted_events_total = int(conn.execute(f"SELECT COUNT(*) c FROM demand_events WHERE status = '已采纳'{_ev_fac_sql}", _ev_fac_params).fetchone()["c"])
+    intercepted_total = int(conn.execute(f"SELECT COUNT(*) c FROM demand_events WHERE status = '已拦截'{_ev_fac_sql}", _ev_fac_params).fetchone()["c"])
 
-    # V3.0 单一真值口径：与 /api/v1/demand/scope 保持 WAPE（近 4 周滚动回测 4.8% / 准确度 95.2%）及需求侧待审事件（7 条）100% 一致
-    from backend.app.services import consensus as consensus_svc
+    # V3.0 单一真值口径：与 /api/v1/demand/scope 及 FvaAuditCard 100% 同源
+    from backend.app.services import consensus as consensus_svc, fva_audit as fva_audit_svc
 
-    wape_4w, bias_4w = consensus_svc.recent_backtest(conn, factory or "all")
-    demand_pending_list = consensus_svc.list_demand_events(conn, status="待审核")
+    wape_4w, bias_4w = consensus_svc.recent_backtest(conn, fac_key)
+    demand_pending_list = consensus_svc.list_demand_events(conn, status="待审核", factory=fac_key)
     pending_events_total = len(demand_pending_list)
+
+    try:
+        _fva_sum = (fva_audit_svc.get_fva_audit_report(conn, factory=fac_key) or {}).get("summary") or {}
+        if _fva_sum:
+            avg_fva = round(float(_fva_sum.get("avg_fva_pp") or 0.0), 2)
+            fva_neg_cnt = int(_fva_sum.get("value_destroying_count") or 0)
+    except Exception:
+        pass
 
     monthly_summary = [
         {

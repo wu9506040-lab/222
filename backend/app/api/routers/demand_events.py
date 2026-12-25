@@ -56,11 +56,12 @@ def demand_events_list(
     sku_id: str | None = Query(default=None),
     status: str | None = Query(default=None),
     side: str = Query(default="demand"),
+    factory: str = Query(default="all"),
 ) -> dict[str, Any]:
     with db_session() as conn:
         if side == "all":
             return ok(events.list_events(conn, sku_id=sku_id, status=status))
-        return ok(consensus.list_demand_events(conn, sku_id=sku_id, status=status))
+        return ok(consensus.list_demand_events(conn, sku_id=sku_id, status=status, factory=factory))
 
 
 @router.post("/demand/events/draft")

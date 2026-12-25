@@ -31,6 +31,7 @@ SUPPORTED_NODE_TYPES: tuple[str, ...] = (
     "revenue_8w",
     "kitting_rate",
     "otd_14d",
+    "demand_total",
     "demand_week",
     "forecast_factor",
     "safety_stock",
@@ -739,6 +740,55 @@ def _build_otd_14d(conn: sqlite3.Connection, node_id: str, version_id: str, fact
     }
 
 
+def _build_demand_total(conn: sqlite3.Connection, node_id: str, version_id: str, factory: str) -> dict[str, Any]:
+    from backend.app.services import consensus as _cons_svc
+
+    board = _cons_svc.get_consensus_board(conn, version=None, factory=factory, horizon_weeks=8)
+    rec = board.get("reconciliation_summary") or {}
+    base_q = round(float(rec.get("total_baseline_qty") or 0.0), 1)
+    seas_q = round(float(rec.get("total_seasonal_qty") or 0.0), 1)
+    act_q = round(float(rec.get("total_activity_qty") or 0.0), 1)
+    man_q = round(float(rec.get("total_manual_adj_qty") or 0.0), 1)
+    cons_q = round(float(rec.get("total_consensus_qty") or 0.0), 1)
+    pull_adj = round(cons_q - (base_q + seas_q + act_q + man_q), 1)
+
+    inputs = [
+        {"name": "统计基线预测合计", "value": base_q, "unit": "箱", "source": "forecast_baseline", "trace_ref": f"demand_week:all:{version_id}"},
+        {"name": "季节与因子修正合计", "value": seas_q, "unit": "箱", "source": "factor_contributions", "trace_ref": f"forecast_factor:all:{version_id}"},
+        {"name": "已确认商业活动净增量", "value": act_q, "unit": "箱", "source": "demand_events"},
+        {"name": "人工协同调整合计", "value": man_q, "unit": "箱", "source": "sku_consensus_overrides"},
+    ]
+    if abs(pull_adj) >= 0.01:
+        inputs.append({"name": "促后透支/取整校准", "value": pull_adj, "unit": "箱", "source": "pullforward_reconcile"})
+
+    return {
+        "trace_ref": f"demand_total:{node_id or 'all'}:{version_id}",
+        "node_type": "demand_total",
+        "node_id": node_id or "all",
+        "label": f"未来 8 周集团共识需求总额（{factory}）",
+        "value": cons_q,
+        "unit": "箱",
+        "version_id": str(board.get("version") or version_id),
+        "computed_at": now_iso(),
+        "formula": "共识需求总额 = 基线预测 + 季节/因子修正 + 已确认活动 + 人工调整 + 促后透支校准",
+        "inputs": inputs,
+        "factors": [
+            {"name": "季节/因子修正", "delta": seas_q, "type": "factor", "note": ""},
+            {"name": "商业活动净增量", "delta": act_q, "type": "event", "note": ""},
+            {"name": "人工协同调整", "delta": man_q, "type": "manual", "note": ""},
+        ],
+        "constraints": [
+            {"name": "备库后净缺口（参考）", "limit": 0.0, "used": round(float(rec.get("net_gap_after_prebuild") or 0.0), 1), "unit": "箱", "binding": float(rec.get("net_gap_after_prebuild") or 0.0) > 0},
+        ],
+        "steps": [
+            f"统计基线 {base_q:,.1f} + 季节因子 {seas_q:+,.1f} + 活动 {act_q:+,.1f} + 人工 {man_q:+,.1f}",
+            f"校准闭合差 {pull_adj:+,.1f} 箱 → 共识总额 {cons_q:,.1f} 箱",
+        ],
+        "revision": {"branch_id": version_id, "actor": "共识需求引擎", "changed_at": now_iso(), "rule_id": "WP06-DEMTOT"},
+        "sandbox_preset": {"kind": "forecast_adjust", "factory": factory},
+    }
+
+
 def resolve_trace(
     conn: sqlite3.Connection,
     *,
@@ -754,6 +804,7 @@ def resolve_trace(
         "revenue_8w": _build_revenue_8w,
         "kitting_rate": _build_kitting_rate,
         "otd_14d": _build_otd_14d,
+        "demand_total": _build_demand_total,
         "demand_week": _build_demand_week,
         "forecast_factor": _build_forecast_factor,
         "safety_stock": _build_safety_stock,

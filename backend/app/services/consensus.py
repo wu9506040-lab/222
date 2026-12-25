@@ -321,10 +321,20 @@ def _box_unit(text: Any) -> str:
     """展示口径统一：将业务事件/清洗说明中残留的「N 件」统一换算显示为「N 箱」。"""
     return _UNIT_JIAN_RE.sub(r"\1 箱", str(text or ""))
 
-def list_demand_events(conn: sqlite3.Connection, *, sku_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
-    """需求侧事件清单：严格排除产线超载/缺料等供给侧异常。"""
+def list_demand_events(
+    conn: sqlite3.Connection,
+    *,
+    sku_id: str | None = None,
+    status: str | None = None,
+    factory: str = "all",
+) -> list[dict[str, Any]]:
+    """需求侧事件清单：严格排除产线超载/缺料等供给侧异常，并支持按工厂隔离。"""
     sql = "SELECT * FROM demand_events WHERE 1=1"
     params: list[Any] = []
+    fac = (factory or "all").strip() or "all"
+    if fac != "all":
+        sql += " AND (sku_id = 'ALL' OR sku_id IN (SELECT sku_id FROM skus WHERE factory_code = ?))"
+        params.append(fac)
     if sku_id:
         sql += " AND sku_id = ?"
         params.append(sku_id)
@@ -461,7 +471,7 @@ def get_scope(
     skus = overview["skus"]
     wape, bias = recent_backtest(conn, factory)
     pending = int(overview["kpis"]["pending_events"])
-    demand_pending = list_demand_events(conn, status="待审核")
+    demand_pending = list_demand_events(conn, status="待审核", factory=factory)
     pending_by_sku: dict[str, int] = defaultdict(int)
     for ev in demand_pending:
         pending_by_sku[str(ev["sku_id"])] += 1
@@ -1095,6 +1105,16 @@ def get_consensus_board(
         for r in anom_rows
     ]
 
+    _net_gap_pb = capacity_gap_total
+    try:
+        from backend.app.services import metrics_registry as _mr_cb
+
+        _mr_all = _mr_cb.compute_all(conn, factory=factory or "all", horizon_weeks=len(weeks) or 8)
+        _net_gap_pb = round(float(_mr_all.get("net_gap") if _mr_all.get("net_gap") is not None else capacity_gap_total), 1)
+    except Exception:
+        _net_gap_pb = capacity_gap_total
+    _pb_resolved = round(max(0.0, capacity_gap_total - _net_gap_pb), 1)
+
     return {
         "version": ver,
         "previous_version": prev_ver or "",
@@ -1113,6 +1133,8 @@ def get_consensus_board(
             "total_aps_scheduled_qty": tot_aps,
             "total_supply_gap": tot_gap,
             "capacity_gap_units": capacity_gap_total,
+            "net_gap_after_prebuild": _net_gap_pb,
+            "prebuild_resolved_units": _pb_resolved,
             "fulfillment_rate_pct": tot_fulfill,
         },
         "compare_version": prev_ver or "",
@@ -2107,14 +2129,30 @@ def compute_net_requirements(
     raw_qa_hours = max(0.0, float(shared.get("raw_qa_hold_hours") or 0.0))
     pending_qa = core_loop.pending_qa_qty_by_sku(conn)
     sched_ss: dict[str, float] = {}
+    sched_ss_source: dict[str, str] = {}
     try:
         from backend.app.services import sop as _sop_mod
 
         active_sched = _sop_mod.active_safety_schedules(conn)
         for (sid_s, wc_s), sch_s in active_sched.items():
             sched_ss[sid_s] = round(float(sched_ss.get(sid_s, 0.0)) + float(sch_s.get("safety_stock_qty") or 0.0), 1)
+            src_val = str(sch_s.get("source") or "model")
+            if sched_ss_source.get(sid_s) != "manual":
+                sched_ss_source[sid_s] = "manual" if src_val == "manual" else "model"
     except Exception:
         sched_ss = {}
+        sched_ss_source = {}
+    # 若 safety_stock_schedules 表存在 source 列但 active_safety_schedules 未带出，补齐读取
+    try:
+        for _r_src in conn.execute(
+            "SELECT sku_id, source FROM safety_stock_schedules ORDER BY effective_from ASC"
+        ).fetchall():
+            _sid_r = str(_r_src["sku_id"])
+            _sr = str(_r_src["source"] or "model")
+            if _sid_r not in sched_ss_source or _sr == "manual":
+                sched_ss_source[_sid_r] = "manual" if _sr == "manual" else "model"
+    except Exception:
+        pass
 
     anchor_dt = _anchor_monday(conn)
     target_weeks = [anchor_dt.isoformat(), (anchor_dt + timedelta(days=7)).isoformat()]
@@ -2287,6 +2325,8 @@ def compute_net_requirements(
             base_ss = max(base_ss, round(float(sched_ss[sid]), 0))
             ss_info = {**ss_info, "schedule_safety_stock_qty": round(float(sched_ss[sid]), 1)}
         ss_qty = base_ss
+        ss_src = "manual" if sid in overrides else sched_ss_source.get(sid, "model" if sched_ss.get(sid, 0.0) > 0 else ("dynamic" if dyn_ss_enabled else "static"))
+        ss_info["ss_source"] = ss_src
 
         fc_w1 = fc_by_sku_wk.get((sid, target_weeks[0]), 0.0)
         fc_w2 = fc_by_sku_wk.get((sid, target_weeks[1]), 0.0)
@@ -2363,6 +2403,7 @@ def compute_net_requirements(
                 "fg_qa_hold_hours": round(fg_qa_hours, 2),
                 "raw_qa_hold_hours": round(raw_qa_hours, 2),
                 "safety_stock_detail": ss_info,
+                "ss_source": ss_src,
                 "prebuild_uplift_qty": round(prebuild_qty, 1),
                 "prebuild_info": prebuild_info,
                 "order_consume_window_days": consume_window,
@@ -2397,11 +2438,27 @@ def compute_net_requirements(
             routing_by_sku[str(rr["sku_id"])].append(dict(rr))
     except Exception as exc:
         _LOG.warning("load routing_operations by sku failed: %s", exc)
+    qms_blocked_skus: dict[str, str] = {}
+    try:
+        from backend.app.services import inventory_truth as _inv_truth_nr
+
+        _kit_nr = _inv_truth_nr.evaluate_wo_kitting(conn, factory=fac)
+        for _w_nr in (_kit_nr.get("work_orders") or []):
+            if _w_nr.get("qms_blocked"):
+                _s_nr = str(_w_nr.get("sku_id") or "")
+                if _s_nr:
+                    qms_blocked_skus[_s_nr] = str(_w_nr.get("block_reason") or "关联物料处于 QMS 质量隔离")
+    except Exception:
+        qms_blocked_skus = {}
+
     for it in items:
         pq = float(it["planned_order_qty"] or 0.0)
         sid = it["sku_id"]
         kit_status = "齐套"
         short_list: list[str] = []
+        is_qms_blocked = sid in qms_blocked_skus
+        if is_qms_blocked:
+            short_list.append(qms_blocked_skus[sid])
         tree = core_loop.expand_bom_tree(conn, sid, pq) if pq > 0 else {"tree": [], "leaf_requirements": [], "semi_finished": [], "has_multi_level": False}
         if pq > 0:
             leaf_list = tree.get("leaf_requirements") or []
@@ -2470,6 +2527,9 @@ def compute_net_requirements(
                             "notes": str(r1.get("notes") or f"完工后需质检静置 {wait_h}h 再转后道包装"),
                         }
                     )
+        if is_qms_blocked:
+            kit_status = "QMS隔离拦截"
+        it["qms_blocked"] = is_qms_blocked
         it["kitting_status"] = kit_status
         it["shortage_detail"] = "；".join(short_list)
         it["multi_level_bom"] = bool(tree.get("has_multi_level"))

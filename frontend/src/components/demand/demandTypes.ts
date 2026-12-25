@@ -259,6 +259,8 @@ export interface Board {
     total_aps_scheduled_qty: number;
     total_supply_gap: number;
     capacity_gap_units?: number;
+    net_gap_after_prebuild?: number;
+    prebuild_resolved_units?: number;
     fulfillment_rate_pct: number;
   };
   compare_version?: string;
@@ -306,6 +308,8 @@ export interface NetReqItem {
   excluded_near_expiry_qty?: number;
   wip_and_transit_qty?: number;
   safety_stock_qty: number;
+  ss_source?: 'model' | 'manual' | 'dynamic' | 'static';
+  qms_blocked?: boolean;
   net_qty: number;
   planned_order_qty?: number;
   order_tier?: string;
