@@ -227,11 +227,16 @@ export function isJobInFreezeZone(job: ApsJob, freezeDays: number, freezeMode = 
   return false;
 }
 
+export function isJobQmsHeld(job: ApsJob): boolean {
+  const rec = job as unknown as Record<string, unknown>;
+  return Boolean(rec.qms_blocked) || Number(rec.qms_quarantined_qty || 0) > 0;
+}
+
 export function getJobTone(job: ApsJob, freezeDays: number, simChanged: boolean): JobTone {
   if (job.freeze_broken_by_downtime) return 'sim';
   if (isJobInFreezeZone(job, freezeDays)) return 'locked';
   if (simChanged) return 'sim';
-  if (job.status === '缺料待排' || job.kitting_status === '缺料') return 'shortage';
+  if (job.status === '缺料待排' || job.kitting_status === '缺料' || job.kitting_status === '部分齐套' || isJobQmsHeld(job)) return 'shortage';
   if (job.status === '排不下' || job.status === '产能溢出') return 'overflow';
   if (job.on_time === false) return 'late';
   return 'normal';

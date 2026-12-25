@@ -3,6 +3,7 @@ import { fmtNum } from '../../api/client';
 import type { ApsJob, LineLoad } from '../ApsInterventionModals';
 import { RichHoverCard } from '../RichHoverCard';
 import { TermTip } from '../TermTip';
+import TraceNumber from '../TraceNumber';
 import { compareLineCode, formatLineDisplay } from './apsHelpers';
 import type { ApsOverviewV3, ApsPlan } from './apsTypes';
 
@@ -23,7 +24,9 @@ interface ApsKpiCardsProps {
   overloadedDays: number;
   totalSetupAndCip: number;
   sandboxActive: boolean;
+  qmsBlockedCount?: number;
   onNavigateMaterial: () => void;
+  onNavigateQms?: () => void;
 }
 
 export const ApsKpiCards = React.memo(function ApsKpiCards({
@@ -43,7 +46,9 @@ export const ApsKpiCards = React.memo(function ApsKpiCards({
   overloadedDays,
   totalSetupAndCip,
   sandboxActive,
+  qmsBlockedCount = 0,
   onNavigateMaterial,
+  onNavigateQms,
 }: ApsKpiCardsProps) {
   return (
     <div className="v3-aps-kpis v1417-aps-kpi-ribbon" data-aps-kpi-row="1">
@@ -80,7 +85,11 @@ export const ApsKpiCards = React.memo(function ApsKpiCards({
               {riskTotal} 笔交付风险
             </span>
           </div>
-          <div className="v3-kpi-val tnum" data-aps-otd="1">{fmtNum(plan?.otd_pct ?? 0, 1)}%</div>
+          <div className="v3-kpi-val tnum" data-aps-otd="1">
+            <TraceNumber traceRef="otd_14d:all:main" title="点击查看 14 天准时交付率白盒公式">
+              {fmtNum(plan?.otd_pct ?? 0, 1)}%
+            </TraceNumber>
+          </div>
           <div className="v3-kpi-foot">
             共 {wb?.otd.total_jobs ?? allJobs.length} 笔工单 · 延期 {riskLate} / 排不下 {riskOverflow} / 缺料 {riskShortage} · 目标 ≥ 96.0%
           </div>
@@ -117,7 +126,11 @@ export const ApsKpiCards = React.memo(function ApsKpiCards({
               {(bottleneckLine?.load_pct ?? 0) >= 90 ? '负荷偏紧' : (wb?.bottleneck.risk_jobs ?? 0) > 0 ? `风险${wb?.bottleneck.risk_jobs ?? 0}笔` : '受控'}
             </span>
           </div>
-          <div className="v3-kpi-val tnum">{fmtNum(bottleneckLine?.load_pct ?? plan?.load_pct ?? 0, 1)}%</div>
+          <div className="v3-kpi-val tnum">
+            <TraceNumber traceRef={`capacity_bottleneck:${bottleneckLine?.line_code || 'top'}:main`} title="点击查看真实瓶颈产线负荷与工时公式">
+              {fmtNum(bottleneckLine?.load_pct ?? plan?.load_pct ?? 0, 1)}%
+            </TraceNumber>
+          </div>
           <div className="v3-kpi-foot">
             瓶颈：{bottleneckLine?.line_name || '—'}（风险 {wb?.bottleneck.risk_jobs ?? 0} 笔）
             {(() => {
@@ -176,6 +189,7 @@ export const ApsKpiCards = React.memo(function ApsKpiCards({
             { label: '① 预计延期', value: `${riskLate} 笔`, tone: riskLate > 0 ? 'risk' : 'ok' },
             { label: '② 产能溢出（排不下）', value: `${riskOverflow} 笔`, tone: riskOverflow > 0 ? 'risk' : 'ok' },
             { label: '③ 缺料拦截待排', value: `${riskShortage} 笔`, tone: riskShortage > 0 ? 'risk' : 'ok' },
+            ...(qmsBlockedCount > 0 ? [{ label: 'QMS 质量隔离关联工单', value: `${qmsBlockedCount} 笔`, tone: 'risk' as const }] : []),
             { label: '超载日格数量', value: `${wb?.risk.overloaded_days ?? overloadedDays} 日` },
           ],
           bullets: [`缺料工单：${(wb?.otd.shortage_mo_ids ?? shortageJobs.map((j) => j.mo_id)).join('、') || '无'}`, '点击下方异常工单池可逐单查看缺料干预（催料/借料/替代料/拆单）。'],
@@ -188,12 +202,22 @@ export const ApsKpiCards = React.memo(function ApsKpiCards({
               {riskTotal > 0 ? `${riskTotal} 笔风险` : overloadedDays > 0 ? `${overloadedDays} 日超载` : '全部齐套受控'}
             </span>
           </div>
-          <div className="v3-kpi-val tnum">{riskTotal} 笔</div>
+          <div className="v3-kpi-val tnum">
+            <TraceNumber traceRef="kitting:all:main" title="点击查看真实齐套与 QMS 隔离计算链">
+              {riskTotal} 笔
+            </TraceNumber>
+          </div>
           <div className="v3-kpi-foot">
             延期 {riskLate} · 溢出 {riskOverflow} · 缺料 {riskShortage}
+            {qmsBlockedCount > 0 ? ` · QMS隔离 ${qmsBlockedCount}` : ''}
             <button type="button" className="v3-link-btn" onClick={onNavigateMaterial}>
-              去库存健康解锁 →
+              去库存齐套 →
             </button>
+            {qmsBlockedCount > 0 && onNavigateQms && (
+              <button type="button" className="v3-link-btn" style={{ marginLeft: 4, color: '#7c3aed' }} onClick={onNavigateQms}>
+                去质检放行 →
+              </button>
+            )}
           </div>
         </div>
       </RichHoverCard>

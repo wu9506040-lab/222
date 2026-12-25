@@ -43,6 +43,7 @@ import {
   formatShiftClock,
   getJobTone,
   isJobInFreezeZone,
+  isJobQmsHeld,
   layoutLaneItems,
   shiftShortLabel,
   toneLabel,
@@ -107,6 +108,7 @@ export default function ApsPage() {
   const [opBusy, setOpBusy] = useState<boolean>(false);
 
   const [search, setSearch] = useState<string>('');
+  const [lineFocusFilter, setLineFocusFilter] = useState<string>('all');
   const [onlyAbnormal, setOnlyAbnormal] = useState<boolean>(false);
   const [expandedLines, setExpandedLines] = useState<Set<string>>(() => new Set());
   const [draggingMoId, setDraggingMoId] = useState<string | null>(null);
@@ -359,12 +361,17 @@ export default function ApsPage() {
     const raw = simLineSummary ?? plan?.line_summary ?? [];
     return [...raw].sort((a, b) => compareLineCode(a.line_code, b.line_code));
   }, [simLineSummary, plan]);
+  const displayedLines = useMemo(
+    () => (lineFocusFilter === 'all' ? lines : lines.filter((l) => l.line_code === lineFocusFilter)),
+    [lines, lineFocusFilter],
+  );
   const allJobs = useMemo(() => simItems ?? plan?.items ?? [], [simItems, plan]);
+  const shiftHoursPerDay = Number(effectiveData?.effective_constraints?.shift?.hours_per_day || allJobs[0]?.axis_hours_per_day || 12);
   const cleaningBlocks = useMemo(() => plan?.cleaning_blocks ?? [], [plan]);
   const maintBlocks = useMemo(() => {
     const base = plan?.maint_blocks ?? [];
     if (!isLegacySimMode || !activeSim || !Array.isArray(activeSim.maint_blocks) || !activeSim.maint_blocks.length) return base;
-    const hpd = allJobs[0]?.axis_hours_per_day || 8;
+    const hpd = shiftHoursPerDay;
     const startIso = effectiveData?.start_date || asOfDate;
     const extra: TimelineBlock[] = activeSim.maint_blocks.map((mb) => {
       const sd = String(mb.start_date || startIso).slice(0, 10);
@@ -401,14 +408,25 @@ export default function ApsPage() {
   const visibleJobs = useMemo(() => {
     const kw = search.trim().toLowerCase();
     return allJobs.filter((j) => {
+      if (lineFocusFilter !== 'all' && j.line_code !== lineFocusFilter) return false;
       if (onlyAbnormal) {
-        const abn = j.status === '缺料待排' || j.status === '排不下' || j.kitting_status === '缺料' || j.on_time === false;
+        const abn =
+          j.status === '缺料待排'
+          || j.status === '排不下'
+          || j.kitting_status === '缺料'
+          || j.kitting_status === '部分齐套'
+          || isJobQmsHeld(j)
+          || j.on_time === false;
         if (!abn) return false;
       }
       if (!kw) return true;
-      return `${j.mo_id}${j.sku_id}${j.sku_name}${j.line_name}`.toLowerCase().includes(kw);
+      return `${j.mo_id}${j.sku_id}${j.sku_name}${j.line_code}${j.line_name}`.toLowerCase().includes(kw);
     });
-  }, [allJobs, onlyAbnormal, search]);
+  }, [allJobs, lineFocusFilter, onlyAbnormal, search]);
+
+  useEffect(() => {
+    setLineFocusFilter('all');
+  }, [factory]);
 
   const selectedJob = useMemo(
     () => (selectedMoId ? allJobs.find((j) => j.mo_id === selectedMoId) ?? null : null),
@@ -512,7 +530,7 @@ export default function ApsPage() {
             line_code: j.line_code,
             line_name: lineDisp,
             shift_label: cal?.shift_mode || 'standard',
-            day_cap_hours: cal?.cap_hours ?? 8,
+            day_cap_hours: cal?.cap_hours ?? shiftHoursPerDay,
             day_load_pct: cal?.load_pct ?? 0,
             mo_id: j.mo_id,
             sku_id: j.sku_id,
@@ -1521,23 +1539,22 @@ export default function ApsPage() {
 
   const routeFocusHandled = useRef<string>('');
   useEffect(() => {
-    const hi = searchParams.get('highlight');
+    const moParam = searchParams.get('mo') || searchParams.get('highlight');
     const skuParam = searchParams.get('sku');
     const focusParam = searchParams.get('focus');
     const weekParam = searchParams.get('week');
     const lineParam = searchParams.get('line');
     if (skuParam) {
       setSearch(skuParam);
-    } else if (lineParam) {
-      setSearch(lineParam);
     }
     if (lineParam) {
+      setLineFocusFilter(lineParam);
       setExpandedLines((prev) => new Set([...prev, lineParam]));
     }
     if (weekParam && /^\d{4}-\d{2}-\d{2}$/.test(weekParam)) {
       setGanttStart(weekParam);
     }
-    const focusKey = `${focusParam || ''}|${weekParam || ''}|${lineParam || ''}`;
+    const focusKey = `${focusParam || ''}|${weekParam || ''}|${lineParam || ''}|${moParam || ''}`;
     if ((focusParam === 'capacity' || lineParam || weekParam) && routeFocusHandled.current !== focusKey) {
       routeFocusHandled.current = focusKey;
       const parts: string[] = [];
@@ -1545,8 +1562,8 @@ export default function ApsPage() {
       if (weekParam) parts.push(`起始周 ${weekParam}`);
       pushToast('info', `已定位至${parts.length ? parts.join(' · ') : '产能缺口处置'}：可点击日负荷格调班/加班，或进沙箱测算外协`);
     }
-    if (hi && allJobs.length > 0) {
-      const target = allJobs.find((j) => j.mo_id.toUpperCase() === hi.toUpperCase());
+    if (moParam && allJobs.length > 0) {
+      const target = allJobs.find((j) => j.mo_id.toUpperCase() === moParam.toUpperCase());
       if (target) {
         setSelectedMoId(target.mo_id);
         setHighlightMoId(target.mo_id);
@@ -1570,8 +1587,20 @@ export default function ApsPage() {
     [allJobs],
   );
 
+  const qmsBlockedCount = useMemo(
+    () => allJobs.filter(isJobQmsHeld).length,
+    [allJobs],
+  );
+
   const abnormalPool = useMemo(
-    () => allJobs.filter((j) => j.status === '缺料待排' || j.status === '排不下' || j.kitting_status === '缺料' || j.on_time === false),
+    () => allJobs.filter(
+      (j) => j.status === '缺料待排'
+        || j.status === '排不下'
+        || j.kitting_status === '缺料'
+        || j.kitting_status === '部分齐套'
+        || isJobQmsHeld(j)
+        || j.on_time === false,
+    ),
     [allJobs],
   );
 
@@ -2639,14 +2668,14 @@ export default function ApsPage() {
                     const subVendor = String(rec.subcontract_vendor || '');
                     return (
                       <>
-                        {qmsQty > 0 && blk.widthPct >= 6 && (
+                        {qmsQty > 0 && (
                           <span
                             className="v3-v5-tag"
                             data-gantt-qms-hold={job.mo_id}
                             style={{ background: '#f3e8ff', color: '#6b21a8', border: '1px solid #c084fc', fontWeight: 700 }}
                             title={`QMS 质量隔离扣料提醒：${qmsItem} 当前隔离 ${qmsQty}`}
                           >
-                            🧪QMS
+                            {blk.widthPct >= 6 ? '🧪QMS' : '🧪'}
                           </span>
                         )}
                         {subQty > 0 && blk.widthPct >= 8 && (
@@ -2699,6 +2728,7 @@ export default function ApsPage() {
   const riskOther = wb?.otd.other ?? 0;
   const riskTotal = riskLate + riskOverflow + riskShortage + riskOther;
   const costWb = effectiveData?.cost_breakdown ?? wb?.cost;
+  const isPeakStressActive = effectiveData?.active_plan?.enterprise_constraints?.load_profile?.mode === 'peak_stress';
 
   return (
     <div className={`v3-aps ${ganttFocusMode ? 'is-gantt-focus' : ''}`}>
@@ -2732,6 +2762,38 @@ export default function ApsPage() {
               {peakToggleBusy ? '合并中…' : '确认合并进压测演练'}
             </button>
           </div>
+        </div>
+      )}
+      {!peakPreview && isPeakStressActive && (
+        <div
+          role="status"
+          data-testid="v15-peak-active-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '8px 14px',
+            marginBottom: 8,
+            borderRadius: 8,
+            background: '#fef2f2',
+            border: '1px solid #fca5a5',
+            fontSize: 12.5,
+            color: '#991b1b',
+          }}
+        >
+          <span>
+            🔥 <strong>当前处于旺季满载压测模式（负荷 85%–95%）</strong> · 全站排程已切换至压测态，演练完成后请及时还原常态平稳基线。
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs btn-primary"
+            disabled={peakToggleBusy}
+            onClick={() => void handleTogglePeakStress(false)}
+          >
+            {peakToggleBusy ? '还原中…' : '还原常态平稳基线'}
+          </button>
         </div>
       )}
       {/* 顶部单行紧凑命令栏（专注甘特图模式下自动隐藏） */}
@@ -3068,7 +3130,9 @@ export default function ApsPage() {
         overloadedDays={overloadedDays}
         totalSetupAndCip={totalSetupAndCip}
         sandboxActive={sandbox.active}
+        qmsBlockedCount={qmsBlockedCount}
         onNavigateMaterial={() => navigate('/sop?tab=material')}
+        onNavigateQms={() => navigate('/inventory?tab=qms')}
       />
       </>
       )}
@@ -3117,6 +3181,31 @@ export default function ApsPage() {
                 <input type="checkbox" checked={onlyAbnormal} onChange={(e) => setOnlyAbnormal(e.target.checked)} />
                 仅看异常
               </label>
+              {lineFocusFilter !== 'all' && (
+                <button
+                  type="button"
+                  className="pill pill-info"
+                  style={{ cursor: 'pointer', border: 'none' }}
+                  onClick={() => setLineFocusFilter('all')}
+                  title="点击清除精确产线筛选"
+                >
+                  产线: {lineFocusFilter} ×
+                </button>
+              )}
+              {(search || onlyAbnormal || lineFocusFilter !== 'all') && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  data-aps-reset-filter="1"
+                  onClick={() => {
+                    setSearch('');
+                    setOnlyAbnormal(false);
+                    setLineFocusFilter('all');
+                  }}
+                >
+                  重置筛选
+                </button>
+              )}
               <input
                 className="text-input v3-queue-search"
                 placeholder="搜工单号 / SKU / 产线"
@@ -3271,7 +3360,7 @@ export default function ApsPage() {
           </div>
 
           {/* 各产线双层泳道（父行：产线汇总 + 日产能条；子行：展开后的独立 SKU 行） */}
-          {lines.map((line) => {
+          {displayedLines.map((line) => {
             const lineJobs = visibleJobs.filter(
               (j) => j.line_code === line.line_code && j.axis_start_hour !== null && j.status !== '缺料待排' && j.status !== '排不下',
             );
@@ -3713,6 +3802,16 @@ export default function ApsPage() {
                   </span>
                   {frozen && <span className="pill pill-warn">🔒 D1–D{freezeDays} 冻结锁定</span>}
                   {selectedJob.kitting_status === '缺料' && <span className="pill pill-risk">缺料拦截</span>}
+                  {selectedJob.kitting_status === '部分齐套' && <span className="pill pill-warn">部分齐套</span>}
+                  {(() => {
+                    const qQty = Number((selectedJob as unknown as Record<string, unknown>).qms_quarantined_qty || 0);
+                    const qItem = String((selectedJob as unknown as Record<string, unknown>).qms_quarantined_item || '');
+                    return qQty > 0 ? (
+                      <span className="pill pill-risk" title={qItem || '受 QMS 质量隔离影响'}>
+                        🧪 QMS 隔离 {fmtNum(qQty, 0)}
+                      </span>
+                    ) : null;
+                  })()}
                   {selectedJob.replenish_warning && <span className="pill pill-info" title={selectedJob.replenish_warning}>安全库存补位</span>}
                 </div>
                 <div className="v3-wo-kpis">
@@ -3872,6 +3971,21 @@ export default function ApsPage() {
                     <span>{selectedJob.replenish_warning}</span>
                   </div>
                 )}
+                {(() => {
+                  const qQty = Number((selectedJob as unknown as Record<string, unknown>).qms_quarantined_qty || 0);
+                  const qItem = String((selectedJob as unknown as Record<string, unknown>).qms_quarantined_item || '');
+                  return qQty > 0 ? (
+                    <div className="v3-wo-alert is-risk" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div>
+                        <strong>🧪 QMS 质量隔离拦截</strong>{' '}
+                        <span>{qItem || '关联物料'} 隔离 {fmtNum(qQty, 0)}，放行前禁止开工投料。</span>
+                      </div>
+                      <button type="button" className="btn btn-xs btn-soft" onClick={() => navigate('/inventory?tab=qms')}>
+                        去质检放行 →
+                      </button>
+                    </div>
+                  ) : null;
+                })()}
               </div>
 
               <div className="v3-wo-tabs" role="tablist" data-wo-tabs="1">

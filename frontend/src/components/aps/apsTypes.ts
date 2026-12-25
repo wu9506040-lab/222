@@ -78,6 +78,9 @@ export interface ApsPlan {
   overtime_cost?: number;
   daily_shift_extra_cost?: number;
   overloaded_days_count?: number;
+  enterprise_constraints?: {
+    load_profile?: { mode?: string };
+  };
 }
 
 export interface ApsPolicyUi {
@@ -135,6 +138,9 @@ export interface ApsOverviewV3 {
   day_labels: DayLabel[];
   active_plan: ApsPlan;
   ai_recommendations: AiRecommendation[];
+  effective_constraints?: {
+    shift?: { hours_per_day?: number; start_hhmm?: string; end_hhmm?: string };
+  };
   bottleneck_line?: { line_code: string; line_name: string; load_pct: number; risk_jobs: number } | null;
   kpi_whitebox?: {
     otd: { total_jobs: number; on_time: number; late: number; overflow: number; shortage: number; other?: number; formula: string; on_time_mo_ids?: string[]; late_mo_ids: string[]; overflow_mo_ids: string[]; shortage_mo_ids: string[]; other_mo_ids?: string[] };
