@@ -23,6 +23,9 @@ def _client() -> TestClient:
 def test_ac12_all_8_calc_trace_nodes_and_ssot_closure():
     client = _client()
     all_types = (
+        "revenue_8w",
+        "kitting_rate",
+        "otd_14d",
         "demand_week",
         "forecast_factor",
         "safety_stock",
@@ -108,3 +111,38 @@ def test_ac13_ai_grounding_trace_refs_and_missing_entity_refusal():
     assert resp_miss.status_code == 200, resp_miss.text
     ans = str(resp_miss.json()["data"].get("answer") or "")
     assert any(k in ans for k in ("查不到", "不存在", "未找到", "未检索到")), f"AI failed to refuse missing entity: {ans}"
+
+
+def test_cockpit_page1_remediation_truth_and_trace_alignment():
+    """验证总览页 7 项修复：WP-05 真值齐套 ALT-MAT、无假断货 SKU、net_gap_after_prebuild 与 4 张 KPI Trace 对齐。"""
+    from backend.app.services import cockpit
+
+    with connection.db_session() as conn:
+        ov = cockpit.get_cockpit_overview(conn, factory="all", horizon_weeks=12)
+        k = ov["kpis"]
+        assert "net_gap_after_prebuild" in k and "prebuild_resolved_units" in k
+        assert "kitting_truth_summary" in k
+
+        # ALT-MAT 使用真值齐套口径
+        alt_mat = next((a for a in ov["alerts"] if a["id"] == "ALT-MAT"), None)
+        if alt_mat:
+            assert "真缺料" in alt_mat["title"] and "QMS" in alt_mat["title"]
+            assert alt_mat["target_route"] == "/inventory"
+
+        # ALT-INV 携带 sub_items 避免前端重复计行
+        alt_inv = next((a for a in ov["alerts"] if a["id"] == "ALT-INV"), None)
+        if alt_inv:
+            assert isinstance(alt_inv.get("sub_items"), list)
+
+        # 不允许出现健康 SKU 混入 stockout_top（必须低于 7 天或状态为缺货断档/分仓缺货）
+        for st in (ov.get("resource_insights") or {}).get("stockout_top") or []:
+            assert float(st["coverage_days"]) < 7.0 or st.get("status") in ("缺货断档", "分仓缺货")
+
+        # 3 个新增 KPI Trace 节点与指标快照精确一致 (误差 <= 0.01)
+        m = metrics_registry.compute_all(conn, factory="all", horizon_weeks=8)
+        tr_rev = calc_trace.resolve_trace(conn, ref="revenue_8w:all:main", factory="all")
+        tr_kr = calc_trace.resolve_trace(conn, ref="kitting_rate:all:main", factory="all")
+        tr_otd = calc_trace.resolve_trace(conn, ref="otd_14d:all:main", factory="all")
+        assert abs(float(tr_rev["value"]) - round(float(m["revenue_forecast"]) / 10000.0, 1)) <= 0.01
+        assert abs(float(tr_kr["value"]) - round(float(m["kitting_rate"]), 1)) <= 0.01
+        assert abs(float(tr_otd["value"]) - round(float(m["otd_14d"]), 1)) <= 0.01

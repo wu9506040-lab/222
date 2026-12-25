@@ -28,6 +28,9 @@ from backend.app.services import (
 )
 
 SUPPORTED_NODE_TYPES: tuple[str, ...] = (
+    "revenue_8w",
+    "kitting_rate",
+    "otd_14d",
     "demand_week",
     "forecast_factor",
     "safety_stock",
@@ -619,6 +622,123 @@ def _build_wo_schedule(conn: sqlite3.Connection, node_id: str, version_id: str, 
     }
 
 
+def _build_revenue_8w(conn: sqlite3.Connection, node_id: str, version_id: str, factory: str) -> dict[str, Any]:
+    from backend.app.services import cockpit as _cockpit_svc
+
+    metrics = metrics_registry.compute_all(conn, factory=factory, horizon_weeks=8)
+    ck = _cockpit_svc.get_cockpit_overview(conn, factory=factory, horizon_weeks=12)
+    k = ck.get("kpis") or {}
+    rev_wan = round(float(metrics.get("revenue_forecast") or k.get("revenue_8w") or 0.0) / 10000.0, 1)
+    locked_wan = round(float(k.get("revenue_locked") or 0.0) / 10000.0, 1)
+    fc_wan = round(float(k.get("revenue_forecast") or 0.0) / 10000.0, 1)
+    target_wan = round(float(k.get("target_revenue_8w") or 0.0) / 10000.0, 1)
+    ach_pct = round(float(k.get("target_achieve_pct") or 0.0), 1)
+    return {
+        "trace_ref": f"revenue_8w:{node_id or 'all'}:{version_id}",
+        "node_type": "revenue_8w",
+        "node_id": node_id or "all",
+        "label": f"未来 8 周预计销售金额（{factory}）",
+        "value": rev_wan,
+        "unit": "万元",
+        "version_id": str((metrics.get("_scope") or {}).get("version") or version_id),
+        "computed_at": now_iso(),
+        "formula": "未来 8 周预计销售金额 = Σ(各 SKU 共识需求 × 出厂销售单价) = 已锁实单 + 滚动预测转化",
+        "inputs": [
+            {"name": "已锁客户实单金额", "value": locked_wan, "unit": "万元", "source": "sales_orders"},
+            {"name": "滚动预测转化金额", "value": fc_wan, "unit": "万元", "source": "forecast_baseline", "trace_ref": f"demand_week:all:{version_id}"},
+            {"name": "8 周销售目标", "value": target_wan, "unit": "万元", "source": "enterprise_config"},
+            {"name": "目标达成进度", "value": ach_pct, "unit": "%", "source": "metrics_registry"},
+        ],
+        "factors": [],
+        "constraints": [
+            {"name": "销售目标达成线", "limit": target_wan, "used": rev_wan, "unit": "万元", "binding": rev_wan < target_wan},
+        ],
+        "steps": [
+            f"已锁客户实单 {locked_wan:,.1f} 万元 + 滚动预测转化 {fc_wan:,.1f} 万元",
+            f"合计未来 8 周预计销售金额 {rev_wan:,.1f} 万元（达成目标 {ach_pct:.1f}%）",
+        ],
+        "revision": {"branch_id": version_id, "actor": "SSOT 指标注册表", "changed_at": now_iso(), "rule_id": "WP01-REV"},
+        "sandbox_preset": {"kind": "forecast_adjust", "factory": factory},
+    }
+
+
+def _build_kitting_rate(conn: sqlite3.Connection, node_id: str, version_id: str, factory: str) -> dict[str, Any]:
+    inventory_truth.ensure_material_lots_seeded(conn)
+    metrics = metrics_registry.compute_all(conn, factory=factory, horizon_weeks=8)
+    kit = inventory_truth.evaluate_wo_kitting(conn, factory=factory)
+    s = kit.get("summary") or {}
+    kr = round(float(metrics.get("kitting_rate") or 0.0), 1)
+    true_short = int(s.get("true_shortage_count") or 0)
+    in_tr = int(s.get("in_transit_covered_count") or 0)
+    qms_blk = int(s.get("qms_blocked_mo_count") or 0)
+    return {
+        "trace_ref": f"kitting_rate:{node_id or 'all'}:{version_id}",
+        "node_type": "kitting_rate",
+        "node_id": node_id or "all",
+        "label": f"14 天工单物料齐套率（{factory}）",
+        "value": kr,
+        "unit": "%",
+        "version_id": str((metrics.get("_scope") or {}).get("version") or version_id),
+        "computed_at": now_iso(),
+        "formula": "工单齐套率 = (全量工单 − 缺料/部分齐套阻塞工单) ÷ 全量工单 × 100%",
+        "inputs": [
+            {"name": "在途足量覆盖（已消假缺料）", "value": float(in_tr), "unit": "项", "source": "inventory_truth", "trace_ref": f"kitting:all:{version_id}"},
+            {"name": "真缺料原料项", "value": float(true_short), "unit": "项", "source": "inventory_truth", "trace_ref": f"kitting:all:{version_id}"},
+            {"name": "QMS 隔离拦截工单", "value": float(qms_blk), "unit": "单", "source": "qms_quality_holds", "trace_ref": f"kitting:all:{version_id}"},
+        ],
+        "factors": [],
+        "constraints": [
+            {"name": "齐套健康基准 (95%)", "limit": 95.0, "used": kr, "unit": "%", "binding": kr < 95.0},
+            {"name": "QMS 质量隔离红线", "limit": 0.0, "used": float(qms_blk), "unit": "单", "binding": qms_blk > 0},
+        ],
+        "steps": [
+            f"同源 metrics_registry 齐套率 = {kr:.1f}%",
+            f"运行时核验：在途覆盖 {in_tr} 项，真缺料 {true_short} 项，QMS 隔离拦截 {qms_blk} 单",
+        ],
+        "revision": {"branch_id": version_id, "actor": "SSOT 齐套真相引擎", "changed_at": now_iso(), "rule_id": "WP05-KR"},
+        "sandbox_preset": {"kind": "kitting_scan", "factory": factory},
+    }
+
+
+def _build_otd_14d(conn: sqlite3.Connection, node_id: str, version_id: str, factory: str) -> dict[str, Any]:
+    from backend.app.services import aps as _aps_svc
+
+    metrics = metrics_registry.compute_all(conn, factory=factory, horizon_weeks=8)
+    aps_ov = _aps_svc.get_aps_overview(conn, factory=factory, horizon_days=14)
+    ap = aps_ov.get("active_plan") or {}
+    otd = round(float(metrics.get("otd_14d") or ap.get("otd_pct") or 0.0), 1)
+    on_time = int(ap.get("on_time_jobs") or 0)
+    total = int(ap.get("total_jobs") or 0)
+    delayed = max(0, total - on_time)
+    return {
+        "trace_ref": f"otd_14d:{node_id or 'all'}:{version_id}",
+        "node_type": "otd_14d",
+        "node_id": node_id or "all",
+        "label": f"14 天准时交付率 OTIF（{factory}）",
+        "value": otd,
+        "unit": "%",
+        "version_id": str((metrics.get("_scope") or {}).get("version") or version_id),
+        "computed_at": now_iso(),
+        "formula": "14 天准时交付率 OTIF = 准时就绪工单数 ÷ 14 天全量工单数 × 100%",
+        "inputs": [
+            {"name": "准时就绪工单", "value": on_time, "unit": "单", "source": "aps_overview"},
+            {"name": "全量排程工单", "value": total, "unit": "单", "source": "aps_overview"},
+            {"name": "延期/风险工单", "value": delayed, "unit": "单", "source": "aps_overview", "trace_ref": f"capacity_bottleneck:top:{version_id}"},
+            {"name": "8 周产销净缺口", "value": round(float(metrics.get("net_gap") or 0.0), 1), "unit": "箱", "source": "net_gap", "trace_ref": f"net_gap:all:{version_id}"},
+        ],
+        "factors": [],
+        "constraints": [
+            {"name": "准时交付目标 (95%)", "limit": 95.0, "used": otd, "unit": "%", "binding": otd < 95.0},
+        ],
+        "steps": [
+            f"14 天全量工单 {total} 单，准时就绪 {on_time} 单，延迟/风险 {delayed} 单",
+            f"OTIF = {on_time} ÷ {max(1, total)} × 100% = {otd:.1f}%",
+        ],
+        "revision": {"branch_id": version_id, "actor": "APS 求解引擎", "changed_at": now_iso(), "rule_id": "WP01-OTIF"},
+        "sandbox_preset": {"kind": "reverse_capacity_options", "factory": factory},
+    }
+
+
 def resolve_trace(
     conn: sqlite3.Connection,
     *,
@@ -631,6 +751,9 @@ def resolve_trace(
     nt, nid, vid = _parse_ref(ref, node_type, node_id, version_id)
     fac = (factory or "all").strip() or "all"
     builders = {
+        "revenue_8w": _build_revenue_8w,
+        "kitting_rate": _build_kitting_rate,
+        "otd_14d": _build_otd_14d,
         "demand_week": _build_demand_week,
         "forecast_factor": _build_forecast_factor,
         "safety_stock": _build_safety_stock,

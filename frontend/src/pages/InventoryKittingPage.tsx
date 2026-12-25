@@ -1,6 +1,6 @@
 import SopEnterprisePanels from '../components/SopEnterprisePanels';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiGet, apiPost } from '../api/client';
 import { TermTip } from '../components/TermTip';
 import TraceNumber from '../components/TraceNumber';
@@ -95,6 +95,7 @@ const STOCK_PAGE_SIZE = 20;
 
 export default function InventoryKittingPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { baseUom: _uom } = useUnitConfig();
   const { factory, refreshTick } = useAppContext();
   const [jobs, setJobs] = useState<KittingJob[]>([]);
@@ -153,7 +154,18 @@ export default function InventoryKittingPage() {
   };
   const [loading, setLoading] = useState(true);
   const [kitFilter, setKitFilter] = useState<'all' | 'shortage' | 'partial' | 'ok'>('all');
-  const [rightTab, setRightTab] = useState<'materials' | 'expiry' | 'qms' | 'lots' | 'stock'>('materials');
+  const [rightTab, setRightTab] = useState<'materials' | 'expiry' | 'qms' | 'lots' | 'stock'>(() => {
+    const t = searchParams.get('tab');
+    if (t === 'materials' || t === 'expiry' || t === 'qms' || t === 'lots' || t === 'stock') return t;
+    return 'materials';
+  });
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t === 'materials' || t === 'expiry' || t === 'qms' || t === 'lots' || t === 'stock') {
+      setRightTab(t);
+    }
+  }, [searchParams]);
 
   const loadAll = useCallback(async () => {
     setLoading(true);

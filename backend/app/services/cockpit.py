@@ -1195,12 +1195,25 @@ def _compute_cockpit_overview(
             )
 
     # 资源风险：直接读取 3 仓新表 sop.get_inventory_health_v3 与 14 天 APS 排程单源真值
+    inv_min_days = 7.0
+    try:
+        rule_row_early = conn.execute("SELECT inventory_min_days FROM alert_rules WHERE id = 1").fetchone()
+        if rule_row_early and rule_row_early["inventory_min_days"] is not None:
+            inv_min_days = float(rule_row_early["inventory_min_days"] or 7.0)
+    except Exception:
+        inv_min_days = 7.0
+
     ih_products = inv_health_v3.get("products") or []
     ih_alerts = inv_health_v3.get("alerts") or []
+    # P0-2: 仅纳入真正缺货/低于安全天数阈值的 SKU，严禁把可用 >=7 天且 gap_days=0 的健康单品标成红灯断货风险
+    stockout_candidates = [
+        p for p in ih_products
+        if p.get("status") in ("缺货断档", "分仓缺货") or float(p.get("dos_days") or 999.0) < inv_min_days
+    ]
     stockout_top_3wh = sorted(
-        ih_products,
+        stockout_candidates,
         key=lambda p: (0 if p.get("status") in ("缺货断档", "分仓缺货") else 1, float(p.get("dos_days") or 999.0)),
-    )[:2]
+    )[:3]
     expiry_alerts_3wh = [a for a in ih_alerts if a.get("severity") == "expiry"]
     overstock_alerts_3wh = [a for a in ih_alerts if a.get("severity") == "overstock"]
     risk_batches_3wh = (expiry_alerts_3wh + overstock_alerts_3wh)[:3]
@@ -1269,9 +1282,28 @@ def _compute_cockpit_overview(
             {
                 "sku_id": str(x["sku_id"]),
                 "sku_name": str(x["sku_name"]),
+                "status": str(x.get("status") or ""),
                 "coverage_days": float(x.get("dos_days") or 0.0),
-                "gap_days": round(max(0.0, 7.0 - float(x.get("dos_days") or 0.0)), 1),
+                "gap_days": round(max(0.0, inv_min_days - float(x.get("dos_days") or 0.0)), 1),
                 "weekly_demand": float(x.get("avg_wk_demand") or 0.0),
+                "on_hand": float(x.get("on_hand") or 0.0),
+                "in_transit": float(x.get("in_transit") or 0.0),
+                "safety_stock": float(x.get("safety_stock") or 0.0),
+                "suggested_replenish_qty": round(
+                    max(
+                        0.0,
+                        float(x.get("safety_stock") or 0.0)
+                        + float(x.get("avg_wk_demand") or 0.0)
+                        - float(x.get("on_hand") or 0.0)
+                        - float(x.get("in_transit") or 0.0),
+                    ),
+                    0,
+                ),
+                "reason": (
+                    f"全网可用 {float(x.get('dos_days') or 0.0):.1f} 天（低于预警线 {inv_min_days:.0f} 天，安全线 {float(x.get('safety_stock') or 0.0):,.0f} 箱 / 现货 {float(x.get('on_hand') or 0.0):,.0f} 箱）"
+                    if float(x.get("dos_days") or 999.0) < inv_min_days or x.get("status") == "缺货断档"
+                    else f"全网可用 {float(x.get('dos_days') or 0.0):.1f} 天，个别分仓低于安全线（建议优先跨仓调拨）"
+                ),
                 "risk_sales_yuan": round(
                     float(x.get("avg_wk_demand") or 0.0) * float(sku_econ.get(str(x["sku_id"]), (avg_price, avg_cost))[0]),
                     1,
@@ -1354,33 +1386,55 @@ def _compute_cockpit_overview(
                 },
             }
         )
+    # P0-1: 接通 WP-05 运行时真值齐套核验（消除“9 种假缺料”口径打架）
+    truth_summary: dict[str, Any] = {}
+    try:
+        from backend.app.services import inventory_truth as _inv_truth
+
+        _kit_truth = _inv_truth.evaluate_wo_kitting(conn, factory=fac)
+        truth_summary = dict(_kit_truth.get("summary") or {})
+    except Exception as exc:
+        _LOG.warning("cockpit inventory_truth summary failed: %s", exc)
+
     scarce_code = str(scarce_material[0].get("material_id") or "") if scarce_material else ""
     scarce_name = str(scarce_material[0].get("material_name") or "") if scarce_material else ""
-    if material_gap_orders > 0:
+    _ts_true_short = int(truth_summary.get("true_shortage_count") or 0)
+    _ts_in_transit = int(truth_summary.get("in_transit_covered_count") or 0)
+    _ts_qms_cnt = int(truth_summary.get("qms_blocked_mo_count") or 0)
+    if material_gap_orders > 0 or _ts_true_short > 0 or _ts_qms_cnt > 0:
         affected_qty = material_gap_units
-        mat_title = f"{material_gap_orders} 张工单缺料待排，影响 {affected_qty:,.0f} 箱产出"
+        if truth_summary:
+            mat_title = f"{material_gap_orders} 张工单待解（真缺料 {_ts_true_short} 项 · QMS 隔离 {_ts_qms_cnt} 单）"
+            mat_detail = (
+                f"在途已覆盖消除 {_ts_in_transit} 项假缺料；当前真缺料 {_ts_true_short} 项"
+                f"（首要 {scarce_name or '关键料'}）、QMS 质量隔离拦截 {_ts_qms_cnt} 单；"
+                f"建议催检放行隔离批次或启用替代料"
+            )
+        else:
+            mat_title = f"{material_gap_orders} 张工单缺料待排，影响 {affected_qty:,.0f} 箱产出"
+            mat_detail = f"{shortage_mats} 种原料低于安全线（首要紧缺 {scarce_name or '关键原料'}），建议催料到货/启用替代料/放宽安全垫"
         alerts.append(
             {
                 "id": "ALT-MAT",
-                "category": "缺料风险",
-                "level": "高" if material_gap_orders >= 3 else "中",
+                "category": "缺料/质检拦截",
+                "level": "高" if (material_gap_orders >= 3 or _ts_qms_cnt > 0) else "中",
                 "title": mat_title,
-                "detail": f"{shortage_mats} 种原料低于安全线（首要紧缺 {scarce_name or '关键原料'}），建议催料到货/启用替代料/放宽安全垫",
+                "detail": mat_detail,
                 "impact_profit": round(affected_qty * avg_margin, 1),
                 "impact_cash": round(affected_qty * avg_price, 1),
                 "impact_text": f"涉险销售金额 {_compact_money(affected_qty * avg_price)}",
-                "scenario": f"关键原料到货延迟 1 周，影响 {material_gap_orders} 张工单交付",
+                "scenario": f"关键原料到货延迟或质检隔离，影响 {material_gap_orders} 张工单交付",
                 "playbook_type": "material_shortage",
                 "focus_week": future_weeks[0] if future_weeks else "",
-                "target_route": "/sop",
-                "target_query": f"tab=material&material={scarce_code}&alert=ALT-MAT",
+                "target_route": "/inventory",
+                "target_query": f"tab=materials&material={scarce_code}&alert=ALT-MAT",
                 "playbook_params": {
                     "event_type": "material",
                     "playbook_type": "material_shortage",
                     "alert_id": "ALT-MAT",
                     "material_id": scarce_code,
-                    "material_code": scarce_code or "M-003",
-                    "line_code": bottleneck_line_code or "L4",
+                    "material_code": scarce_code or "M-021",
+                    "line_code": bottleneck_line_code or "L2",
                     "delay_days": 3,
                 },
             }
@@ -1405,8 +1459,9 @@ def _compute_cockpit_overview(
                 "scenario": "滞销临期库存通过定向促销与调拨消化 15%，暂停补产释放仓容与资金",
                 "playbook_type": "slow_inventory_clearance",
                 "focus_week": inv_week,
-                "target_route": "/sop",
-                "target_query": "tab=product&severity=expiry&alert=ALT-INV",
+                "target_route": "/inventory",
+                "target_query": "tab=expiry&alert=ALT-INV",
+                "sub_items": overstock_top_out[:3],
                 "playbook_params": {
                     "event_type": "clearance",
                     "playbook_type": "slow_inventory_clearance",
@@ -1541,6 +1596,19 @@ def _compute_cockpit_overview(
         "material_gap_orders": material_gap_orders,
         "material_gap_units": round(material_gap_units, 1),
         "capacity_gap_units": round(cap_gap_units, 1),
+        "net_gap_after_prebuild": round(
+            sum(
+                float(p.get("net_gap_after_prebuild") if p.get("net_gap_after_prebuild") is not None else (p.get("gap") or 0.0))
+                for p in balance_trend
+                if p.get("phase") == "forecast"
+            ),
+            1,
+        ),
+        "prebuild_resolved_units": round(
+            sum(float(p.get("prebuild_use_qty") or 0.0) for p in balance_trend if p.get("phase") == "forecast"),
+            1,
+        ),
+        "kitting_truth_summary": truth_summary,
         "inventory_total_qty": round(total_inv_qty, 1),
         "inventory_on_hand_qty": round(on_hand_qty, 1),
         "inventory_transit_qty": round(transit_qty, 1),

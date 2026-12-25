@@ -54,6 +54,9 @@ interface TraceNodePayload {
 }
 
 const NODE_TYPE_LABELS: Record<string, string> = {
+  revenue_8w: '8周预计销售金额',
+  kitting_rate: '14天工单齐套率',
+  otd_14d: '14天准时交付率 OTIF',
   demand_week: '周度共识需求',
   forecast_factor: '预测因子贡献',
   safety_stock: '模型安全库存',
