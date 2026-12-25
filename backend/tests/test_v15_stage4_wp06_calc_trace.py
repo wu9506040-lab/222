@@ -240,3 +240,16 @@ def test_mps_page4_remediation_real_price_and_qms_flag():
         preview = sop.preview_mps_work_orders(conn, factory="all", horizon_weeks=2)
         assert isinstance(preview.get("items"), list)
         assert "total_suggested_orders" in preview
+
+
+def test_inventory_page6_fefo_trace_alignment():
+    """验证第六页库存齐套 FEFO 计算链字段对齐（消除 total_available / expiry_date / qty 错配）。"""
+    with connection.db_session() as conn:
+        tr = calc_trace.resolve_trace(conn, ref="kitting:M-021:main", factory="all")
+        assert tr["node_type"] == "kitting"
+        assert tr["node_id"] == "M-021"
+        assert float(tr["value"]) > 0
+        assert tr["inputs"], "expected non-empty FEFO allocations"
+        for inp in tr["inputs"]:
+            assert float(inp["value"]) > 0
+            assert "202" in str(inp.get("source") or ""), f"missing expiry date in {inp}"

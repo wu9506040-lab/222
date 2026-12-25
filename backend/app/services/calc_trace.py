@@ -425,28 +425,44 @@ def _build_kitting(conn: sqlite3.Connection, node_id: str, version_id: str, fact
 
     # 按原料 ID 展示 FEFO 批次分配
     if node_id.upper().startswith("M-"):
-        fefo = inventory_truth.allocate_material_fefo(conn, node_id, required_qty=100.0)
+        mid_u = node_id.upper()
+        inv = inventory_truth.get_usable_inventory(conn, mid_u, "material")
+        fefo = inventory_truth.allocate_material_fefo(conn, mid_u, required_qty=100.0)
+        mrow = conn.execute("SELECT unit FROM material_inventory WHERE material_id = ?", (mid_u,)).fetchone()
+        unit_lbl = str(mrow["unit"]) if mrow and mrow["unit"] else "套"
+        qms_qty = round(float(inv.get("quarantined_qty") or 0.0), 1)
+        usable_val = round(float(inv.get("usable_onhand") or fefo.get("allocated_total") or 0.0), 1)
+        allocs = fefo.get("allocations") or []
         return {
-            "trace_ref": f"kitting:{node_id}:{version_id}",
+            "trace_ref": f"kitting:{mid_u}:{version_id}",
             "node_type": "kitting",
-            "node_id": node_id,
-            "label": f"原料 {node_id} FEFO 可用批次",
-            "value": round(float(fefo.get("total_available") or 0.0), 1),
-            "unit": "套",
+            "node_id": mid_u,
+            "label": f"原料 {mid_u} FEFO 可用批次",
+            "value": usable_val,
+            "unit": unit_lbl,
             "version_id": version_id,
             "computed_at": now_iso(),
-            "formula": "按到期日升序消耗可用非隔离原料批次（FEFO）",
+            "formula": "按到期日升序消耗可用非隔离原料批次（FEFO），扣除 QMS 隔离与过期批次",
             "inputs": [
-                {"name": str(l.get("batch_no") or l.get("lot_id")), "value": round(float(l.get("qty") or 0.0), 1), "unit": "套", "source": f"到期 {l.get('expiry_date', '')}"}
-                for l in (fefo.get("allocations") or [])[:6]
+                {
+                    "name": str(l.get("batch_no") or l.get("lot_id")),
+                    "value": round(float(l.get("allocated_qty") if l.get("allocated_qty") is not None else (l.get("qty") or 0.0)), 1),
+                    "unit": unit_lbl,
+                    "source": f"到期 {l.get('expire_date') or l.get('expiry_date') or '—'}" + (f"（剩{l.get('remaining_days')}天）" if l.get("remaining_days") is not None else ""),
+                }
+                for l in allocs[:6]
             ],
             "factors": [],
             "constraints": [
                 {"name": "FEFO 效期排序", "limit": 1.0, "used": 1.0, "unit": "开启", "binding": True},
+                *([{"name": "QMS 质量隔离冻结", "limit": 0.0, "used": qms_qty, "unit": unit_lbl, "binding": True}] if qms_qty > 0 else []),
             ],
-            "steps": [f"共扫描到 {len(fefo.get('allocations') or [])} 个优先消耗批次"],
+            "steps": [
+                f"可用非隔离库存：{usable_val:,.1f} {unit_lbl}" + (f"（已剔除 QMS 隔离 {qms_qty:,.1f} {unit_lbl}）" if qms_qty > 0 else ""),
+                f"共分配 {len(allocs)} 个优先消耗批次，合计 {float(fefo.get('allocated_total') or 0.0):,.1f} {unit_lbl}",
+            ],
             "revision": {"branch_id": version_id, "actor": "FEFO 引擎", "changed_at": now_iso(), "rule_id": "WP05-FEFO"},
-            "sandbox_preset": {"kind": "kitting_scan", "material_id": node_id, "factory": factory},
+            "sandbox_preset": {"kind": "kitting_scan", "material_id": mid_u, "factory": factory},
         }
 
     # 按工单 MO 查询
