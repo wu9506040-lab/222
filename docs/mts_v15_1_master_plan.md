@@ -25,11 +25,11 @@ flowchart LR
 ```
 
 - **解开“既要全自动智能、又不能前期黑盒乱改正式库”的矛盾**：
-  - **算（始终 100% 全自动、零中断）**：绝不是“预测等人点确认后排产才算，导致信息不全”。无论什么模式，系统定时（默认 06:30）或事件触发时，都在独立草稿分支里**一口气把 5 步全链跑穿**（清洗/因子 → 预测 → 吃分支最新预测算安全库存/净需求/齐套 → 吃分支最新净需求与齐套跑 MPS/APS 有限排产），产出 1 份信息 100% 完整的一本账草稿，**只在全链终点暂停一次**。
-  - **落（渐进式放权，解决“开会忘了点确认怎么办”）**：
-    - **L1 · 分支确认态（`branch_confirm`，新客户冷启动默认）**：所有自动算完的分支暂停在终点合并门禁，计划员花 3 分钟审一张「今日方案分支 Diff」→ **总共只点 1 次「确认合并」** 进 `main`，或微调任意一格自动 Fork 新分支后台一口气续跑全部下游；超时未处理（如 10:00）自动标红催办主管，同时车间 `main`（尤其 D1–D3 冻结区）稳定运行不卡线。
-    - **L1.5 · 超时静默自动合并（`timeout_auto_merge`，半托管过渡态）**：对**低风险常规分支**（护栏内、无交期恶化、加班成本在阈值内），06:30 算完发送通知，**若在复核窗口（如 120 分钟）内无人修改或驳回，08:30 自动合并进 `main`**（仍支持 48h 一键 Revert）；高风险/冲突分支永远停在门禁等待显式确认，超时升级催办主管。
-    - **L2 · 护栏自动合并态（`exception_auto`，14 天采纳率 ≥ 90% 后由客户主动切换）**：满足分层护栏的小变动分支 06:30 算完秒级自动 Merge 进 `main` 并生成「昨夜自动执行回执（48h 内可一键 Revert）」；越界/冲突分支依然暂停进例外队列。
+  - **算（始终 100% 全自动、零中断）**：绝不是“预测等人点确认后排产才算，导致信息不全”。无论什么模式，系统定时（默认每日 `06:30`，**可配置**运行时间/频次）或事件触发时，都在独立草稿分支里**一口气把 5 步全链跑穿**（清洗/因子 → 预测 → 吃分支最新预测算安全库存/净需求/齐套 → 吃分支最新净需求与齐套跑 MPS/APS 有限排产），产出 1 份信息 100% 完整的一本账草稿，**只在全链终点暂停一次**。
+  - **落（渐进式放权，解决“开会忘了点确认怎么办”——以下时间与阈值全部可配置）**：
+    - **L1 · 分支确认态（`branch_confirm`，新客户冷启动默认）**：所有自动算完的分支暂停在终点合并门禁，到设定通知时间（默认 `08:30` 早报或立即推送，**可配置**免打扰时段）发送提醒；计划员花 3 分钟审一张「今日方案分支 Diff」→ **总共只点 1 次「确认合并」** 进 `main`，或微调任意一格自动 Fork 新分支后台一口气续跑全部下游；超时未处理（默认 `180` 分钟 / 如 `10:00`，**可配置**）自动标红催办升级主管，同时车间 `main`（尤其 D1–D3 冻结区）稳定运行不卡线。
+    - **L1.5 · 超时静默自动合并（`timeout_auto_merge`，半托管过渡态）**：对**低风险常规分支**（护栏内、无交期恶化、加班成本在阈值内），算完按设定通知窗口提醒复核，**若在可配复核窗口（默认 `120` 分钟，支持仅按工作时段计时）内无人修改或驳回，到期自动合并进 `main`**（仍支持可配时长内一键 Revert，默认 `48h`）；高风险/冲突分支永远停在门禁等待显式确认，超时只升级催办主管、绝不自动合并。
+    - **L2 · 护栏自动合并态（`exception_auto`，14 天采纳率 ≥ 90% 后由客户主动切换）**：满足分层护栏的小变动分支算完秒级（`auto_merge_delay_minutes = 0`）自动 Merge 进 `main` 并生成「昨夜自动执行回执（默认 `48h` 内可一键 Revert）」；越界/冲突分支依然暂停进例外队列。
     - **L3 · 分品类托管**：常规标品走 L2，高风险品（年货礼盒/新品/短保）永久走 L1。
 
 ### 四条设计铁律
@@ -39,7 +39,7 @@ flowchart LR
 | 铁律 1 | **一本工作簿（参数化同源）** | 全站同一指标走 `metrics_registry` 单一计算层，支持动态切工厂（`DG`/`FS`/`SZ`）、品类、日期与版本；不做“各页各写一套 SQL”。 |
 | 铁律 2 | **双向传导 + 分支原子性** | 预测 ↔ 安全库存 ↔ 库存批次 ↔ 净需求 ↔ 齐套 ↔ APS 之间通过 `plan_branches` 双向重算；任何改动只在分支试算，Merge 才原子切换 `main` 并强制 `bump_write_version()` 清缓存。 |
 | 铁律 3 | **白盒 4 要素回执 + 公式栏** | 每条自动/人工分支必须自带「触发信号 + 备选对比 + 6 项影响账单 + 干预/撤销口」；任意核心数字点击展开 `TraceDrawer` 确定性公式栏（LLM 只能在 trace 之上摘要，严禁另算数）。 |
-| 铁律 4 | **收敛配置底座，绝不另起炉灶** | 全部特征、约束、事件、行业模板统一收敛到现有 `v14.21` 的 `feature_registry.py`，不新建平行配置体系。 |
+| 铁律 4 | **收敛配置底座 + 零业务魔法数字 + 1-2-3 级一屏渐进配置** | 全部业务阈值、周期、权重、红线统一收敛至 `feature_registry` + `planning_policy` + `auto_plan_schedule / autonomy_policy / autonomy_rules`（严禁在业务代码写死魔法数字、严禁新建平行配置体系）；前端配置中心采用「1 级域导航 → 2 级摘要卡片 → 3 级滑出抽屉」一屏架构，绝不拥挤堆砌长表单。 |
 
 **明确不做（防跑偏）**
 1. 不改 `CockpitPage` 经营总览布局，不重做现有导航与信息架构；
@@ -134,6 +134,11 @@ flowchart LR
      merged_version_id TEXT DEFAULT '',
      actor TEXT NOT NULL DEFAULT '',
      trace_id TEXT NOT NULL DEFAULT '',
+     notify_at TEXT DEFAULT '',                   -- 计划通知时间（考虑定时窗口与免打扰时段）
+     notified_at TEXT DEFAULT '',                 -- 实际已通知时间（防重复推送）
+     auto_merge_at TEXT DEFAULT '',               -- 超时自动合并时间（高风险/冲突分支留空，永不超时自动合并）
+     escalate_at TEXT DEFAULT '',                 -- 超时升级催办时间
+     escalated_at TEXT DEFAULT '',                -- 实际已催办升级时间
      created_at TEXT NOT NULL,
      merged_at TEXT DEFAULT ''
    );
@@ -151,9 +156,13 @@ flowchart LR
      - 事务内：**统一打快照**（复写/扩展 `snapshots.py`，废弃平行回滚指针）→ 原子写业务表 → 发布新 `plan_versions` 并原子切 `is_active = 1` → **强制 `bump_write_version(conn)`** → `append_audit` → 标记 `merged` / `auto_merged`。
    - `revert_branch(conn, branch_id, actor)`:
      - 通过统一 `snapshot_id` 一键无损还原上一 `main` 版本，同时 `bump_write_version(conn)`。
-3. **6 条双向依赖边（明确约束范围）**：
+3. **6 条双向依赖边与触发防抖（全部可配置，零魔法数字）**：
    - 预测 → 安全库存 → 净需求 → 齐套/MPS → APS 排产 → 回写库存投影；
-   - **反向边（产能 → 共识需求）**：仅针对 **6 周提前备库（Pre-build）消化完之后仍剩余的净缺口**，自动生成带成本代价的 3 个选项（`加班` / `外协或跨线` / `压需求或晚交`）写入分支 `options_json`，绝不把已被 Pre-build 解决的峰值误报成异常。
+   - **反向边（产能 → 共识需求）**：仅针对 **可配置提前备库窗口（`peak_prebuild_weeks`，默认 6 周）消化完之后仍剩余的净缺口**，且缺口 ≥ 可配触发门槛（默认 `50` 箱）时，才自动生成带成本代价的备选方案写入分支 `options_json`，绝不把已被 Pre-build 解决的峰值误报成异常。
+   - **触发防抖与治理参数（落入 `planning_policy`）**：
+     - **变动死区（Deadband）**：预测变动 `< X%`（默认 `1%`）或安全库存变动 `< N` 箱（默认 `20` 箱）不新建噪音分支；
+     - **反向产能选项可配**：`加班 / 外协 / 跨线调拨 / 压需求或晚交` 逐项可配置启用开关、单位成本系数与推荐优先级顺序；
+     - **分支保留与自动归档**：已合并/驳回的历史分支保留天数（默认 `90` 天）后自动归档清理。
 4. **三大高频写入口接入分支**：
    - `POST /weather/refresh` → `create_and_compute(kind="event_upsert", source="weather")`；
    - `PUT /sop/safety-stock` & `/bulk` → `create_and_compute(kind="safety_stock_change")`；
@@ -169,33 +178,62 @@ flowchart LR
 
 ---
 
-### WP-03 自治引擎上电 + 渐进放权队列（L1 分支确认 → L2 护栏自动合并）（P0/P1）
+### WP-03 自治引擎上电 + 全可配置调度/通知/超时自动合并中心（L1 分支确认 → L2 护栏自动合并）（P0/P1）
 
-**目标**：给沉睡的 `autonomy_and_docs.py` 通电，默认以 **L1 人工确认分支** 跑通每日全自动智能，用「14 天采纳率信任条」引导客户平滑开启 **L2 护栏自动合并**。
+**目标**：给沉睡的 `autonomy_and_docs.py` 通电，默认以 **L1 人工确认分支** 跑通每日全自动智能，并将「**什么时候自动跑、什么时候自动通知/催办、多久无人处理自动合并**」全部做成可视化可配置规则，再用「14 天采纳率信任条」引导客户平滑开启 **L2 护栏自动合并**。
 
 **改哪里 / 怎么改**
-1. **默认上电与 L1 起步**：
-   - `autonomy_and_docs.py`：`auto_plan_schedule.is_enabled` 新库默认 `1`（默认每日 `06:30` 运行），`autonomy_mode` 扩展为 4 档（新增 `auto_merge_delay_minutes` 配置，默认 `120`）：
-     - `branch_confirm`（**L1 默认**）：全链一口气跑完 5 步产出 `plan_branches(status='awaiting_confirm')`，只在终点等待 1 次确认 Merge；逾期未审（如 10:00）自动标红催办主管；
-     - `timeout_auto_merge`（**L1.5 半托管**）：仅针对满足 `autonomy_rules` 护栏的低风险常规分支，06:30 算完通知复核，若 `auto_merge_delay_minutes`（如 120 分钟）内无人驳回/Fork，08:30 自动 `merge_branch(auto=True)` 并保留 48h 一键 Revert；高风险/冲突分支绝不超时自动合并，持续待审并升级催办；
-     - `exception_auto`（**L2 进阶**）：满足 `autonomy_rules` 护栏则秒级自动 `merge_branch(auto=True)` 并留 48h 可撤销回执，越界仍停在 `awaiting_confirm`；
-     - `strict`：所有步骤拆单逐项人工确认。
+1. **默认上电与三组全可配置策略（扩展现有 `auto_plan_schedule`、`autonomy_policy`、`autonomy_rules`）**：
+   - 所有新增字段同步双写 `backend/app/db/schema.sql` / `schema_pg.sql` 与 `migrations.py`；通过现有 `GET/PUT /api/v1/auto-plan/schedule` 与 `GET/PUT /api/v1/autonomy/policy` 读写，**每次变更强制写审计日志（`append_audit`）并立即重算 `next_run_at` 与待处理分支的定时字段**。
+   - **① 自动运行时间配置（`auto_plan_schedule`）**：
+     - `is_enabled`：新库默认 `1`（开启）；
+     - `cadence`：`daily | weekdays | weekly | interval_hours`（默认 `daily`）；
+     - `run_time`：主运行时间（默认 `06:30`），预留 `run_times_json` 支持每日多时段触发（如 `["06:30","13:30"]`）；
+     - `run_weekdays_json`：运行工作日（如 `[1,2,3,4,5]`）；
+     - `timezone`：时区（默认 `Asia/Shanghai`）；
+     - `factory`：运行范围（`all | DG | FS | SZ`）。
+   - **② 自动通知与催办配置（`auto_plan_schedule` / `autonomy_policy`）**：
+     - `notify_mode`：`scheduled_window`（默认定时窗口汇总通知）或 `immediate`（跑完立刻推送）；
+     - `notify_time`：定时通知时间（默认 `08:30`，避免 `06:30` 跑完就打扰员工）；
+     - `quiet_hours_start` / `quiet_hours_end`：免打扰时段（默认 `22:00`–`08:00`，落在免打扰时段内的通知顺延至结束时刻统一发送）；
+     - `notify_channels_json`：通知渠道（如 `["in_app","webhook","email"]`，复用现有通知中心与 `connectors` Outbox）；
+     - `remind_before_auto_merge_minutes`：自动合并前二次预警提前量（默认 `30` 分钟）；
+     - `escalate_after_minutes` & `escalate_target_role`：超时升级催办阈值（默认 `180` 分钟）与升级接收角色（默认 `管理层`）。
+   - **③ 超时无人处理自动合并配置（`autonomy_policy` + `autonomy_rules`）**：
+     - `autonomy_mode`（4 档）：
+       - `branch_confirm`（**L1 默认**）：全链一口气跑完 5 步产出 `plan_branches(status='awaiting_confirm')`，只在终点等待 1 次确认 Merge；逾期未审按 `escalate_after_minutes` 自动标红催办升级主管；
+       - `timeout_auto_merge`（**L1.5 半托管**）：仅针对满足 `autonomy_rules` 护栏的低风险常规分支，按 `notify_mode/notify_time` 通知复核，若在 `auto_merge_delay_minutes` 内无人驳回/Fork/暂停，到期自动执行 `merge_branch(auto=True)` 并保留可配时长一键 Revert；高风险/冲突分支**永远停在门禁等待显式确认，仅升级催办、绝不自动合并**；
+       - `exception_auto`（**L2 进阶**）：满足 `autonomy_rules` 护栏则秒级（`auto_merge_delay_minutes = 0`）自动 `merge_branch(auto=True)` 并留可撤销回执，越界仍停在 `awaiting_confirm`；
+       - `strict`：所有步骤拆单逐项人工确认。
+     - `auto_merge_delay_minutes`：超时自动合并宽限期（可配分钟/小时，默认 `120`；L2 秒合时为 `0`）；
+     - `auto_merge_clock_mode`：`work_hours_only`（**默认推荐**，配合 `auto_merge_work_start = '08:30'`、`auto_merge_work_end = '18:00'`，防止半夜/周末静默自动合并造成次日早班意外）或 `wall_clock`（自然时间连续倒计时）；
+     - `auto_merge_risk_ceiling`：自动合并风险上限（默认 `low_only` **硬安全锁**——高风险/冲突分支的 `auto_merge_at` 强制置空，绝不因无人处理而自动合并）；
+     - `revert_window_hours`：自动合并后一键无损撤销窗口（默认 `48` 小时）。
+   - **后台调度器接线**：复用现有 [main.py](file:///e:/new/backend/app/main.py) 的 `_auto_plan_scheduler_loop`（60 秒 tick + `acquire_distributed_lock`），新增 3 个幂等扫描器：
+     - `process_due_branch_notifications(conn)`（含首次通知与自动合并前 `remind_before_auto_merge_minutes` 预警）；
+     - `process_due_branch_auto_merges(conn)`（严格二次校验风险等级与 `expected_base_version_id` 乐观锁）；
+     - `process_due_branch_escalations(conn)`（逾期升级催办并写入站内通知/Outbox）。
    - `run_full_chain_auto_plan`（L781）改造为在 `plan_branches` 分支内执行，写 `auto_plan_runs`（增列 `branch_id`、`impact_json`、`merged_version_id`）及 `ai_clarifications`（增列 `branch_id`、`impact_json`、`auto_option`）。
-2. **分层护栏表 `autonomy_rules`**：
-   - 字段：`decision_type (demand_publish|mps_generate|aps_approve|safety_stock_apply|event_apply|expiry_action)`, `max_demand_delta_pct`, `max_ot_cost_increase`, `max_inventory_value_delta`, `max_waste_cost_delta`, `enabled`。
+2. **分层护栏表 `autonomy_rules` 与风控熔断（零硬编码）**：
+   - 字段：`decision_type (demand_publish|mps_generate|aps_approve|safety_stock_apply|event_apply|expiry_action)`, `max_demand_delta_pct`, `max_ot_cost_increase`, `max_inventory_value_delta`, `max_waste_cost_delta`, `owner_role`, `delegate_role_or_user`, `enabled`；
+   - **单日自动合并熔断器**：`max_auto_merges_per_day`（默认 `3` 次），超过上限当日强制转人工确认，防止上游异常数据导致连环误合；
+   - **L3 托管规则矩阵**：支持按 `factory / category / abc_class / shelf_life_days <= X / is_new_sku` 细粒度指定各自走 `L1 / L1.5 / L2`；
+   - **审批角色映射与休假代理转交**：各类决策的默认审批人（`owner_role`）、升级对象及休假代理人全部可配。
 3. **信任与结果闭环表 `decision_outcomes`**：
    - 每次 Merge / Fork / Reject 自动落库（记录 AI 推荐选项 vs 人工最终选择 + 原因 + 沉淀的 KB 规则 ID）；
-   - 计算「近 14 天直接采纳率」：在 L1 模式下当样本 ≥ 10 且采纳率 ≥ 90% 时，前端提示“建议将小幅度常规变动升级为 L2 护栏自动合并”。
+   - 计算「近 N 天直接采纳率」：统计窗口（默认 `14` 天）、最少样本数（默认 `10` 条）、推荐升级采纳率阈值（默认 `90%`）均在 `autonomy_policy` 可配；达标时前端提示“建议将小幅度常规变动升级为 L2 护栏自动合并”。
 4. **前端最小增量入口（不动总览布局）**：
    - `App.tsx` 顶栏（通知/天气旁）新增徽标：**`待确认 M`**（严格按 `owner_role == 当前角色` 过滤，点击跳转 `/decisions`）；
    - `DecisionCenterPage.tsx`（`/decisions`）顶部新增 3 个紧凑区块：
-     1) **今日自动方案分支（待合并 M）**：4 要素白盒卡 + `[✓ 确认合并]` / `[✎ 微调重算]` / `[✕ 驳回]`；
-     2) **最近自动运行账单 & 信任度**：展示每日 06:30 5 步耗时、影响金额、L2 已自动合并项的 **`[↺ 一键撤销]`** 按钮、当前模式切换（L1/L2）与 14 天采纳率；
+     1) **今日自动方案分支（待合并 M）**：4 要素白盒卡 + `[✓ 确认合并]` / `[✎ 微调重算]` / `[✕ 驳回]`；低风险待合并分支若启用 L1.5，额外展示实时倒计时标签 **`距自动合并剩余 HH:MM · [暂停自动合并]`**（支持单分支临时暂停，避免正在开会讨论时误合）；
+     2) **最近自动运行账单 & 信任度**：展示每日自动运行 5 步耗时、影响金额、L1.5/L2 已自动合并项的 **`[↺ 一键撤销]`** 按钮、当前模式切换（L1/L1.5/L2）与 14 天采纳率；
      3) **历史闭环复盘**：已生效决策的「结果评价（符合预期/偏差/错误）」打标。
+   - 新增「**自动调度、通知与超时合并设置**」配置面板（挂在 `/decisions` 设置抽屉与 `/config` 中心），可一站式配置自动运行时间/频次、通知时间/免打扰/渠道、合并前预警、催办升级、超时自动合并时长/工作时段计时模式、风险上限与撤销窗口。
 
 **验收标准（DoD）**
 - [ ] 新库启动 `GET /auto-plan/schedule` → `is_enabled=1`；`POST /auto-plan/run` 在 L1 下产出 1 条 `awaiting_confirm` 分支且不改 `main`；前端点击「确认合并」→ 原子生效并写入 `decision_outcomes` 与 KB。
 - [ ] 切至 L2（`exception_auto`）：护栏内自动 `auto_merged` 且 48h 内可一键 `Revert`；超阈值（如预测 +20%）自动暂停并出现在顶栏 `待确认 M`（按角色隔离验证：admin / planner / scheduler / data_mgr）。
+- [ ] 运行时间、通知时间/免打扰时段、超时自动合并宽限期与计时模式（`work_hours_only`）均可通过 API/UI 实时修改并立即重算 `next_run_at` 与待审分支定时字段；免打扰时段内通知自动顺延至结束时刻；低风险分支支持单条「暂停自动合并」；**高风险/冲突分支即使超过宽限期也绝不自动合并，仅触发升级催办**。
 
 ---
 
@@ -211,9 +249,12 @@ $$
 \text{SS}(s, w, t) = \min\Big(\, z(\text{SL}_{s,w}) \cdot \sigma_{\text{err}}(s, t) \cdot \sqrt{\text{LT}_{\text{weeks}}} \cdot k_{\text{event}}(s, t),\; \max(0, \text{可售寿命} - \text{LT}_{\text{days}} - \text{缓冲天数}) \cdot \bar{d}_{s,w} \,\Big)
 $$
 
-   - 服务水平目标 `SL` 分级（A/B/C 默认 `95% / 90% / 85%`，存入 `planning_policy` 可配）；
-   - $\sigma_{\text{err}}$ 取 `fva_audit` / 回测真实误差标准差（无回测取品类均值）；
-   - $k_{\text{event}}$ 读取 `event_calendar`（WP-07）：春节前 4–6 周自动抬升，节后自动回落至 `1.0`；
+   - **模型全参数可配置（落入 `planning_policy`，零魔法数字）**：
+     - 服务水平目标 `SL`：ABC 划分比例及 `A/B/C` 默认目标（默认 `95% / 90% / 85%`），支持按渠道或单品覆写；
+     - 误差 $\sigma_{\text{err}}$：取 `fva_audit` / 回测真实误差标准差（无回测取品类均值），回溯窗口（`8 / 12 / 26` 周）与是否自动剔除断货周/大促异常周均可配；
+     - $k_{\text{event}}$ 读取 `event_calendar`（WP-07）：节前自动抬升、节后自动回落至 `1.0`（提前/滞后周数与系数可配）；
+     - 保质期封顶缓冲天数、手工覆写默认有效期（如 `14 / 30` 天或长期）及到期前提醒天数可配；
+     - 重算死区（Deadband）：变动 `< ±5%` 且 `< ±20` 箱时不生成新分支；
    - 写入 `safety_stock_schedules`（增列 `source TEXT DEFAULT 'model'`、`calc_json TEXT`、`expires_at TEXT`）。
 2. 与自动计划集成：每日自动分支第 2.5 步调用 `recompute_all()`，差异打包进分支，绝不绕过 WP-02 直写。
 3. 人工覆盖：`PUT /sop/safety-stock` 写 `source='manual'` + 可选 `expires_at`（到期自动回落 `model` 推导值）。
@@ -243,7 +284,14 @@ $$
 3. **APS 效期软约束 + 降级转分支选项（关键架构修正）**：
    - CP-SAT 求解器内以**高惩罚软约束**引导排程满足 `完工后剩余寿命 ≥ 渠道红线`，**绝不写死硬约束导致 `INFEASIBLE` 崩溃**；
    - 排程完成后对仍存在 `shelf_life_risk` 的工单打角标，自动生成 3 个分支选项（`切低门槛渠道` / `减量分批` / `改期`）进 WP-02/03 确认队列。
-4. **临期批次闭环**：`remaining_days ≤ 阈值` 时生成带 `waste_risk_amount` 的处置分支（调拨有需求仓 / 促销清仓 / 停补产）。
+4. **临期批次闭环与全参数可配（落入 `channel_shelf_life_rules` / `planning_policy` / `feature_registry`）**：
+   - `remaining_days ≤ 阈值` 时生成带 `waste_risk_amount` 的处置分支（默认优先级 `调拨有需求仓 > 促销清仓 > 停补产`）；
+   - **全部阈值数据化，严禁写死**：
+     - **渠道效期红线表**：可视化增删渠道（商超/电商/特通/出口，默认 `2/3 · 1/2 · 1/3`）并支持按品类特例覆写；
+     - **在途质检缓冲天数**：按物料类型（常温默认 `1` 天 / 冷链或需 QMS 抽检默认 `2–3` 天）配置 `eta` 到可领料缓冲；
+     - **临期多级预警阈值**：黄牌/红牌剩余天数或剩余比例阈值及处置动作优先级顺序；
+     - **替代料与豁免权限**：BOM 缺料时是否自动启用替代料开关，及缺料强行开工豁免的角色权限；
+     - **APS 工艺与成本参数**：同工艺轻换线时长（默认 `15` 分钟）/深度 CIP 时长、小单合批上下限与 MOQ、分时电价（TOU）峰谷平电价与时段、效期软约束惩罚权重。
 
 **验收标准（DoD）**
 - [ ] 种子库重算：在途覆盖项 `effective_gap == 0` 且 `status == '在途覆盖'`；QMS 隔离 4 张 MO 全拦；全库 `开工日 < 缺料ETA` 的齐套已排产工单数 `= 0`。
@@ -263,7 +311,9 @@ $$
 2. **前端全局挂载 `TraceDrawer.tsx` + `TraceNumber.tsx`**：
    - 在 `App.tsx` 布局层挂 1 个右侧 480px 抽屉（Esc 关闭），包裹 `/`、`/demand`、`/sop`、`/inventory`、`/aps`、`/mps` 核心指标；
    - 抽屉展示：版本 chip、公式、输入源表、因子贡献条、命中约束（`binding` 高亮）、可点击的上游节点面包屑、底部 `[以此输入试算新分支]` 按钮（调用 WP-02 `precision="fast"`）。
-3. **AI 助手约束**：`agent/orchestrator.py` 输出的任何指标必须引用 `metrics_registry` 或带 `trace_ref`，只做文字摘要，禁止二次估算；查不到时明确回答“查不到”。
+3. **AI 助手约束与按角色脱敏配置**：
+   - `agent/orchestrator.py` 输出的任何指标必须引用 `metrics_registry` 或带 `trace_ref`，只做文字摘要，禁止二次估算；查不到时明确回答“查不到”；
+   - **可配置权限边界（`planning_policy` / `feature_registry`）**：支持按角色配置字段脱敏（如车间排程员仅看箱数/工时，管理层/财务看金额与资金占用）、是否允许 AI 主动发起草稿分支（仅试算不合并）、以及默认展示单位（万箱/万元）。
 
 **验收标准（DoD）**
 - [ ] `backend/tests/test_calc_trace.py` 覆盖 8 类节点，每类 `trace.value` 与页面同源 API 数值差 `≤ 0.01`；`safety_stock` 与 `demand_week` 公式重算闭合；`wo_schedule` 含产能/换线/加班/保质期约束且准确标出 `binding`。
@@ -271,27 +321,49 @@ $$
 
 ---
 
-### WP-07 配置即数据：扩展现有 `feature_registry.py`（严禁另起炉灶）（P1/P2）
+### WP-07 配置即数据：扩展现有 `feature_registry.py` + 一屏 1-2-3 级渐进配置中心（P1/P2）
 
-**目标**：把加因子、加事件、调约束、切行业包彻底收敛到 `v14.21` 刚建好的 [feature_registry.py](file:///e:/new/backend/app/services/feature_registry.py) 一套体系中，消灭配置多头管理。
+**目标**：把加因子、加事件、调约束、切行业包彻底收敛到 `v14.21` 刚建好的 [feature_registry.py](file:///e:/new/backend/app/services/feature_registry.py) 与现有核心配置底座中，消灭业务魔法数字和配置多头管理，并用**一屏 1-2-3 级渐进 UI** 保证清爽美观不拥挤。
 
 **改哪里 / 怎么改**
 1. **以 `feature_registry.py` 为唯一配置注册表（严禁新建平行 `config_registry`）**：
-   - 扩展每条注册项携带 `scope (L1_platform|L2_industry|L3_tenant)` 与 `applies_to_nodes[]`（前端 `/config` 每项旁展示 ⓘ「影响哪些计算节点」）；
-   - 将 `aps_constraints` / `aps_calendar` / `planning_policy` 中的班次（12h `08:00–20:00`）、加班上限、换线矩阵、CIP、模具、冷库、保质期收敛为统一渲染的 `effective_constraints`（APS 求解器与可执行计划表只读这一份，消灭“配置与计划表班次/换线打架”）。
-2. **新增 `event_calendar` 事件日历表（接入 `feature_registry` 的 `demand_feature`）**：
+   - 扩展每条注册项携带 `scope (L1_platform|L2_industry|L3_tenant)`、`visibility (common|advanced)` 与 `applies_to_nodes[]`（前端每项旁展示 ⓘ「影响哪些计算节点」）；
+   - 将 `aps_constraints` / `aps_calendar` / `planning_policy` 中的**基础作业与备库红线**全部收敛为统一渲染的 `effective_constraints`（APS 求解器与可执行计划表只读这一份，消灭“配置与计划表班次/换线打架”）：
+     - **班次与工作制度**：按厂/产线配起止时间（默认 `08:00–20:00` 12h）、每周开工天数、单日加班上限；
+     - **提前备库窗口（`peak_prebuild_weeks`）**：支持按**工厂/品类**差异化配置（如短保 `1–2` 周，礼盒耐储 `6–8` 周）；
+     - **排产冻结区**：冻结天数（默认 `D1–D3`）及解锁冻结区权限角色；
+     - **天气信号触发门槛**：温差 `±X°C` 或预警等级阈值才触发自动 `event_upsert` 分支。
+2. **零魔法数字三底座统一收敛（不建散乱新表）**：
+   1) `auto_plan_schedule` + `autonomy_policy` + `autonomy_rules`（自治、调度、通知、超时合并、熔断器、L3 托管矩阵、信任门槛、代理转交）
+   2) `planning_policy` + `channel_shelf_life_rules`（备库窗口、安全库存 `SL`/回溯/死区、渠道效期红线、在途质检缓冲、临期预警、脱敏与 AI 边界）
+   3) `feature_registry` + `event_calendar`（特征、约束、换线/CIP/TOU/惩罚权重、冻结区、天气与因子回测门槛、企业自有事件）
+3. **新增 `event_calendar` 事件日历表（接入 `feature_registry` 的 `demand_feature`）**：
    - 预置食品饮料行业 7 大节点：春节、中秋、端午、618、双 11、元旦、国庆（含 `uplift_pct`、`dip_pct`、`lead_weeks`、`tail_weeks`）；
-   - 同时驱动预测基线与 WP-04 安全库存的 $k_{\text{event}}$；天气事件通过 `event_upsert` 分支注入。
-3. **4 步可视化「加一个因子」工作台**：
-   - 基于现有 `/factors/studio/*`（`routers/cleaning_factors.py`）补齐 4 步向导：① 定义数据源/方向/权重 → ② 绑定作用节点 → ③ 影子回测对比 WAPE 变化 → ④ 发布进下一版本预测分支（全程不改代码不重启）。
-4. **行业包实心化 & 清理僵尸开关**：
-   - 为 `core/industry_packs.py` 3 套行业包补齐「对象 / 工艺模板 / 约束模板 / 事件模板 / 报表集 / 角色模板」六段实体配置；
+   - 支持企业自由增删自有活动（经销商订货会、周年庆、开学季等），同时驱动预测基线与 WP-04 安全库存的 $k_{\text{event}}$；天气事件通过 `event_upsert` 分支注入。
+4. **4 步可视化「加一个因子」工作台（回测门槛可配）**：
+   - 基于现有 `/factors/studio/*`（`routers/cleaning_factors.py`）补齐 4 步向导：① 定义数据源/方向/权重 → ② 绑定作用节点 → ③ 影子回测对比 WAPE 变化（WAPE 最低改善门槛 `≥ X%` 与回测窗口 `N` 周可配，达标才标「推荐发布」）→ ④ 发布进下一版本预测分支（全程不改代码不重启）。
+5. **行业包实心化 & 清理僵尸开关**：
+   - 为 `core/industry_packs.py` 3 套行业包补齐「对象 / 工艺模板 / 约束模板 / 事件模板 / 报表集 / 角色模板」六段实体配置（实现新客户开箱零配置直接可用）；
    - 对当前后端 0 引用的 `cap_execution_loop`、`cap_campaign_lot` 要么接通真实消费逻辑，要么标 `experimental` 并从配置界面隐藏。
+6. **前端「一屏 1-2-3 级」渐进式配置中心设计（`1440×900` 一屏看完、绝不拥挤）**：
+   - **第 1 级 · 左侧极简 5 域导航**（固定一屏高度，不滚屏）：
+     1) `自治与调度`（运行时间、通知/免打扰、超时自动合并、熔断器、L3 托管矩阵、代理转交）
+     2) `产销与库存策略`（`peak_prebuild_weeks`、ABC/SL 安全库存、Deadband 死区、反向产能选项、分支归档）
+     3) `保质期与齐套红线`（渠道效期红线表、在途质检缓冲、临期多级预警与处置优先级、替代料与豁免权限）
+     4) `工厂与排产约束`（班次与加班上限、冻结区、换线/CIP、MOQ 合批、TOU 电价、效期软惩罚权重）
+     5) `事件、因子与权限`（7 大节日与自有事件、天气触发门槛、4 步加因子与回测线、字段脱敏、AI 助手边界）
+   - **第 2 级 · 右侧一屏 2×3 摘要卡片网格**：
+     - 顶部精简工具条：`行业包默认徽标` + `常用 / 全部` 视图切换 + `[恢复行业默认]`；
+     - 每张卡片仅展示 **「标题 + 1 行当前生效摘要值 + 核心开关/快捷值 + `精调 →`」**，严格控制在 `1440×900` 单屏内完整呈现，留白舒适、零长表单拥挤。
+   - **第 3 级 · 右侧 520px 滑出抽屉精调（点击第 2 级卡片展开）**：
+     - 内部分为 **「常用参数」**（默认展开）与 **「高级策略」**（默认折叠：Deadband、熔断器、误差回溯窗口、在途质检缓冲、惩罚权重、脱敏与信任升级门槛等）；
+     - 抽屉底部固定显示 `applies_to_nodes[]` 影响计算节点链路 + `[试算分支影响]` / `[保存生效]`（自动写审计与 `bump_write_version()`）。
 
 **验收标准（DoD）**
 - [ ] 前端 4 步新增一个外部因子并发布 → 下一次预测分支 `factor_contributions` 与 `TraceDrawer` 均可见其贡献与回测 WAPE 差。
 - [ ] 修改事件日历「春节 uplift 30%」→ 重算分支后节前安全库存与净需求同步联动；修改换线矩阵或班次 → APS 排产与可执行计划表 100% 同步变化。
 - [ ] `test_industry_caps_wired.py`：所有可见 `cap_*` 开关 100% 在后端有真实消费点，无空壳开关。
+- [ ] `1440×900` 浏览器截图验证配置中心：第 1 级 5 域导航 + 第 2 级 2×3 摘要卡一屏完整展示无滚屏拥挤；点击进入第 3 级抽屉默认展开常用、折叠高级；点击 `[恢复行业默认]` 可还原行业包预设且业务代码无硬编码魔法数字。
 
 ---
 
@@ -306,7 +378,7 @@ $$
 
 ---
 
-## 4. 端到端验收矩阵（AC-01 ~ AC-16）
+## 4. 端到端验收矩阵（AC-01 ~ AC-18）
 
 | 编号 | 验收场景 | 对应 WP | 自动化门禁 |
 |---|---|---|---|
@@ -326,6 +398,8 @@ $$
 | AC-14 | UI 4 步加外部因子 → 发布 → 出现在下版预测 `factor_contributions` 与 `TraceDrawer` | WP-07 | pytest + E2E |
 | AC-15 | 预置 7 大节日；修改约束模板（班次/换线）后 APS 与可执行计划表 100% 同步；所有可见 `cap_*` 100% 后端接线 | WP-07 | `test_industry_caps_wired.py` |
 | AC-16 | 全量 `pytest backend/tests` 0 failed；`npx tsc --noEmit` 0 error；`npm test` 全绿；`npm run build` 成功；`: any` = 0 | 全局 | CI Gate |
+| AC-17 | 自动运行时间/频次、定时通知与免打扰顺延、合并前预警、超时自动合并宽限期（`work_hours_only` 计时 + 单分支暂停）均实时可配生效；高风险/冲突分支硬锁定永不超时自动合并，只升级催办 | WP-03 | `test_autonomy_schedule_config.py` + E2E |
+| AC-18 | 配置中心 `1440×900` 呈一屏 1-2-3 级布局（5 域左导航 → 2×3 摘要卡 → 520px 抽屉常用展开/高级折叠），零拥挤滚屏；7 大类业务参数全部收敛三底座、零硬编码魔法数字，且支持一键恢复行业包默认 | WP-07 | Playwright 截图 + `test_config_zero_magic.py` |
 
 ---
 
