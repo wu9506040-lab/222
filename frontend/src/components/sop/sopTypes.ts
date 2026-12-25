@@ -51,6 +51,9 @@ export interface WarehouseLevel {
   shelf_life_ratio: number;
   max_transferable: number;
   base_safety_stock?: number;
+  ss_source?: 'model' | 'manual' | 'default';
+  ss_expires_at?: string;
+  ss_model_ready?: boolean;
   safety_schedule?: { effective_from: string; effective_to: string; safety_stock_qty: number; reason: string } | null;
 }
 
@@ -231,16 +234,30 @@ export interface MaterialItemV3 {
   supplier: string;
   lead_time_days: number;
   on_hand: number;
+  usable_onhand?: number;
+  qms_quarantined_qty?: number;
   safety_stock: number;
   in_transit: number;
+  in_transit_covered?: boolean;
   eta_date: string;
   plan_week_demand: number;
   raw_gap: number;
   effective_gap: number;
+  true_effective_gap?: number;
   kitting_pct: number;
   status: string;
+  truth_status?: string;
   affected_mo: string[];
+  qms_blocked_mos?: string[];
   alternate: MaterialAlternate | null;
+}
+
+export interface MaterialTruthSummary {
+  true_shortage_count: number;
+  in_transit_covered_count: number;
+  qms_blocked_mo_count: number;
+  qms_blocked_mos: string[];
+  fefo_enabled: boolean;
 }
 
 export interface MaterialsV3Response {
@@ -254,6 +271,7 @@ export interface MaterialsV3Response {
     active_alternate_count: number;
     total_alt_available_qty: number;
     total_work_orders: number;
+    truth_summary?: MaterialTruthSummary;
   };
   materials: MaterialItemV3[];
   updated_at: string;

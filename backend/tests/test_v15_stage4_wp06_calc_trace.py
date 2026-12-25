@@ -180,3 +180,40 @@ def test_demand_page2_remediation_ssot_and_trace():
         assert tr_dt["node_type"] == "demand_total"
         inp_sum = sum(float(i["value"]) for i in tr_dt["inputs"] if isinstance(i.get("value"), (int, float)))
         assert abs(float(tr_dt["value"]) - inp_sum) <= 0.01
+
+
+def test_sop_page3_remediation_truth_filter_and_ss_source():
+    """验证第三页产销平衡 8 项修复：WP-05 齐套真相叠加、与总览黄金口径严格同源、单厂过滤与真实 ss_source。"""
+    from backend.app.services import cockpit, inventory_truth, sop
+
+    with connection.db_session() as conn:
+        mat_all = sop.get_materials_v3(conn, factory="all")
+        ck_all = cockpit.get_cockpit_overview(conn, factory="all", horizon_weeks=12)
+        truth_all = inventory_truth.evaluate_wo_kitting(conn, factory="all")["summary"]
+        k_all = mat_all["kpis"]
+
+        # 1. 与总览/WP-05 真相引擎严格同源（不依赖易变的种子工单总数）
+        assert k_all["blocked_wo_count"] == ck_all["kpis"]["blocked_work_orders"]
+        ts_all = k_all["truth_summary"]
+        assert ts_all["true_shortage_count"] == truth_all["true_shortage_count"]
+        assert ts_all["in_transit_covered_count"] == truth_all["in_transit_covered_count"]
+        assert ts_all["qms_blocked_mo_count"] == truth_all["qms_blocked_mo_count"]
+
+        # 2. 确认物料级增量字段齐全
+        assert all(
+            "truth_status" in m and "true_effective_gap" in m and "qms_quarantined_qty" in m
+            for m in mat_all["materials"]
+        )
+
+        # 3. 单厂 FS 过滤：仅返回 FS 工单实际消耗物料，严禁跨厂混入 77 项全集团物料
+        mat_fs = sop.get_materials_v3(conn, factory="FS")
+        truth_fs = inventory_truth.evaluate_wo_kitting(conn, factory="FS")["summary"]
+        assert 0 < len(mat_fs["materials"]) < len(mat_all["materials"])
+        assert mat_fs["kpis"]["truth_summary"]["qms_blocked_mo_count"] == truth_fs["qms_blocked_mo_count"]
+
+        # 4. 分仓安全线真实来源 ss_source 必须为 model / manual / default
+        ih = sop.get_inventory_health_v3(conn, factory="all")
+        assert ih["alerts"], "expected inventory alerts"
+        wl0 = ih["alerts"][0]["warehouse_levels"][0]
+        assert wl0.get("ss_source") in ("model", "manual", "default")
+        assert "ss_expires_at" in wl0

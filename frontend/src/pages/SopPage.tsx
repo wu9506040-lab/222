@@ -98,6 +98,87 @@ export default function SopPage() {
   const [submittingSim, setSubmittingSim] = useState<boolean>(false);
   const [autoSchedBusy, setAutoSchedBusy] = useState<boolean>(false);
   const [autoSchedBanner, setAutoSchedBanner] = useState<string | null>(null);
+  const [branchBusyKey, setBranchBusyKey] = useState<string>('');
+
+  async function handleOpenBalanceBranch(week?: string, bottleneckLine?: string, netGap?: number) {
+    const busyKey = week || 'balance-all';
+    setBranchBusyKey(busyKey);
+    try {
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
+        kind: 'forecast_adjust',
+        title: week
+          ? `产销缺口处置分支：${week}（${bottleneckLine || '瓶颈线'} 净缺口 ${Math.round(netGap || 0)} ${_uom}）`
+          : '未来 8 周产销净缺口加班/外协分支试算',
+        payload: {
+          factory,
+          delta_pct: 0,
+          week: week || '',
+          bottleneck_line: bottleneckLine || '',
+          net_gap: netGap || 0,
+        },
+        precision: 'fast',
+        owner_role: currentUser.role || '计划员',
+        actor: currentUser.display_name,
+      });
+      if (res?.branch) {
+        setSsBranch(res.branch);
+        pushToast('ok', `已生成产销缺口处置分支 ${res.branch.branch_id}（主分支未改动，请对比方案成本后决策）`);
+      }
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '生成产销缺口分支失败');
+    } finally {
+      setBranchBusyKey('');
+    }
+  }
+
+  async function handleOpenExpiryBranch(alert: InventoryAlert) {
+    setBranchBusyKey(`expiry-${alert.alert_id}`);
+    try {
+      const res = await apiPost<{ branches?: PlanBranchDiffRecord[] }>('/inventory-truth/near-expiry/scan', { factory });
+      const list = res?.branches || [];
+      const matched = list.find((b) => String(b.payload?.sku_id || '') === alert.sku_id || b.title.includes(alert.sku_name)) || list[0];
+      if (matched) {
+        setSsBranch(matched);
+        pushToast('ok', `已生成临期去库处置分支 ${matched.branch_id}（主分支未改动）`);
+        return;
+      }
+      pushToast('warn', '当前未扫描到需拦截的临期批次，可切换至「渠道效期红线与临期止损」清单核查');
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '生成临期去库分支失败');
+    } finally {
+      setBranchBusyKey('');
+    }
+  }
+
+  async function handleOpenOverstockBranch(alert: InventoryAlert) {
+    setBranchBusyKey(`overstock-${alert.alert_id}`);
+    try {
+      const curWh = alert.warehouse_levels.find((w) => w.warehouse_code === alert.warehouse_code);
+      const targetSs = Math.max(0, Math.round((curWh?.safety_stock ?? 200) * 0.85));
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
+        kind: 'safety_stock_change',
+        title: `控产降库分支：${alert.sku_name}@${alert.warehouse_name}（安全线 → ${targetSs} ${_uom}）`,
+        payload: {
+          sku_id: alert.sku_id,
+          warehouse_code: alert.warehouse_code,
+          safety_stock_qty: targetSs,
+          factory,
+          reason: '积压控产降库试算（下调安全线 15%）',
+        },
+        precision: 'fast',
+        owner_role: currentUser.role || '计划员',
+        actor: currentUser.display_name,
+      });
+      if (res?.branch) {
+        setSsBranch(res.branch);
+        pushToast('ok', `已生成控产降库分支 ${res.branch.branch_id}（主分支未改动）`);
+      }
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '生成控产降库分支失败');
+    } finally {
+      setBranchBusyKey('');
+    }
+  }
 
   async function handleAutoScheduleShortage(targetSkuId?: string, targetWh?: string, topN = 5) {
     setAutoSchedBusy(true);
@@ -408,7 +489,8 @@ export default function SopPage() {
     const list = matData?.materials ?? [];
     const kw = search.trim().toLowerCase();
     return list.filter((m) => {
-      if (matOnlyRisk && m.status === '齐套充足') return false;
+      const effSt = m.truth_status || m.status;
+      if (matOnlyRisk && effSt === '齐套充足') return false;
       if (!kw) return true;
       return `${m.material_name}${m.material_id}${m.supplier}${m.material_type}`.toLowerCase().includes(kw);
     });
@@ -483,7 +565,41 @@ export default function SopPage() {
 
   function handleExportCsv() {
     const stamp = new Date().toISOString().slice(0, 10);
-    if (view === 'product') {
+    if (view === 'balance') {
+      const fcRows = (balanceData?.balance_trend || []).filter((pt) => pt.phase === 'forecast');
+      const invByWk = new Map((balanceData?.inventory_trend || []).map((x) => [x.week, x]));
+      const rows: (string | number)[][] = [
+        ['周次', `预测需求(${_uom})`, `有效产能(${_uom})`, `计划产出含备库(${_uom})`, `提前备库入(${_uom})`, `提前备库用(${_uom})`, `备库后净缺口(${_uom})`, `期末预计库存(${_uom})`, '全网可售天数', '平衡状态'],
+        ...fcRows.map((pt) => {
+          const pbIn = Math.round(Number(pt.prebuild_in_qty || 0));
+          const pbUse = Math.round(Number(pt.prebuild_use_qty || 0));
+          const netGap = Math.round(Number(pt.net_gap_after_prebuild ?? pt.gap ?? 0));
+          const rawGap = Math.round(Number(pt.gap || 0));
+          const invPt = invByWk.get(pt.week);
+          const statusLabel = netGap > 0
+            ? '净缺口需处置'
+            : rawGap > 0 && pbUse > 0
+              ? '提前备库已化解'
+              : pbIn > 0
+                ? '提前备库蓄水'
+                : '产销平衡';
+          return [
+            pt.week,
+            Math.round(pt.forecast_need),
+            Math.round(pt.effective_capacity),
+            Math.round(pt.planned_output_with_prebuild ?? pt.planned_output),
+            pbIn,
+            pbUse,
+            Math.max(0, netGap),
+            invPt ? Math.round(invPt.inventory) : '',
+            invPt?.network_dos_days ?? '',
+            statusLabel,
+          ];
+        }),
+      ];
+      downloadCsv(rows, `产销平衡总表-${stamp}.csv`);
+      pushToast('ok', `已导出 ${fcRows.length} 周产销平衡总表`);
+    } else if (view === 'product') {
       const rows: (string | number)[][] = [
         ['SKU编码', '商品名称', '品类', '现有库存', '在途库存', '安全库存', '可售天数', '最短保质期(天)', '总保质期(天)', '库存金额(万元)', '健康状态'],
         ...(health?.products ?? []).map((p) => [
@@ -495,10 +611,11 @@ export default function SopPage() {
       pushToast('ok', `已导出 ${health?.products.length ?? 0} 条成品库存健康明细`);
     } else {
       const rows: (string | number)[][] = [
-        ['物料编码', '物料名称', '类型', '供应商', '现有库存', '安全库存', '在途PO', '到货ETA', '排产需求', '有效缺口', '齐套率(%)', '状态'],
+        ['物料编码', '物料名称', '类型', '供应商', '现有库存', '可用库存', 'QMS隔离量', '安全库存', '在途PO', '到货ETA', '排产需求', '真有效缺口', '齐套率(%)', '真相状态'],
         ...filteredMaterials.map((m) => [
-          m.material_id, m.material_name, m.material_type, m.supplier, m.on_hand, m.safety_stock,
-          m.in_transit, m.eta_date || '—', m.plan_week_demand, m.effective_gap, m.kitting_pct, m.status,
+          m.material_id, m.material_name, m.material_type, m.supplier, m.on_hand, m.usable_onhand ?? m.on_hand,
+          m.qms_quarantined_qty ?? 0, m.safety_stock, m.in_transit, m.eta_date || '—',
+          m.plan_week_demand, m.true_effective_gap ?? m.effective_gap, m.kitting_pct, m.truth_status || m.status,
         ]),
       ];
       downloadCsv(rows, `原料齐套与替代料清单-${stamp}.csv`);
@@ -540,10 +657,13 @@ export default function SopPage() {
           <button
             className={`v3-sop-tab ${view === 'material' ? 'is-active' : ''}`}
             onClick={() => { setView('material'); setSearch(''); }}
+            title={matKpis?.truth_summary
+              ? `真缺料 ${matKpis.truth_summary.true_shortage_count} 项 · 在途已覆盖 ${matKpis.truth_summary.in_transit_covered_count} 项 · QMS 隔离拦截 ${matKpis.truth_summary.qms_blocked_mo_count} 单`
+              : '查看未来 14 天原材料与包材齐套状态'}
           >
             原材料齐套与保供
-            <span className={`v3-tab-badge ${(matKpis?.blocked_wo_count ?? 0) > 0 ? 'is-risk' : ''}`}>
-              {matKpis?.shortage_material_count ?? 0}
+            <span className={`v3-tab-badge ${((matKpis?.truth_summary?.true_shortage_count ?? matKpis?.shortage_material_count ?? 0) > 0 || (matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0) ? 'is-risk' : ''}`}>
+              {matKpis?.truth_summary ? matKpis.truth_summary.true_shortage_count : (matKpis?.shortage_material_count ?? 0)}
             </span>
           </button>
           {isSingleWarehouse && (
@@ -694,8 +814,8 @@ export default function SopPage() {
         </div>
       )}
 
-      {/* 顶部 KPI：异常处置工作台采用单行紧凑条确保一屏完整展示；其余视图展示完整分仓卡片 */}
-      {view === 'product' && productSubView === 'alerts' ? (
+      {/* 顶部 KPI 按当前视角精准展示，消除 8 卡叠罗汉与跨视角错位 */}
+      {view === 'product' && (productSubView === 'alerts' ? (
         <div className="v1414-sop-kpi-ribbon" data-sop-kpi-ribbon="1">
           <div className="v1414-kpi-pill">
             <span className="muted">全网总库存</span>
@@ -765,6 +885,70 @@ export default function SopPage() {
           channelAlerts={channelAlerts}
           expiryBoard={expiryBoard}
         />
+      ))}
+
+      {view === 'material' && (
+        <div className="v3-sop-kpis" data-sop-material-kpis="1">
+          <div className="card v3-kpi-card">
+            <div className="v3-kpi-head">
+              <span>未来 14 天完全齐套率</span>
+              <span className={`pill ${(matKpis?.blocked_wo_count ?? 0) > 0 ? 'pill-risk' : 'pill-ok'}`}>
+                受阻 {matKpis?.blocked_wo_count ?? 0} 单
+              </span>
+            </div>
+            <div className="v3-kpi-val tnum">
+              <TraceNumber traceRef="kitting_rate:all:main" title="点击查看 14 天原料齐套率白盒公式">
+                {fmtNum(matKpis?.kitting_rate_pct ?? 0, 1)}%
+              </TraceNumber>
+              {(matKpis?.kitting_delta_pct ?? 0) > 0 && (
+                <small className="v3-delta-up">+{matKpis?.kitting_delta_pct}% 替代料增益</small>
+              )}
+            </div>
+            <div className="v3-kpi-sub">共 {matKpis?.total_work_orders ?? 0} 笔工单校验 · 与经营总览同源</div>
+          </div>
+          <div className="card v3-kpi-card">
+            <div className="v3-kpi-head">
+              <span>真缺料项数（扣在途/隔离）</span>
+              <span className={`pill ${(matKpis?.truth_summary?.true_shortage_count ?? 0) > 0 ? 'pill-risk' : 'pill-ok'}`}>
+                WP-05 真值
+              </span>
+            </div>
+            <div className="v3-kpi-val tnum" style={{ color: (matKpis?.truth_summary?.true_shortage_count ?? 0) > 0 ? '#dc2626' : '#047857' }}>
+              <TraceNumber traceRef="kitting:all:main" title="点击查看真实齐套与在途覆盖计算链">
+                {matKpis?.truth_summary ? matKpis.truth_summary.true_shortage_count : (matKpis?.shortage_material_count ?? 0)} 项
+              </TraceNumber>
+            </div>
+            <div className="v3-kpi-sub">
+              {factory === 'all' ? '已剔除在途 PO 可覆盖的假缺料' : `仅统计 ${factory} 工厂工单消耗物料`}
+            </div>
+          </div>
+          <div className="card v3-kpi-card">
+            <div className="v3-kpi-head">
+              <span>在途 PO 已覆盖（消假缺料）</span>
+              <span className="pill pill-info">按 ETA 抵扣</span>
+            </div>
+            <div className="v3-kpi-val tnum" style={{ color: '#1d4ed8' }}>
+              {matKpis?.truth_summary?.in_transit_covered_count ?? 0} 项
+            </div>
+            <div className="v3-kpi-sub">现货低于需求但有效在途足额覆盖，无需虚报缺料</div>
+          </div>
+          <div className="card v3-kpi-card">
+            <div className="v3-kpi-head">
+              <span>QMS 质量隔离拦截</span>
+              <span className={`pill ${(matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0 ? 'pill-risk' : 'pill-ok'}`}>
+                {(matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0 ? '严禁排产放行' : '无隔离'}
+              </span>
+            </div>
+            <div className="v3-kpi-val tnum" style={{ color: (matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0 ? '#7c3aed' : '#047857' }}>
+              {matKpis?.truth_summary?.qms_blocked_mo_count ?? 0} 单
+            </div>
+            <div className="v3-kpi-sub" title={(matKpis?.truth_summary?.qms_blocked_mos ?? []).join('、')}>
+              {(matKpis?.truth_summary?.qms_blocked_mos ?? []).length > 0
+                ? `受拦：${(matKpis?.truth_summary?.qms_blocked_mos ?? []).slice(0, 3).join(' / ')}`
+                : '当前无受 QMS 质量隔离影响的工单'}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 二层渐进式披露：分渠道保质期允收分级预警抽屉（释放首屏 170px 高度给异常处置主工作台） */}
@@ -791,12 +975,20 @@ export default function SopPage() {
             <div className="v3-sop-kpis">
               <div className="card v3-kpi-card">
                 <div className="v3-kpi-label">未来 {fcRows.length} 周预测总需求</div>
-                <div className="v3-kpi-val tnum">{fmtNum(totalDemand)} {_uom}</div>
+                <div className="v3-kpi-val tnum">
+                  <TraceNumber traceRef="demand_total:all:main" title="点击查看未来 8 周需求预测构成公式">
+                    {fmtNum(totalDemand)} {_uom}
+                  </TraceNumber>
+                </div>
                 <div className="v3-kpi-sub">与经营总览、需求预测 100% 同源</div>
               </div>
               <div className="card v3-kpi-card">
                 <div className="v3-kpi-label">区间有效总产能</div>
-                <div className="v3-kpi-val tnum">{fmtNum(totalCap)} {_uom}</div>
+                <div className="v3-kpi-val tnum">
+                  <TraceNumber traceRef="capacity_bottleneck:top:main" title="点击查看瓶颈产线与有效工时公式">
+                    {fmtNum(totalCap)} {_uom}
+                  </TraceNumber>
+                </div>
                 <div className="v3-kpi-sub">按 12h/天工作制与产线稼动率核算</div>
               </div>
               <div className="card v3-kpi-card">
@@ -807,7 +999,9 @@ export default function SopPage() {
               <div className="card v3-kpi-card">
                 <div className="v3-kpi-label">备库后净缺口（需人工拍板）</div>
                 <div className="v3-kpi-val tnum" style={{ color: totalNetGap > 0 ? '#dc2626' : '#047857' }}>
-                  {fmtNum(totalNetGap)} {_uom}
+                  <TraceNumber traceRef="net_gap:all:main" title="点击查看 6 周提前备库后净缺口计算链">
+                    {fmtNum(totalNetGap)} {_uom}
+                  </TraceNumber>
                 </div>
                 <div className="v3-kpi-sub">
                   {totalNetGap > 0 ? '突破仓容/保质期红线，建议瓶颈产线加班或外协' : '全部周次产销平衡，无需额外加班'}
@@ -822,10 +1016,20 @@ export default function SopPage() {
                     周度产-销-存平衡总表（需求 · 产能 · 提前备库 · 期末库存 · 净缺口）
                   </h3>
                   <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
-                    与经营总览大盘同源计算；点击「成品库存与分仓调拨」可下钻单品分仓水位，点击「库存齐套」可核查工单齐套与质检放行。
+                    与经营总览大盘同源计算；点击「生成加班/外协分支试算」可在当前页对比三套产能方案成本，点击「成品库存与分仓调拨」可下钻单品水位。
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {totalNetGap > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary"
+                      disabled={branchBusyKey === 'balance-all'}
+                      onClick={() => void handleOpenBalanceBranch(undefined, undefined, totalNetGap)}
+                    >
+                      {branchBusyKey === 'balance-all' ? '试算中…' : '生成加班/外协分支试算'}
+                    </button>
+                  )}
                   <button type="button" className="btn btn-xs" onClick={() => setView('product')}>
                     去分仓补货与调拨 →
                   </button>
@@ -884,15 +1088,25 @@ export default function SopPage() {
                           <td>
                             <span className={`v136-status ${statusCls}`}>{statusLabel}</span>
                           </td>
-                          <td style={{ textAlign: 'right' }}>
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                             {netGap > 0 ? (
-                              <button
-                                type="button"
-                                className="btn btn-xs btn-primary"
-                                onClick={() => navigate(`/aps?focus=capacity&week=${pt.week}&line=${pt.bottleneck_line || ''}`)}
-                              >
-                                去排程加班/外协 →
-                              </button>
+                              <div style={{ display: 'inline-flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-soft"
+                                  disabled={branchBusyKey === pt.week}
+                                  onClick={() => void handleOpenBalanceBranch(pt.week, pt.bottleneck_line, netGap)}
+                                >
+                                  {branchBusyKey === pt.week ? '算中…' : '分支试算'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-xs btn-primary"
+                                  onClick={() => navigate(`/aps?focus=capacity&week=${pt.week}&line=${pt.bottleneck_line || ''}`)}
+                                >
+                                  去排程 →
+                                </button>
+                              </div>
                             ) : (
                               <span className="muted" style={{ fontSize: 12 }}>无需干预</span>
                             )}
@@ -1126,7 +1340,20 @@ export default function SopPage() {
                                     </b>
                                   </div>
                                   <div className="muted">
-                                    最低水位 <b>{fmtNum(minNoAct)}</b> → <b style={{ color: '#047857' }}>{minWithP >= 0 ? '+' : ''}{fmtNum(minWithP)} {_uom}</b>（稳在安全线上）
+                                    {(() => {
+                                      const sLine = liveProjection[0]?.safety_line ?? 0;
+                                      const minW2 = liveProjection.length > 1 ? Math.min(...liveProjection.slice(1).map((pt) => pt.with_plan)) : minWithP;
+                                      const tail = minWithP >= sLine
+                                        ? '（全程稳在安全线上）'
+                                        : minW2 >= sLine
+                                          ? '（次周起恢复至安全线上，首周受冻结/交付期约束）'
+                                          : '（仍低于安全线，建议叠加跨仓调拨或加急排产）';
+                                      return (
+                                        <>
+                                          最低水位 <b>{fmtNum(minNoAct)}</b> → <b style={{ color: minWithP >= sLine ? '#047857' : '#d97706' }}>{minWithP >= 0 ? '+' : ''}{fmtNum(minWithP)} {_uom}</b>{tail}
+                                        </>
+                                      );
+                                    })()}
                                   </div>
                                 </>
                               ) : (
@@ -1309,7 +1536,28 @@ export default function SopPage() {
                             <div className="v3-wh-card-nums tnum">
                               <span>现货 {fmtNum(wl.on_hand, 0)}</span>
                               <TraceNumber traceRef={`safety_stock:${selectedAlert.sku_id}@${wl.warehouse_code}:main`} title="点击查看 {z, σ, LT, k_event, 保质期封顶} 公式分解">
-                                <span>安全线 {fmtNum(wl.safety_stock, 0)} <span className="pill pill-info" style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}>模型</span></span>
+                                <span>
+                                  安全线 {fmtNum(wl.safety_stock, 0)}{' '}
+                                  {wl.ss_source === 'model' ? (
+                                    <span className="pill pill-info" style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}>模型</span>
+                                  ) : wl.ss_source === 'manual' ? (
+                                    <span
+                                      className="pill pill-warn"
+                                      style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}
+                                      title={wl.ss_expires_at ? `手工覆盖有效期至 ${wl.ss_expires_at}` : '手工设定'}
+                                    >
+                                      手工
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="pill pill-neutral"
+                                      style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}
+                                      title="静态基线水位，点击下方「模型重算安全线」可按 WP-04 动态推导"
+                                    >
+                                      基线
+                                    </span>
+                                  )}
+                                </span>
                               </TraceNumber>
                               <span>在途 {fmtNum(wl.in_transit, 0)}</span>
                             </div>
@@ -1389,22 +1637,51 @@ export default function SopPage() {
                     </div>
                   )}
                   <div className="v3-calc-actions v1414-compact-actions" data-alert-actions="1">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      data-testid="v142-auto-schedule-btn"
-                      disabled={autoSchedBusy}
-                      onClick={() => void handleAutoScheduleShortage(selectedAlert?.sku_id, (selectedAlert as (InventoryAlert & { warehouse_code?: string }) | undefined)?.warehouse_code, 1)}
-                    >
-                      {autoSchedBusy ? '正在自动排产…' : '⚡ 立即采纳并自动排产'}
-                    </button>
+                    {selectedAlert.severity === 'shortage' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        data-testid="v142-auto-schedule-btn"
+                        disabled={autoSchedBusy}
+                        onClick={() => void handleAutoScheduleShortage(selectedAlert?.sku_id, selectedAlert.warehouse_code, 1)}
+                      >
+                        {autoSchedBusy ? '正在自动排产…' : '⚡ 立即采纳并自动排产'}
+                      </button>
+                    )}
+                    {selectedAlert.severity === 'expiry' && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          data-testid="v15-expiry-branch-btn"
+                          disabled={branchBusyKey === `expiry-${selectedAlert.alert_id}`}
+                          onClick={() => void handleOpenExpiryBranch(selectedAlert)}
+                        >
+                          {branchBusyKey === `expiry-${selectedAlert.alert_id}` ? '扫描中…' : '生成临期去库分支试算'}
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => setProductSubView('expiry')}>
+                          查看临期特通止损清单 →
+                        </button>
+                      </>
+                    )}
+                    {selectedAlert.severity === 'overstock' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        data-testid="v15-overstock-branch-btn"
+                        disabled={branchBusyKey === `overstock-${selectedAlert.alert_id}`}
+                        onClick={() => void handleOpenOverstockBranch(selectedAlert)}
+                      >
+                        {branchBusyKey === `overstock-${selectedAlert.alert_id}` ? '试算中…' : '生成降安全线/控产分支'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"
                       disabled={submittingSim}
                       onClick={() => { void handleJoinGlobalSim(); }}
                     >
-                      {submittingSim ? '正在写入推演态…' : '加入全站推演态试算'}
+                      {submittingSim ? '正在写入推演态…' : selectedAlert.severity === 'overstock' ? '加入全站推演态试算（控产去库）' : '加入全站推演态试算'}
                     </button>
                     <button
                       type="button"
@@ -1429,21 +1706,23 @@ export default function SopPage() {
                     >
                       模型重算安全线
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      data-testid="v142-batch-auto-schedule-btn"
-                      disabled={autoSchedBusy}
-                      style={{ background: '#fffbeb', borderColor: '#f59e0b', color: '#92400e', fontWeight: 600 }}
-                      onClick={() => void handleAutoScheduleShortage(undefined, undefined, 5)}
-                    >
-                      ⚡ 全网Top5批量补产
-                    </button>
+                    {selectedAlert.severity === 'shortage' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid="v142-batch-auto-schedule-btn"
+                        disabled={autoSchedBusy}
+                        style={{ background: '#fffbeb', borderColor: '#f59e0b', color: '#92400e', fontWeight: 600 }}
+                        onClick={() => void handleAutoScheduleShortage(undefined, undefined, 5)}
+                      >
+                        ⚡ 全网Top5批量补产
+                      </button>
+                    )}
                     <button type="button" className="btn btn-sm" onClick={() => navigate('/aps')}>
                       去排程核验产能 →
                     </button>
                     <span className="sub-text v1414-action-note">
-                      口径：<TermTip term="DOS" label="可售天数" />&lt;7天/临期&lt;1/3；补产联动<TermTip term="MOQ" label="最小起订量" />与<TermTip term="RCCP" label="产能负荷" />
+                      口径：<TermTip term="DOS" label="可售天数" />&lt;7天/临期&lt;1/3；{selectedAlert.severity === 'shortage' ? <>补产联动<TermTip term="MOQ" label="最小起订量" />与<TermTip term="RCCP" label="产能负荷" /></> : '临期/积压商品已禁用自动补产，防止加剧报废'}
                     </span>
                   </div>
                 </>
@@ -1535,7 +1814,11 @@ export default function SopPage() {
           </div>
           ) : productSubView === 'allocation' ? (
             <div data-sop-allocation-panel="1">
-              <AllocationPanel />
+              <AllocationPanel
+                factory={factory}
+                products={health?.products ?? []}
+                onOpenConfig={() => navigate('/config')}
+              />
             </div>
           ) : (
           <InventoryWorkbench factory={factory} refreshKey={refreshTick} />
@@ -1590,11 +1873,28 @@ export default function SopPage() {
               <tbody>
                 {filteredMaterials.map((m) => {
                   const alt = m.alternate;
+                  const truthSt = m.truth_status || m.status;
+                  const trueGap = m.true_effective_gap ?? m.effective_gap;
+                  const qmsQty = m.qms_quarantined_qty ?? 0;
+                  const qmsMos = m.qms_blocked_mos ?? [];
+                  const mergedMos = Array.from(new Set([...qmsMos, ...m.affected_mo]));
+                  const statusCls = truthSt === '质检隔离拦截' || truthSt === '真缺料' || truthSt === '缺料'
+                    ? 'pill pill-risk'
+                    : truthSt === '在途已覆盖'
+                      ? 'pill pill-info'
+                      : truthSt === '低于安全库存'
+                        ? 'pill pill-warn'
+                        : 'pill pill-ok';
                   return (
                     <tr key={m.material_id} className={highlightAlert === 'ALT-MAT' && search && (m.material_id.includes(search) || m.material_name.includes(search)) ? 'is-highlight-row' : ''} data-material-row={m.material_id}>
                       <td>
                         <strong>{m.material_name}</strong>
-                        <div className="v3-cell-sub tnum">{m.material_id} · {m.material_type} · {m.supplier}</div>
+                        <div className="v3-cell-sub tnum">
+                          <TraceNumber traceRef={`kitting:${m.material_id}:main`} title="点击查看 FEFO 批次分配与齐套扣减链">
+                            <span>{m.material_id}</span>
+                          </TraceNumber>
+                          {' '}· {m.material_type} · {m.supplier}
+                        </div>
                       </td>
                       <td className="num tnum">
                         <strong className={m.on_hand < m.safety_stock ? 'is-risk-txt' : ''}>{fmtNum(m.on_hand, 0)}</strong>
@@ -1602,11 +1902,15 @@ export default function SopPage() {
                       </td>
                       <td className="num tnum">{fmtNum(m.plan_week_demand, 0)} {m.unit}</td>
                       <td className="num tnum">
-                        {m.effective_gap > 0 ? (
-                          <strong className="is-risk-txt">-{fmtNum(m.effective_gap, 0)} {m.unit}</strong>
-                        ) : (
-                          <span className="is-ok-txt">0</span>
-                        )}
+                        <TraceNumber traceRef={`kitting:${m.material_id}:main`} title="点击查看扣减在途与 QMS 隔离后的 FEFO 批次明细">
+                          {trueGap > 0 ? (
+                            <strong className="is-risk-txt">-{fmtNum(trueGap, 0)} {m.unit}</strong>
+                          ) : m.in_transit_covered ? (
+                            <span style={{ color: '#1d4ed8', fontWeight: 600 }}>0（在途覆盖）</span>
+                          ) : (
+                            <span className="is-ok-txt">0</span>
+                          )}
+                        </TraceNumber>
                       </td>
                       <td className="tnum">
                         {m.in_transit > 0 ? (
@@ -1619,16 +1923,19 @@ export default function SopPage() {
                         )}
                       </td>
                       <td>
-                        <span className={
-                          m.status === '缺料' ? 'pill pill-risk'
-                            : m.status === '替代料已齐套' ? 'pill pill-ok'
-                              : m.status === '低于安全库存' ? 'pill pill-warn' : 'pill pill-ok'
-                        }>
-                          {m.status} ({m.kitting_pct}%)
+                        <span className={statusCls}>
+                          {truthSt} ({m.kitting_pct}%)
                         </span>
+                        {qmsQty > 0 && (
+                          <div className="v3-cell-sub" style={{ color: '#7c3aed', fontWeight: 600 }}>
+                            QMS 隔离 {fmtNum(qmsQty, 0)} {m.unit}
+                          </div>
+                        )}
                       </td>
-                      <td className="tnum v3-wrap-cell v3-mo-wrap" title={m.affected_mo.join(' / ')}>
-                        {m.affected_mo.length ? m.affected_mo.slice(0, 3).join(' / ') : '—'}
+                      <td className="tnum v3-wrap-cell v3-mo-wrap" title={mergedMos.join(' / ')}>
+                        {mergedMos.length ? mergedMos.slice(0, 3).map((mo) => (
+                          qmsMos.includes(mo) ? `${mo}(QMS)` : mo
+                        )).join(' / ') : '—'}
                       </td>
                       <td>
                         {alt ? (
@@ -1649,7 +1956,7 @@ export default function SopPage() {
                                 : alt.is_enabled ? '撤销替代' : '启用替代料'}
                             </button>
                           </div>
-                        ) : m.status === '缺料' || m.status === '低于安全库存' ? (
+                        ) : truthSt === '真缺料' || truthSt === '质检隔离拦截' || truthSt === '低于安全库存' || m.status === '缺料' ? (
                           <button
                             type="button"
                             className="btn btn-xs btn-warn-outline"
@@ -1665,7 +1972,7 @@ export default function SopPage() {
                             {overridingMid === m.material_id ? '处置中…' : '放宽安全垫 / 催料改 ETA'}
                           </button>
                         ) : (
-                          <span className="v3-cell-sub">无需替代</span>
+                          <span className="v3-cell-sub">{truthSt === '在途已覆盖' ? '等待在途到货' : '无需替代'}</span>
                         )}
                       </td>
                     </tr>

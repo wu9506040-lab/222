@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { RichHoverCard } from './RichHoverCard';
 import { SlideDrawer } from './SlideDrawer';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from './PlanBranchDiffModal';
 import { useAppContext, useAsOfDate, useUnitConfig } from '../store/AppContext';
 
 interface MacroHealth {
@@ -142,6 +143,8 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
   const [ssFrom, setSsFrom] = useState('');
   const [ssTo, setSsTo] = useState('');
   const [ssAutoWo, setSsAutoWo] = useState(true);
+  const [ssViaBranch, setSsViaBranch] = useState(true);
+  const [wbBranch, setWbBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [ssReason, setSsReason] = useState('春节旺季安全备货');
 
   const load = useCallback(async (targetPage = page) => {
@@ -242,6 +245,8 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
     setBusy('ss');
     try {
       const res = await apiPut<{
+        via_branch?: boolean;
+        branch?: PlanBranchDiffRecord;
         old_safety_stock: number;
         new_safety_stock: number;
         net_requirement_delta: number;
@@ -254,10 +259,16 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
         effective_from: ssFrom,
         effective_to: ssTo,
         auto_generate_wo: ssAutoWo,
+        via_branch: ssViaBranch,
         reason: ssReason || '工作台安全库存调参',
         factory,
         actor: currentUser.display_name,
       });
+      if (res.branch) {
+        setWbBranch(res.branch);
+        pushToast('ok', `已生成安全库存调整分支 ${res.branch.branch_id}（主分支未改动，请查看影响账单后合并）`);
+        return;
+      }
       const wo = res.generated_work_order as { mo_id?: string; error?: string } | null;
       pushToast(
         'ok',
@@ -555,12 +566,16 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
                   <input type="text" className="text-input" value={ssReason} onChange={(e) => setSsReason(e.target.value)} data-wb-ss-reason="1" />
                 </label>
                 <label className="v3-gov-check">
+                  <input type="checkbox" checked={ssViaBranch} onChange={(e) => setSsViaBranch(e.target.checked)} data-wb-ss-via-branch="1" />
+                  <span>先生成分支试算影响再决定合并（推荐，不直接改动主计划）</span>
+                </label>
+                <label className="v3-gov-check">
                   <input type="checkbox" checked={ssAutoWo} onChange={(e) => setSsAutoWo(e.target.checked)} data-wb-ss-auto-wo="1" />
                   <span>同步重算净需求并一键生成补产工单（进入 APS 甘特图与齐套校验）</span>
                 </label>
                 <div className="v3-gov-actions">
                   <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'ss'} onClick={() => void applySafetyStock()} data-wb-ss-save="1">
-                    {busy === 'ss' ? '保存联动中…' : '保存安全库存并联动产线工单'}
+                    {busy === 'ss' ? '保存联动中…' : ssViaBranch ? '生成调整分支并预览影响' : '保存安全库存并联动产线工单'}
                   </button>
                 </div>
               </div>
@@ -569,6 +584,18 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
           </div>
         )}
       </SlideDrawer>
+      <PlanBranchDiffModal
+        open={Boolean(wbBranch)}
+        branch={wbBranch}
+        onClose={() => setWbBranch(null)}
+        onBranchChange={(next) => setWbBranch(next)}
+        onMerged={() => {
+          setWbBranch(null);
+          if (detail) void reloadDetail(detail.sku.sku_id);
+          void load(page);
+          refreshAll();
+        }}
+      />
     </div>
   );
 }

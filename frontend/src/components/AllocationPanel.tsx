@@ -1,6 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { useAppContext, useCapabilities, useUnitConfig } from '../store/AppContext';
+
+export interface AllocationSkuOption {
+  sku_id: string;
+  sku_name: string;
+  dos_days?: number;
+  status?: string;
+}
+
+interface AllocationPanelProps {
+  factory?: string;
+  products?: AllocationSkuOption[];
+  onOpenConfig?: () => void;
+}
 
 interface AllocationRule {
   sku_id: string;
@@ -22,18 +35,35 @@ interface SimItem {
   status: string;
 }
 
-export default function AllocationPanel() {
+export default function AllocationPanel({
+  factory = 'all',
+  products = [],
+  onOpenConfig,
+}: AllocationPanelProps = {}) {
   const { pushToast } = useAppContext();
   const { isEnabled } = useCapabilities();
   const { baseUom } = useUnitConfig();
 
   const [rules, setRules] = useState<AllocationRule[]>([]);
   const [simQty, setSimQty] = useState<number>(800);
+  const [selectedSku, setSelectedSku] = useState<string>('');
   const [simResult, setSimResult] = useState<{ overall_fill_rate_pct: number; items: SimItem[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [simLoading, setSimLoading] = useState(false);
 
   const enabled = isEnabled('cap_allocation');
+
+  const sortedSkus = useMemo(() => {
+    const list = [...products];
+    list.sort((a, b) => Number(a.dos_days ?? 999) - Number(b.dos_days ?? 999));
+    return list;
+  }, [products]);
+
+  useEffect(() => {
+    const nextDefault = sortedSkus[0]?.sku_id || 'SKU-1001';
+    setSelectedSku((cur) => (cur && sortedSkus.some((s) => s.sku_id === cur) ? cur : nextDefault));
+    setSimResult(null);
+  }, [factory, sortedSkus]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -42,7 +72,21 @@ export default function AllocationPanel() {
       .catch(() => setRules([]));
   }, [enabled]);
 
-  if (!enabled) return null;
+  if (!enabled) {
+    return (
+      <section className="card" style={{ padding: 20, marginTop: 12, textAlign: 'center' }} data-allocation-disabled="1">
+        <h3 style={{ margin: '0 0 6px', fontSize: 15, color: '#0f172a' }}>缺货保供与渠道配额（Allocation）未开启</h3>
+        <div className="muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
+          当前已在配置中心关闭 <code>cap_allocation</code> 能力开关；开启后可按渠道优先级与保供比例控制 ATP 承诺上限。
+        </div>
+        {onOpenConfig && (
+          <button type="button" className="btn btn-sm btn-primary" onClick={onOpenConfig}>
+            前往配置中心开启 →
+          </button>
+        )}
+      </section>
+    );
+  }
 
   const totalPct = Math.round(rules.reduce((s, r) => s + Number(r.share_pct || 0), 0) * 10) / 10;
 
@@ -69,8 +113,9 @@ export default function AllocationPanel() {
   const handleSimulate = async () => {
     setSimLoading(true);
     try {
+      const targetSku = selectedSku || sortedSkus[0]?.sku_id || 'SKU-1001';
       const res = await apiPost<{ overall_fill_rate_pct: number; items: SimItem[] }>('/allocation/simulate', {
-        sku_id: 'SKU-1001',
+        sku_id: targetSku,
         total_available_qty: simQty,
       });
       setSimResult(res || null);
@@ -147,7 +192,23 @@ export default function AllocationPanel() {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
-        <span style={{ fontSize: 12.5, fontWeight: 600, color: '#334155' }}>紧产能分货试算：假设总可用量</span>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: '#334155' }}>紧产能分货试算：</span>
+        {sortedSkus.length > 0 && (
+          <select
+            className="v3-select"
+            aria-label="选择试算 SKU"
+            value={selectedSku}
+            onChange={(e) => { setSelectedSku(e.target.value); setSimResult(null); }}
+            style={{ maxWidth: 240 }}
+          >
+            {sortedSkus.slice(0, 60).map((s) => (
+              <option key={s.sku_id} value={s.sku_id}>
+                {s.sku_id} · {s.sku_name}{typeof s.dos_days === 'number' ? `（DOS ${s.dos_days}天）` : ''}
+              </option>
+            ))}
+          </select>
+        )}
+        <span style={{ fontSize: 12.5, color: '#475569' }}>假设总可用量</span>
         <input
           type="number"
           className="input"

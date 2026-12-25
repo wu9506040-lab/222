@@ -1520,12 +1520,35 @@ def get_materials_v3(
     version: str | None = None,
     factory: str | None = None,
 ) -> dict[str, Any]:
-    """V3.0 原材料与包材齐套视图：含在途 PO ETA 与已审批替代料实时重算。"""
+    """V3.0 原材料与包材齐套视图：含在途 PO ETA、已审批替代料实时重算与 WP-05 真相层叠加。"""
+    from backend.app.services import inventory_truth
+
     ensure_inventory_health_seeded(conn)
     _ensure_material_override_table(conn)
-    base = get_materials_and_kitting(conn, version=version, factory=factory)
+    fac = (factory or "all").strip() or "all"
+    base = get_materials_and_kitting(conn, version=version, factory=fac)
     raw_materials = base.get("materials", [])
     work_orders = base.get("work_order_kitting", [])
+
+    truth = inventory_truth.evaluate_wo_kitting(conn, factory=fac)
+    truth_by_mid = {str(m["material_id"]): m for m in (truth.get("materials") or [])}
+    truth_summary_raw = dict(truth.get("summary") or {})
+    qms_mos_by_mid: dict[str, set[str]] = defaultdict(set)
+    for two in (truth.get("work_orders") or []):
+        if two.get("qms_blocked"):
+            tmo = str(two.get("mo_id") or "")
+            for hit in (two.get("qms_hits") or []):
+                hit_mid = str(hit).split(" ", 1)[0].strip()
+                if hit_mid and tmo:
+                    qms_mos_by_mid[hit_mid].add(tmo)
+
+    if fac != "all":
+        raw_materials = [
+            m for m in raw_materials
+            if float(m.get("bom_demand") or 0.0) > 0.0
+            or bool(m.get("affected_mo"))
+            or bool(qms_mos_by_mid.get(str(m["material_id"])))
+        ]
 
     alt_rows = conn.execute("SELECT * FROM material_alternates").fetchall()
     alt_by_mid = {str(r["material_id"]): dict(r) for r in alt_rows}
@@ -1552,10 +1575,14 @@ def get_materials_v3(
     for m in raw_materials:
         mid = str(m["material_id"])
         mname = str(m.get("material_name") or mid)
-        demand = float(m.get("plan_week_demand") or 0.0)
         on_hand = float(m.get("on_hand") or 0.0)
         in_transit = float(m.get("in_transit") or 0.0)
-        raw_gap = float(m.get("plan_week_gap") or 0.0)
+        if fac != "all":
+            demand = float(m.get("bom_demand") or 0.0)
+            raw_gap = round(max(0.0, demand - on_hand), 1)
+        else:
+            demand = float(m.get("plan_week_demand") or 0.0)
+            raw_gap = float(m.get("plan_week_gap") or 0.0)
         affected_all = [str(x) for x in (m.get("affected_mo") or [])]
         # 该物料相关的受阻工单全集（按缺料明细点名，不限当前状态，确保启用替代料后释放数真实可追溯）
         candidates_for_mat = [
@@ -1624,6 +1651,43 @@ def get_materials_v3(
         else:
             eff_status = "齐套充足"
 
+        # WP-05 真相层字段（增量字段，不破坏 legacy blocked_wo_count / kitting_rate_pct 黄金口径）
+        tm = truth_by_mid.get(mid) or {}
+        usable_onhand = round(float(tm.get("usable_onhand", on_hand)), 1)
+        qms_quarantined_qty = round(float(tm.get("quarantined_qty") or 0.0), 1)
+        valid_in_transit = round(float(tm.get("valid_in_transit") or 0.0), 1)
+        qms_blocked_mos = sorted(qms_mos_by_mid.get(mid, set()))
+
+        if fac != "all":
+            tm_raw_gap = round(max(0.0, demand - usable_onhand), 1)
+            base_true_gap = round(max(0.0, demand - usable_onhand - valid_in_transit), 1)
+            in_transit_covered = bool(tm_raw_gap > 0 and base_true_gap == 0.0)
+        else:
+            base_true_gap = round(float(tm.get("effective_gap") or 0.0), 1)
+            in_transit_covered = bool(tm.get("status") == "在途覆盖")
+
+        alt_credit = 0.0
+        if alt_obj and alt_obj["is_enabled"]:
+            alt_rec = alt_by_mid.get(mid)
+            if alt_rec:
+                alt_credit = float(alt_rec["available_qty"] or 0.0) * max(0.1, float(alt_rec["conversion_ratio"] or 1.0))
+        true_effective_gap = round(max(0.0, base_true_gap - alt_credit - override_credit), 1)
+
+        if qms_quarantined_qty > 0 and (true_effective_gap > 0 or qms_blocked_mos):
+            truth_status = "质检隔离拦截"
+        elif true_effective_gap > 0:
+            truth_status = "真缺料"
+        elif in_transit_covered and (raw_gap > 0 or float(tm.get("raw_gap") or 0.0) > 0):
+            truth_status = "在途已覆盖"
+        elif alt_obj and alt_obj["is_enabled"] and (raw_gap > 0 or blocked_for_mat):
+            truth_status = "替代料已齐套"
+        elif ov is not None and override_credit > 0 and (raw_gap > 0 or blocked_for_mat):
+            truth_status = "物控已处置"
+        elif on_hand < float(m.get("safety_stock") or 0.0):
+            truth_status = "低于安全库存"
+        else:
+            truth_status = "齐套充足"
+
         enriched.append(
             {
                 "material_id": mid,
@@ -1633,31 +1697,52 @@ def get_materials_v3(
                 "supplier": str(m.get("supplier") or "—"),
                 "lead_time_days": int(m.get("lead_time_days") or 7),
                 "on_hand": on_hand,
+                "usable_onhand": usable_onhand,
+                "qms_quarantined_qty": qms_quarantined_qty,
                 "safety_stock": float(m.get("safety_stock") or 0.0),
                 "in_transit": in_transit,
+                "in_transit_covered": in_transit_covered,
                 "eta_date": str(m.get("eta_date") or ""),
                 "plan_week_demand": demand,
                 "raw_gap": raw_gap,
                 "effective_gap": effective_gap,
+                "true_effective_gap": true_effective_gap,
                 "override_credit": override_credit,
                 "override_active": bool(ov is not None and override_credit > 0),
                 "kitting_pct": kitting_pct,
                 "status": eff_status,
+                "truth_status": truth_status,
                 "affected_mo": affected_mo,
+                "qms_blocked_mos": qms_blocked_mos,
                 "alternate": alt_obj,
             }
         )
 
     blocked_mos_raw = set(real_blocked_mos) | set(released_mos_all)
     blocked_mos_eff = blocked_mos_raw - released_mos_all
+    _truth_rank = {
+        "质检隔离拦截": 0,
+        "真缺料": 1,
+        "在途已覆盖": 2,
+        "替代料已齐套": 3,
+        "物控已处置": 4,
+        "低于安全库存": 5,
+        "齐套充足": 6,
+    }
     enriched.sort(
         key=lambda x: (
-            0 if x["status"] == "缺料" else (1 if x["status"] == "替代料已齐套" else (2 if x["status"] == "低于安全库存" else 3)),
-            -x["effective_gap"],
-            -x["raw_gap"],
+            _truth_rank.get(str(x["truth_status"]), 6),
+            -float(x["true_effective_gap"]),
+            -float(x["effective_gap"]),
+            -float(x["raw_gap"]),
         )
     )
     shortage_cnt = sum(1 for x in enriched if x["status"] == "缺料")
+    true_shortage_cnt = sum(
+        1 for x in enriched
+        if x["truth_status"] in ("真缺料", "质检隔离拦截") and float(x["true_effective_gap"]) > 0
+    )
+    in_transit_cov_cnt = sum(1 for x in enriched if x["truth_status"] == "在途已覆盖")
     kitting_rate = round(max(0.0, (total_wo - len(blocked_mos_eff)) / total_wo * 100.0), 1)
     base_kitting_rate = round(max(0.0, (total_wo - len(blocked_mos_raw)) / total_wo * 100.0), 1)
 
@@ -1672,6 +1757,13 @@ def get_materials_v3(
             "active_alternate_count": active_alt_count,
             "total_alt_available_qty": round(total_alt_avail, 0),
             "total_work_orders": total_wo,
+            "truth_summary": {
+                "true_shortage_count": true_shortage_cnt,
+                "in_transit_covered_count": in_transit_cov_cnt,
+                "qms_blocked_mo_count": int(truth_summary_raw.get("qms_blocked_mo_count") or 0),
+                "qms_blocked_mos": list(truth_summary_raw.get("qms_blocked_mos") or []),
+                "fefo_enabled": bool(truth_summary_raw.get("fefo_enabled", True)),
+            },
         },
         "materials": enriched,
         "updated_at": now_iso(),
@@ -1954,6 +2046,33 @@ def get_inventory_health_v3(
     by_sku: dict[str, list[dict[str, Any]]] = defaultdict(list)
     wh_used: dict[str, float] = defaultdict(float)
 
+    # 读取安全库存真实来源（WP-04 model / 人工覆盖 manual / 静态基线 default）
+    ss_meta_map: dict[tuple[str, str], dict[str, str]] = {}
+    ss_model_ready_keys: set[tuple[str, str]] = set()
+    if table_exists(conn, "safety_stock_schedules"):
+        as_of_iso = range_start.isoformat()
+        for sr in conn.execute(
+            """
+            SELECT sku_id, warehouse_code, source, expires_at, effective_from, effective_to
+            FROM safety_stock_schedules
+            ORDER BY id DESC
+            """
+        ).fetchall():
+            sk = (str(sr["sku_id"]), str(sr["warehouse_code"]))
+            src = str(sr["source"] or "manual").strip().lower()
+            if src == "model":
+                ss_model_ready_keys.add(sk)
+            ef = str(sr["effective_from"] or "")[:10]
+            et = str(sr["effective_to"] or "")[:10]
+            exp_at = str(sr["expires_at"] or "")[:10]
+            is_expired = bool(exp_at and exp_at < as_of_iso)
+            is_in_win = (not ef or ef <= as_of_iso) and (not et or as_of_iso <= et)
+            if sk not in ss_meta_map and not is_expired and is_in_win:
+                ss_meta_map[sk] = {
+                    "source": "model" if src == "model" else "manual",
+                    "expires_at": exp_at or et,
+                }
+
     for r in stock_rows:
         wcode = str(r["warehouse_code"])
         sid = str(r["sku_id"])
@@ -1964,6 +2083,9 @@ def get_inventory_health_v3(
         base_ss = float(r["safety_stock"] or 0.0)
         sched = active_schedules.get((sid, wcode))
         ss = float(sched["safety_stock_qty"]) if sched else base_ss
+        ss_meta = ss_meta_map.get((sid, wcode))
+        ss_source = ss_meta["source"] if ss_meta else ("manual" if sched else "default")
+        ss_expires_at = ss_meta["expires_at"] if ss_meta else (str(sched["effective_to"])[:10] if sched else "")
         wk = max(1.0, float(r["avg_wk_demand"] or 1.0))
         daily = wk / 7.0
         dos = round(oh / daily, 1) if daily > 0 else 99.0
@@ -1979,6 +2101,9 @@ def get_inventory_health_v3(
                 "in_transit": it,
                 "safety_stock": ss,
                 "base_safety_stock": base_ss,
+                "ss_source": ss_source,
+                "ss_expires_at": ss_expires_at,
+                "ss_model_ready": (sid, wcode) in ss_model_ready_keys,
                 "safety_schedule": (
                     {
                         "effective_from": str(sched["effective_from"]),

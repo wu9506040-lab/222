@@ -3,6 +3,7 @@ import { fmtNum } from '../../api/client';
 import { RichHoverCard } from '../RichHoverCard';
 import { SlideDrawer } from '../SlideDrawer';
 import { TermTip } from '../TermTip';
+import TraceNumber from '../TraceNumber';
 import type {
   ChannelShelfLifeAlert,
   ExpiryBoardData,
@@ -59,9 +60,9 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
         title="全网总库存与周转天数 (DOS)"
         badge={`DOS ${fmtNum(kpis?.dos_days ?? 0, 1)} 天`}
         badgeTone={(kpis?.dos_days ?? 0) <= (kpis?.dos_target_days ?? 35) ? 'ok' : 'warn'}
-        formula="全网总库存 = 三仓在库现货 + 在途调拨；DOS = 全网在库现货 ÷ 全网日均需求"
+        formula={`全网总库存 = ${warehouses.length || 6} 仓在库现货 + 在途调拨；DOS = 全网在库现货 ÷ 全网日均需求`}
         rows={[
-          { label: '三仓在库现货', value: `${fmtNum(kpis?.on_hand_qty ?? 0, 0)} ${uom}（¥${fmtNum(kpis?.on_hand_value_wan ?? 0, 1)}万）`, bold: true },
+          { label: `${warehouses.length || 6} 仓在库现货`, value: `${fmtNum(kpis?.on_hand_qty ?? 0, 0)} ${uom}（¥${fmtNum(kpis?.on_hand_value_wan ?? 0, 1)}万）`, bold: true },
           { label: '在途调拨库存', value: `${fmtNum(kpis?.in_transit_qty ?? 0, 0)} ${uom}（¥${fmtNum(kpis?.in_transit_value_wan ?? 0, 1)}万）` },
           { label: '目标周转红线', value: `≤ ${kpis?.dos_target_days ?? 35} 天` },
         ]}
@@ -117,7 +118,11 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
                   key={b.key}
                   className="v3-health-seg"
                   style={{ width: `${Math.max(b.pct, b.count > 0 ? 4 : 0)}%`, background: b.color, cursor: 'pointer' }}
-                  onClick={() => setSevFilter(mapSev)}
+                  onClick={() => {
+                    setView('product');
+                    setProductSubView('alerts');
+                    setSevFilter(mapSev);
+                  }}
                   title={`${b.label}：${b.count} / ${healthTotal} 个 SKU×仓（${b.pct}% · ${b.hint}）`}
                 >
                   {b.pct >= 14 ? `${Math.round(b.pct)}%` : ''}
@@ -129,7 +134,16 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
             {(kpis?.health_buckets ?? []).map((b) => {
               const mapSev: SeverityFilter = b.key === 'shortage' ? 'shortage' : b.key === 'expiry' ? 'expiry' : b.key === 'overstock' ? 'overstock' : 'all';
               return (
-                <div key={b.key} className="v3-health-leg-item" style={{ cursor: 'pointer' }} onClick={() => setSevFilter(mapSev)}>
+                <div
+                  key={b.key}
+                  className="v3-health-leg-item"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => {
+                    setView('product');
+                    setProductSubView('alerts');
+                    setSevFilter(mapSev);
+                  }}
+                >
                   <span className="v3-dot-lbl">
                     <i style={{ background: b.color }} />
                     {b.label}
@@ -236,7 +250,11 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
                     <div
                       className="v3-wh-sat-row"
                       style={{ cursor: 'pointer' }}
-                      onClick={() => setWhFilter(whFilter === w.warehouse_code ? 'all' : w.warehouse_code)}
+                      onClick={() => {
+                        setWhFilter(whFilter === w.warehouse_code ? 'all' : w.warehouse_code);
+                        setView('product');
+                        setProductSubView('alerts');
+                      }}
                     >
                       <span className="v3-wh-sat-name">{w.warehouse_name}</span>
                       <div className="v3-wh-sat-track">
@@ -269,7 +287,9 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
                 </span>
               </div>
               <div className="v3-kpi-val tnum">
-                {fmtNum(matKpis?.kitting_rate_pct ?? 0, 1)}%
+                <TraceNumber traceRef="kitting_rate:all:main" title="点击查看 14 天原料齐套率白盒公式与受阻明细">
+                  {fmtNum(matKpis?.kitting_rate_pct ?? 0, 1)}%
+                </TraceNumber>
                 {(matKpis?.kitting_delta_pct ?? 0) > 0 && (
                   <small className="v3-delta-up">+{matKpis?.kitting_delta_pct}% 替代料增益</small>
                 )}
