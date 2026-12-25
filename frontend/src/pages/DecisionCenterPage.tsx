@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiGet } from '../api/client';
+import AutonomyBranchPanel from '../components/AutonomyBranchPanel';
 import { TermTip } from '../components/TermTip';
 import { useAppContext, useUnitConfig } from '../store/AppContext';
 
@@ -248,6 +249,8 @@ export default function DecisionCenterPage() {
           </button>
         </div>
       </div>
+
+      <AutonomyBranchPanel />
 
       <section className="v136-kpi-grid-4">
         <div className="v136-kpi-card">

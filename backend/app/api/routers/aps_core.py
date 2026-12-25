@@ -74,6 +74,7 @@ class ApsApplyRecommendationReq(BaseModel):
 
 class LoadProfileToggleRequest(BaseModel):
     enable: bool = True
+    preview_only: bool = False
     actor: str = "计划员"
 
 
@@ -96,20 +97,23 @@ def aps_overview(
             if eff_plan_id is None:
                 ent_row = conn.execute("SELECT active_aps_plan FROM enterprise_config WHERE id = 1").fetchone()
                 eff_plan_id = str(ent_row["active_aps_plan"]).strip() if (ent_row and ent_row["active_aps_plan"]) else "方案C"
-        return ok(
-            _call_with_supported_kwargs(
-                aps.get_aps_overview,
-                conn,
-                factory=factory,
-                plan_id=eff_plan_id,
-                allow_overtime=eff_ot,
-                optimize_changeover=optimize_changeover,
-                enforce_freeze=enforce_freeze,
-                horizon_days=horizon_days,
-                start_date=start_date,
-                end_date=end_date,
-            )
+        from backend.app.services import metrics_registry
+
+        raw = _call_with_supported_kwargs(
+            aps.get_aps_overview,
+            conn,
+            factory=factory,
+            plan_id=eff_plan_id,
+            allow_overtime=eff_ot,
+            optimize_changeover=optimize_changeover,
+            enforce_freeze=enforce_freeze,
+            horizon_days=horizon_days,
+            start_date=start_date,
+            end_date=end_date,
         )
+        payload = dict(raw) if isinstance(raw, dict) else {"data": raw}
+        payload["meta"] = metrics_registry.build_response_meta(conn, trace_prefix="aps")
+        return ok(payload)
 
 
 @router.post("/aps/recommendations/apply")
@@ -523,10 +527,13 @@ def api_toggle_load_profile(
     _user: dict[str, Any] = Depends(require_roles(*ROLE_APS_WRITE)),
 ) -> dict[str, Any]:
     try:
-        from app.services.aps_enterprise_constraints import toggle_peak_stress_mode
+        from app.services.aps_enterprise_constraints import preview_peak_stress_branch, toggle_peak_stress_mode
     except ImportError:
-        from backend.app.services.aps_enterprise_constraints import toggle_peak_stress_mode
+        from backend.app.services.aps_enterprise_constraints import preview_peak_stress_branch, toggle_peak_stress_mode
     with db_session() as conn:
+        if req.enable and req.preview_only:
+            res = preview_peak_stress_branch(conn, actor=req.actor)
+            return ok(res, "已生成旺季满载压测预览分支（正式库工单未修改）")
         res = toggle_peak_stress_mode(conn, enable=req.enable, actor=req.actor)
         try:
             from app.db.cache import bump_write_version as _bwv

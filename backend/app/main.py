@@ -151,7 +151,12 @@ async def _auto_plan_scheduler_loop() -> None:
         try:
             with db_session() as conn:
                 if acquire_distributed_lock(conn, "auto_plan_scheduler", ttl_seconds=55):
+                    from backend.app.services import plan_branch
+
                     autonomy_and_docs.check_and_run_due_schedule(conn)
+                    plan_branch.process_due_branch_notifications(conn)
+                    plan_branch.process_due_branch_auto_merges(conn)
+                    plan_branch.process_due_branch_escalations(conn)
                     connectors.process_pending_outbox(conn, limit=10)
         except Exception as exc:
             _log_json("ERROR", "scheduler_tick_error", error=str(exc))

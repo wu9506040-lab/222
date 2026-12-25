@@ -614,7 +614,8 @@ def test_v3_single_source_of_truth_cross_page_reconciliation(isolated_app):
 
     ck = client.get("/api/v1/cockpit/overview?horizon_weeks=12").json()["data"]
     ih = client.get("/api/v1/sop/health").json()["data"]
-    ap = client.get("/api/v1/aps/overview?horizon_days=14").json()["data"]["active_plan"]
+    aps_full = client.get("/api/v1/aps/overview?horizon_days=14").json()["data"]
+    ap = aps_full["active_plan"]
     dm = client.get("/api/v1/demand/overview").json()["data"]
     sc = client.get("/api/v1/demand/scope").json()["data"]
     sim = client.post(
@@ -646,13 +647,8 @@ def test_v3_single_source_of_truth_cross_page_reconciliation(isolated_app):
     w50_inv = next(x for x in ck["inventory_trend"] if x["week"] == ck["window_meta"]["anchor_week"])
     assert w50_inv["inventory"] == ck_k["inventory_on_hand_qty"]
 
-    # 2) cockpit、aps(14d)、simulator 基线 OTD、late_jobs、bottleneck_line 100% 相等
-    _risk_by_line: dict[str, int] = {}
-    for _it in ap.get("items") or []:
-        if not (str(_it.get("status") or "") == "已排产" and _it.get("on_time")):
-            _lc = str(_it.get("line_code") or "")
-            _risk_by_line[_lc] = _risk_by_line.get(_lc, 0) + 1
-    ap_bn = max(ap["line_summary"], key=lambda x: (_risk_by_line.get(str(x["line_code"]), 0), float(x["load_pct"])))
+    # 2) cockpit、aps(14d)、simulator 基线 OTD、late_jobs、bottleneck_line 100% 相等（统一按 load_pct DESC, risk_jobs DESC 口径）
+    ap_bn = aps_full["bottleneck_line"]
     assert ck_k["aps_otd_pct"] == ap["otd_pct"]
     assert ck_k["fill_rate_pct"] == ap["otd_pct"]
     assert ck_k["aps_load_pct"] == ap["load_pct"]

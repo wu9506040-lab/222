@@ -49,23 +49,19 @@ function RequireRole({
   allowedRoutes,
   role,
   sessionChecked,
-  onDenied,
+  onOpenLogin,
   children,
 }: {
   path: string;
   allowedRoutes: string[];
   role: string;
   sessionChecked: boolean;
-  onDenied: (msg: string) => void;
+  onOpenLogin: () => void;
   children: ReactNode;
 }) {
+  const navigate = useNavigate();
   const ready = path === '/' || sessionChecked;
   const allowed = path === '/' || allowedRoutes.includes(path);
-  useEffect(() => {
-    if (ready && !allowed) {
-      onDenied(`当前身份「${role}」无权访问 ${path}，已返回总览页`);
-    }
-  }, [ready, allowed, path, role, onDenied]);
   if (!ready) {
     return (
       <div style={{ padding: '48px 24px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
@@ -74,7 +70,20 @@ function RequireRole({
     );
   }
   if (!allowed) {
-    return <Navigate to="/" replace />;
+    return (
+      <div style={{ padding: '48px 24px', display: 'flex', justifyContent: 'center' }} data-testid="v15-access-denied">
+        <div className="card" style={{ maxWidth: 460, width: '100%', padding: 24, textAlign: 'center' }}>
+          <h3 style={{ margin: '0 0 8px', fontSize: 16, color: '#0f172a' }}>无访问权限</h3>
+          <p className="sub-text" style={{ margin: '0 0 16px', lineHeight: 1.6 }}>
+            当前岗位身份「{role}」无权访问 <code>{path}</code>。请切换具备对应权限的岗位账号或返回经营总览。
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+            <button type="button" className="btn" onClick={() => navigate('/')}>返回经营总览</button>
+            <button type="button" className="btn btn-primary" onClick={onOpenLogin}>切换岗位账号</button>
+          </div>
+        </div>
+      </div>
+    );
   }
   return <>{children}</>;
 }
@@ -108,8 +117,9 @@ function ShellLayout() {
   const [freshLoading, setFreshLoading] = useState(false);
   const [recalcBusy, setRecalcBusy] = useState(false);
   const [loginName, setLoginName] = useState('admin');
-  const [loginPwd, setLoginPwd] = useState('123456');
+  const [loginPwd, setLoginPwd] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [pendingBranchCount, setPendingBranchCount] = useState(0);
   const isLocalHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '127.0.0.2', '::1'].includes(window.location.hostname);
   const [isOnline, setIsOnline] = useState(() => (isLocalHost ? true : typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [weatherOpen, setWeatherOpen] = useState(false);
@@ -117,6 +127,18 @@ function ShellLayout() {
   const [intelSummary, setIntelSummary] = useState<IntelSummary | null>(null);
   const [netBusy, setNetBusy] = useState(false);
   useEffect(() => subscribeNetActivity((n) => setNetBusy(n > 0)), []);
+  useEffect(() => {
+    let alive = true;
+    const roleFilter = currentUser.role === '管理层' ? 'all' : currentUser.role;
+    apiGet<{ pending_count: number }>('/plan-branches/badge', { owner_role: roleFilter }, { retries: 0 })
+      .then((res) => {
+        if (alive) setPendingBranchCount(Number(res.pending_count || 0));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [currentUser.role, isAuthenticated, pathname]);
   const [activeJob, setActiveJob] = useState<{ job_id: string; title: string; progress_pct: number; stage_label: string; status: string } | null>(null);
   const allowedRoutes = currentUser.allowed_routes || ['/', '/ops', '/demand', '/sop', '/aps', '/execution', '/config', '/governance'];
   const inGovernance = pathname === '/config' || pathname === '/governance';
@@ -375,6 +397,17 @@ function ShellLayout() {
                 AI 助手
               </button>
 
+              <button
+                type="button"
+                className="v125-hdr-link"
+                onClick={() => navigate('/decisions')}
+                title="查看并确认后台自动计算完成的方案分支"
+                data-testid="v15-pending-branch-badge"
+                style={pendingBranchCount > 0 ? { color: '#b45309', fontWeight: 700 } : undefined}
+              >
+                待确认 {pendingBranchCount}
+              </button>
+
               <NotificationCenter />
 
               <span className="user-chip user-chip-static">{currentUser.display_name} · {currentUser.role}</span>
@@ -474,7 +507,7 @@ function ShellLayout() {
                     <Route
                       path="/demand"
                       element={
-                        <RequireRole path="/demand" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/demand" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <DemandPage />
                         </RequireRole>
                       }
@@ -482,7 +515,7 @@ function ShellLayout() {
                     <Route
                       path="/sop"
                       element={
-                        <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <SopPage />
                         </RequireRole>
                       }
@@ -490,7 +523,7 @@ function ShellLayout() {
                     <Route
                       path="/aps"
                       element={
-                        <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <ApsPage />
                         </RequireRole>
                       }
@@ -498,7 +531,7 @@ function ShellLayout() {
                     <Route
                       path="/mps"
                       element={
-                        <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <MpsPage />
                         </RequireRole>
                       }
@@ -506,7 +539,7 @@ function ShellLayout() {
                     <Route
                       path="/inventory"
                       element={
-                        <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <InventoryKittingPage />
                         </RequireRole>
                       }
@@ -516,7 +549,7 @@ function ShellLayout() {
                     <Route
                       path="/config"
                       element={
-                        <RequireRole path="/config" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/config" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <ConfigCenterPage />
                         </RequireRole>
                       }
@@ -524,7 +557,7 @@ function ShellLayout() {
                     <Route
                       path="/governance"
                       element={
-                        <RequireRole path="/governance" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onDenied={(m) => pushToast('warn', m)}>
+                        <RequireRole path="/governance" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <ConfigCenterPage />
                         </RequireRole>
                       }
@@ -599,7 +632,7 @@ function ShellLayout() {
         subtitle="切换真实签名 Token 会话（24小时有效期）"
       >
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-          演示账号：<code>admin</code> / <code>planner</code> / <code>scheduler</code> / <code>data_mgr</code>，默认密码 <code>123456</code>
+          请使用企业分配的岗位账号与密码登录（<code>admin</code> / <code>planner</code> / <code>scheduler</code> / <code>data_mgr</code>）
         </div>
         <form
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}

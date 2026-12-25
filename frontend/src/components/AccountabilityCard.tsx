@@ -51,7 +51,35 @@ export default function AccountabilityCard() {
   }, [factory, refreshTick]);
 
   if (loading && !data) {
-    return null;
+    return (
+      <section className="card" style={{ padding: 18, marginTop: 14 }} data-testid="v15-accountability-skeleton" aria-busy="true">
+        <div style={{ height: 18, width: 260, borderRadius: 6, background: '#e2e8f0', marginBottom: 14 }} />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              style={{
+                border: '1px solid #e2e8f0',
+                borderRadius: 10,
+                padding: 13,
+                background: '#f8fafc',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ height: 14, width: '60%', borderRadius: 4, background: '#e2e8f0' }} />
+              <div style={{ height: 12, width: '85%', borderRadius: 4, background: '#e2e8f0' }} />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <div style={{ height: 42, borderRadius: 6, background: '#e2e8f0' }} />
+                <div style={{ height: 42, borderRadius: 6, background: '#e2e8f0' }} />
+              </div>
+              <div style={{ height: 30, borderRadius: 6, background: '#e2e8f0' }} />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
   }
   if (!data || !data.pillars?.length) return null;
 

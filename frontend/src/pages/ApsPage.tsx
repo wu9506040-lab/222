@@ -78,6 +78,12 @@ export default function ApsPage() {
   const [highlightMoId, setHighlightMoId] = useState<string>('');
   const [directEditMode, setDirectEditMode] = useState<boolean>(true);
   const [peakToggleBusy, setPeakToggleBusy] = useState<boolean>(false);
+  const [peakPreview, setPeakPreview] = useState<{
+    branch_id: string;
+    base_load_pct: number;
+    projected_load_pct: number;
+    projected_mo_delta: number;
+  } | null>(null);
   const [bdStageBusy, setBdStageBusy] = useState<boolean>(false);
   const [bdStageEta, setBdStageEta] = useState<number>(6);
   const [bdStageNote, setBdStageNote] = useState<string>('');
@@ -1579,19 +1585,61 @@ export default function ApsPage() {
   async function handleTogglePeakStress(enable: boolean) {
     setPeakToggleBusy(true);
     try {
-      await apiPost('/aps/load-profile/toggle', { enable, actor: currentUser.display_name });
+      if (enable) {
+        const res = await apiPost<{
+          branch_id: string;
+          base_load_pct: number;
+          projected_load_pct: number;
+          projected_mo_delta: number;
+        }>('/aps/load-profile/toggle', { enable: true, preview_only: true, actor: currentUser.display_name });
+        setPeakPreview(res);
+        pushToast(
+          'ok',
+          `已生成旺季压测预览分支 ${res.branch_id}（正式库工单未修改），请在顶部确认栏选择是否合并演练`,
+        );
+        return;
+      }
+      await apiPost('/aps/load-profile/toggle', { enable: false, actor: currentUser.display_name });
+      setPeakPreview(null);
       await loadOverview();
-      pushToast(
-        'ok',
-        enable
-          ? '🔥 已切至年货旺季满载实战模式（85%–95% 高负荷 + L4 活态故障 T0），可直接演练高压排产救火'
-          : '🟢 已 100% 无损还原至常态平稳基线',
-      );
+      pushToast('ok', '🟢 已 100% 无损还原至常态平稳基线');
     } catch (e) {
       pushToast('err', `切换负荷模式失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setPeakToggleBusy(false);
     }
+  }
+
+  async function handleConfirmPeakPreviewMerge() {
+    if (!peakPreview) return;
+    setPeakToggleBusy(true);
+    try {
+      await apiPost(`/plan-branches/${encodeURIComponent(peakPreview.branch_id)}/merge`, {
+        actor: currentUser.display_name,
+      });
+      setPeakPreview(null);
+      await loadOverview();
+      pushToast('ok', '🔥 已合并进入旺季满载演练模式（85%–95%），可随时一键还原常态基线');
+    } catch (e) {
+      pushToast('err', `合并压测分支失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setPeakToggleBusy(false);
+    }
+  }
+
+  async function handleCancelPeakPreview() {
+    if (!peakPreview) return;
+    const bid = peakPreview.branch_id;
+    setPeakPreview(null);
+    try {
+      await apiPost(`/plan-branches/${encodeURIComponent(bid)}/reject`, {
+        reason: '取消旺季压测预览，维持正式基线不变',
+        actor: currentUser.display_name,
+      });
+    } catch {
+      // 忽略取消回执异常
+    }
+    pushToast('ok', '已取消预览，正式库工单零变更');
   }
 
   async function handleAdvanceBdStage(downtimeId: number, stage: string, etaH: number, note: string) {
@@ -2653,6 +2701,38 @@ export default function ApsPage() {
 
   return (
     <div className={`v3-aps ${ganttFocusMode ? 'is-gantt-focus' : ''}`}>
+      {peakPreview && (
+        <div
+          role="status"
+          data-testid="v15-peak-preview-bar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            padding: '8px 14px',
+            marginBottom: 8,
+            borderRadius: 8,
+            background: '#fffbeb',
+            border: '1px solid #fcd34d',
+            fontSize: 12.5,
+            color: '#92400e',
+          }}
+        >
+          <span>
+            🧪 <strong>旺季满载压测预览分支 {peakPreview.branch_id}</strong>（正式库工单未改动）：负荷预计 {peakPreview.base_load_pct.toFixed(1)}% → {peakPreview.projected_load_pct.toFixed(1)}%（模拟新增 {peakPreview.projected_mo_delta} 单 + 1 起故障）
+          </span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-xs" disabled={peakToggleBusy} onClick={() => void handleCancelPeakPreview()}>
+              取消预览（正式库未改动）
+            </button>
+            <button type="button" className="btn btn-xs btn-primary" disabled={peakToggleBusy} onClick={() => void handleConfirmPeakPreviewMerge()}>
+              {peakToggleBusy ? '合并中…' : '确认合并进压测演练'}
+            </button>
+          </div>
+        </div>
+      )}
       {/* 顶部单行紧凑命令栏（专注甘特图模式下自动隐藏） */}
       {!ganttFocusMode && (
       <div className="v3-aps-topbar v1417-aps-topbar">

@@ -853,11 +853,21 @@ CREATE TABLE IF NOT EXISTS demand_draft_runs (
 
 CREATE TABLE IF NOT EXISTS autonomy_policy (
     id                         INTEGER PRIMARY KEY CHECK (id = 1),
-    autonomy_mode              TEXT NOT NULL DEFAULT 'exception_auto',
+    autonomy_mode              TEXT NOT NULL DEFAULT 'branch_confirm',
     auto_clean_low_risk        INTEGER NOT NULL DEFAULT 1,
     max_demand_total_delta_pct REAL NOT NULL DEFAULT 10.0,
     max_aps_ot_cost_increase   REAL NOT NULL DEFAULT 3000.0,
     auto_adopt_clean_factors   INTEGER NOT NULL DEFAULT 1,
+    auto_merge_delay_minutes   INTEGER NOT NULL DEFAULT 120,
+    auto_merge_clock_mode      TEXT NOT NULL DEFAULT 'work_hours_only',
+    auto_merge_work_start      TEXT NOT NULL DEFAULT '08:30',
+    auto_merge_work_end        TEXT NOT NULL DEFAULT '18:00',
+    auto_merge_risk_ceiling    TEXT NOT NULL DEFAULT 'low_only',
+    revert_window_hours        INTEGER NOT NULL DEFAULT 48,
+    max_auto_merges_per_day    INTEGER NOT NULL DEFAULT 3,
+    trust_window_days          INTEGER NOT NULL DEFAULT 14,
+    trust_min_samples          INTEGER NOT NULL DEFAULT 10,
+    trust_adoption_threshold   REAL NOT NULL DEFAULT 0.90,
     updated_at                 TEXT NOT NULL DEFAULT ''
 );
 
@@ -888,29 +898,43 @@ CREATE TABLE IF NOT EXISTS ai_clarifications (
     answer_value       TEXT NOT NULL DEFAULT '',
     created_kb_rule_id TEXT NOT NULL DEFAULT '',
     source_ref         TEXT NOT NULL DEFAULT '',
+    branch_id          TEXT NOT NULL DEFAULT '',
+    impact_json        TEXT NOT NULL DEFAULT '{}',
+    auto_option        TEXT NOT NULL DEFAULT '',
     created_at         TEXT NOT NULL DEFAULT '',
     answered_at        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_clar_status_role ON ai_clarifications(status, owner_role);
 
 CREATE TABLE IF NOT EXISTS auto_plan_schedule (
-    id             INTEGER PRIMARY KEY CHECK (id = 1),
-    is_enabled     INTEGER NOT NULL DEFAULT 0,
-    cadence        TEXT NOT NULL DEFAULT 'weekly',
-    run_weekday    INTEGER NOT NULL DEFAULT 0,
-    run_time       TEXT NOT NULL DEFAULT '06:30',
-    interval_hours INTEGER NOT NULL DEFAULT 24,
-    factory        TEXT NOT NULL DEFAULT 'all',
-    last_run_at    TEXT NOT NULL DEFAULT '',
-    next_run_at    TEXT NOT NULL DEFAULT '',
-    last_run_id    TEXT NOT NULL DEFAULT '',
-    updated_at     TEXT NOT NULL DEFAULT ''
+    id                               INTEGER PRIMARY KEY CHECK (id = 1),
+    is_enabled                       INTEGER NOT NULL DEFAULT 1,
+    cadence                          TEXT NOT NULL DEFAULT 'daily',
+    run_weekday                      INTEGER NOT NULL DEFAULT 0,
+    run_time                         TEXT NOT NULL DEFAULT '06:30',
+    run_times_json                   TEXT NOT NULL DEFAULT '["06:30"]',
+    run_weekdays_json                TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+    timezone                         TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+    interval_hours                   INTEGER NOT NULL DEFAULT 24,
+    factory                          TEXT NOT NULL DEFAULT 'all',
+    notify_mode                      TEXT NOT NULL DEFAULT 'scheduled_window',
+    notify_time                      TEXT NOT NULL DEFAULT '08:30',
+    quiet_hours_start                TEXT NOT NULL DEFAULT '22:00',
+    quiet_hours_end                  TEXT NOT NULL DEFAULT '08:00',
+    notify_channels_json             TEXT NOT NULL DEFAULT '["in_app"]',
+    remind_before_auto_merge_minutes INTEGER NOT NULL DEFAULT 30,
+    escalate_after_minutes           INTEGER NOT NULL DEFAULT 180,
+    escalate_target_role             TEXT NOT NULL DEFAULT '管理层',
+    last_run_at                      TEXT NOT NULL DEFAULT '',
+    next_run_at                      TEXT NOT NULL DEFAULT '',
+    last_run_id                      TEXT NOT NULL DEFAULT '',
+    updated_at                       TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS auto_plan_runs (
     run_id                 TEXT PRIMARY KEY,
     trigger_source         TEXT NOT NULL DEFAULT '手动一键',
-    autonomy_mode          TEXT NOT NULL DEFAULT 'exception_auto',
+    autonomy_mode          TEXT NOT NULL DEFAULT 'branch_confirm',
     factory                TEXT NOT NULL DEFAULT 'all',
     status                 TEXT NOT NULL DEFAULT '已完成',
     steps_summary_json     TEXT NOT NULL DEFAULT '[]',
@@ -918,8 +942,73 @@ CREATE TABLE IF NOT EXISTS auto_plan_runs (
     exceptions_count       INTEGER NOT NULL DEFAULT 0,
     clarifications_created INTEGER NOT NULL DEFAULT 0,
     elapsed_ms             INTEGER NOT NULL DEFAULT 0,
+    branch_id              TEXT NOT NULL DEFAULT '',
+    impact_json            TEXT NOT NULL DEFAULT '{}',
+    merged_version_id      TEXT NOT NULL DEFAULT '',
     created_at             TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS plan_branches (
+    branch_id             TEXT PRIMARY KEY,
+    parent_branch_id      TEXT NOT NULL DEFAULT 'main',
+    base_version_id       TEXT NOT NULL DEFAULT '',
+    kind                  TEXT NOT NULL,
+    source                TEXT NOT NULL DEFAULT 'planner',
+    status                TEXT NOT NULL DEFAULT 'awaiting_confirm',
+    risk_level            TEXT NOT NULL DEFAULT 'low',
+    owner_role            TEXT NOT NULL DEFAULT '需求计划员',
+    title                 TEXT NOT NULL,
+    trigger_reason        TEXT NOT NULL DEFAULT '',
+    payload_json          TEXT NOT NULL DEFAULT '{}',
+    options_json          TEXT NOT NULL DEFAULT '[]',
+    chosen_option         TEXT NOT NULL DEFAULT '',
+    impact_json           TEXT NOT NULL DEFAULT '{}',
+    diff_summary_json     TEXT NOT NULL DEFAULT '{}',
+    snapshot_id           TEXT NOT NULL DEFAULT '',
+    merged_version_id     TEXT NOT NULL DEFAULT '',
+    auto_merge_paused     INTEGER NOT NULL DEFAULT 0,
+    notify_at             TEXT NOT NULL DEFAULT '',
+    notified_at           TEXT NOT NULL DEFAULT '',
+    pre_merge_reminded_at TEXT NOT NULL DEFAULT '',
+    auto_merge_at         TEXT NOT NULL DEFAULT '',
+    escalate_at           TEXT NOT NULL DEFAULT '',
+    escalated_at          TEXT NOT NULL DEFAULT '',
+    actor                 TEXT NOT NULL DEFAULT '',
+    trace_id              TEXT NOT NULL DEFAULT '',
+    created_at            TEXT NOT NULL DEFAULT '',
+    merged_at             TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_plan_branches_status_created ON plan_branches(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS autonomy_rules (
+    decision_type             TEXT PRIMARY KEY,
+    max_demand_delta_pct      REAL NOT NULL DEFAULT 10.0,
+    max_ot_cost_increase      REAL NOT NULL DEFAULT 3000.0,
+    max_inventory_value_delta REAL NOT NULL DEFAULT 150000.0,
+    max_waste_cost_delta      REAL NOT NULL DEFAULT 20000.0,
+    owner_role                TEXT NOT NULL DEFAULT '需求计划员',
+    delegate_role             TEXT NOT NULL DEFAULT '',
+    enabled                   INTEGER NOT NULL DEFAULT 1,
+    updated_at                TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS decision_outcomes (
+    outcome_id          TEXT PRIMARY KEY,
+    branch_id           TEXT NOT NULL DEFAULT '',
+    decision_type       TEXT NOT NULL DEFAULT '',
+    action              TEXT NOT NULL,
+    recommended_option  TEXT NOT NULL DEFAULT '',
+    chosen_option       TEXT NOT NULL DEFAULT '',
+    adopted_recommended INTEGER NOT NULL DEFAULT 1,
+    reason              TEXT NOT NULL DEFAULT '',
+    kb_rule_id          TEXT NOT NULL DEFAULT '',
+    rating              TEXT NOT NULL DEFAULT '',
+    rating_note         TEXT NOT NULL DEFAULT '',
+    actor               TEXT NOT NULL DEFAULT '',
+    created_at          TEXT NOT NULL DEFAULT '',
+    rated_at            TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_decision_outcomes_created ON decision_outcomes(created_at DESC);
 
 -- ============================================================================
 -- 11. 12步可配置数据清洗算子、行业清洗剧本与 AI 诊断草案域

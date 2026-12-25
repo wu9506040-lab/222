@@ -1620,3 +1620,63 @@ def toggle_peak_stress_mode(conn: Any, *, enable: bool, actor: str = "计划员"
         )
         conn.commit()
         return {"changed": True, **get_load_profile_status(conn)}
+
+
+def preview_peak_stress_branch(conn: Any, *, actor: str = "计划员") -> dict[str, Any]:
+    """v15.1 WP-01: 旺季满载压测仅创建高风险预览分支，绝不直接改写正式 work_orders / downtime_events。"""
+    from backend.app.services import aps, plan_branch
+
+    ensure_v13_tables(conn)
+    base_ov = aps.get_aps_overview(conn, factory="all", horizon_days=14)
+    base_ap = base_ov.get("active_plan") or {}
+    base_load = round(float(base_ap.get("load_pct") or 0.0), 1)
+    base_jobs = int(conn.execute("SELECT COUNT(*) AS c FROM work_orders").fetchone()["c"])
+    projected_mo_delta = 12
+    projected_load = round(min(94.5, max(85.0, base_load + 28.0)), 1)
+
+    branch = plan_branch.create_branch(
+        conn,
+        kind="peak_stress_preview",
+        title="旺季满载压测预览 (85%–95%)",
+        source="planner",
+        risk_level="high",
+        owner_role="排程主管",
+        trigger_reason="用户发起旺季满载演练预览（正式库工单未修改）",
+        payload={
+            "base_load_pct": base_load,
+            "projected_load_pct": projected_load,
+            "base_mo_count": base_jobs,
+            "projected_mo_delta": projected_mo_delta,
+            "projected_downtime_delta": 1,
+        },
+        options=[
+            {"key": "apply_peak", "label": "确认合并进压测演练（随时可一键还原常态基线）"},
+            {"key": "cancel_preview", "label": "取消预览，保持常态平稳基线"},
+        ],
+        impact={
+            "schedule": f"工单 +{projected_mo_delta} 单 / 突发故障 +1 起",
+            "service": f"负荷 {base_load:.1f}% → 预计 {projected_load:.1f}%",
+            "cost": "仅演练态（不影响财务核算）",
+            "inventory": "零正式库库存变更",
+            "waste": "无报废影响",
+            "demand": "保持当前正式预测不变",
+        },
+        diff_summary={
+            "base_load_pct": base_load,
+            "projected_load_pct": projected_load,
+            "base_mo_count": base_jobs,
+            "projected_mo_delta": projected_mo_delta,
+        },
+        actor=actor,
+    )
+    return {
+        "mode": "preview_branch",
+        "changed": False,
+        "branch_id": branch["branch_id"],
+        "base_load_pct": base_load,
+        "projected_load_pct": projected_load,
+        "base_mo_count": base_jobs,
+        "projected_mo_delta": projected_mo_delta,
+        "formal_work_orders_untouched": True,
+        "branch": branch,
+    }

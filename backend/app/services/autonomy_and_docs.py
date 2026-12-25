@@ -45,26 +45,74 @@ def _safe_json(raw: str | None, default: Any) -> Any:
 
 
 def ensure_autonomy_and_schedule_seeded(conn: sqlite3.Connection) -> None:
+    from backend.app.db.migrations import ensure_v15_stage1_schema
+
+    ensure_v15_stage1_schema(conn)
     ts = now_iso()
     if not conn.execute("SELECT 1 FROM autonomy_policy WHERE id = 1").fetchone():
         conn.execute(
             """
             INSERT INTO autonomy_policy
-            (id, autonomy_mode, auto_clean_low_risk, max_demand_total_delta_pct, max_aps_ot_cost_increase, auto_adopt_clean_factors, updated_at)
-            VALUES (1, 'exception_auto', 1, 12.0, 5000.0, 1, ?)
+            (id, autonomy_mode, auto_clean_low_risk, max_demand_total_delta_pct, max_aps_ot_cost_increase, auto_adopt_clean_factors,
+             auto_merge_delay_minutes, auto_merge_clock_mode, auto_merge_work_start, auto_merge_work_end, auto_merge_risk_ceiling,
+             revert_window_hours, max_auto_merges_per_day, trust_window_days, trust_min_samples, trust_adoption_threshold, updated_at)
+            VALUES (1, 'branch_confirm', 1, 12.0, 5000.0, 1, 120, 'work_hours_only', '08:30', '18:00', 'low_only', 48, 3, 14, 10, 0.90, ?)
             """,
             (ts,),
         )
     if not conn.execute("SELECT 1 FROM auto_plan_schedule WHERE id = 1").fetchone():
-        nxt = _compute_next_run("weekly", 0, "06:30", 24)
+        nxt = _compute_next_run("daily", 0, "06:30", 24)
         conn.execute(
             """
             INSERT INTO auto_plan_schedule
-            (id, is_enabled, cadence, run_weekday, run_time, interval_hours, factory, last_run_at, next_run_at, last_run_id, updated_at)
-            VALUES (1, 0, 'weekly', 0, '06:30', 24, 'all', '', ?, '', ?)
+            (id, is_enabled, cadence, run_weekday, run_time, run_times_json, run_weekdays_json, timezone,
+             interval_hours, factory, notify_mode, notify_time, quiet_hours_start, quiet_hours_end,
+             notify_channels_json, remind_before_auto_merge_minutes, escalate_after_minutes, escalate_target_role,
+             last_run_at, next_run_at, last_run_id, updated_at)
+            VALUES (1, 1, 'daily', 0, '06:30', '["06:30"]', '[1,2,3,4,5]', 'Asia/Shanghai',
+                    24, 'all', 'scheduled_window', '08:30', '22:00', '08:00',
+                    '["in_app"]', 30, 180, '管理层', '', ?, '', ?)
             """,
             (nxt, ts),
         )
+    else:
+        # 仅在首次升级 v15.1 时为存量库幂等上电，绝不覆盖后续用户主动关闭的配置
+        try:
+            flag = conn.execute(
+                "SELECT 1 FROM system_seed_flags WHERE flag_key = 'v15_1_autonomy_enabled'"
+            ).fetchone()
+            if not flag:
+                nxt = _compute_next_run("daily", 0, "06:30", 24)
+                conn.execute(
+                    "UPDATE auto_plan_schedule SET is_enabled = 1, cadence = CASE WHEN cadence = 'weekly' THEN 'daily' ELSE cadence END, next_run_at = CASE WHEN next_run_at = '' THEN ? ELSE next_run_at END, updated_at = ? WHERE id = 1",
+                    (nxt, ts),
+                )
+                conn.execute(
+                    "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v15_1_autonomy_enabled', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
+                    (ts, ts),
+                )
+        except Exception:
+            pass
+
+    default_rules = [
+        ("demand_publish", 10.0, 3000.0, 150000.0, 20000.0, "需求计划员"),
+        ("mps_generate", 12.0, 4000.0, 200000.0, 20000.0, "需求计划员"),
+        ("aps_approve", 12.0, 5000.0, 200000.0, 20000.0, "排程主管"),
+        ("safety_stock_apply", 15.0, 3000.0, 180000.0, 25000.0, "需求计划员"),
+        ("event_apply", 10.0, 3000.0, 150000.0, 20000.0, "需求计划员"),
+        ("expiry_action", 8.0, 2000.0, 120000.0, 15000.0, "排程主管"),
+    ]
+    for dt, d_pct, ot_c, inv_c, waste_c, role in default_rules:
+        if not conn.execute("SELECT 1 FROM autonomy_rules WHERE decision_type = ?", (dt,)).fetchone():
+            conn.execute(
+                """
+                INSERT INTO autonomy_rules
+                (decision_type, max_demand_delta_pct, max_ot_cost_increase, max_inventory_value_delta,
+                 max_waste_cost_delta, owner_role, delegate_role, enabled, updated_at)
+                VALUES (?,?,?,?,?,?, '', 1, ?)
+                """,
+                (dt, d_pct, ot_c, inv_c, waste_c, role, ts),
+            )
 
 
 def get_autonomy_policy(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -75,8 +123,10 @@ def get_autonomy_policy(conn: sqlite3.Connection) -> dict[str, Any]:
     d["auto_clean_low_risk"] = bool(d["auto_clean_low_risk"])
     d["auto_adopt_clean_factors"] = bool(d["auto_adopt_clean_factors"])
     mode_labels = {
-        "strict": "严格审核模式（全部草案人工确认）",
-        "exception_auto": "例外自治模式（推荐：安全项自动生效，仅异常待拍板）",
+        "strict": "严格审核模式（全部步骤逐项人工确认）",
+        "branch_confirm": "L1 · 分支确认模式（推荐默认：后台自动算完5步，终点1次确认合并）",
+        "timeout_auto_merge": "L1.5 · 超时自动合并（低风险分支超时静默合并，高风险永久待审）",
+        "exception_auto": "L2 · 例外自治模式（护栏内秒合可撤销，超阈值转人工拍板）",
         "high_auto": "高度自治模式（除硬护栏与重大超阈值外全自动闭环）",
     }
     d["mode_label"] = mode_labels.get(str(d["autonomy_mode"]), str(d["autonomy_mode"]))
@@ -91,29 +141,122 @@ def update_autonomy_policy(
     max_demand_total_delta_pct: float | None = None,
     max_aps_ot_cost_increase: float | None = None,
     auto_adopt_clean_factors: bool | None = None,
+    auto_merge_delay_minutes: int | None = None,
+    auto_merge_clock_mode: str | None = None,
+    auto_merge_work_start: str | None = None,
+    auto_merge_work_end: str | None = None,
+    auto_merge_risk_ceiling: str | None = None,
+    revert_window_hours: int | None = None,
+    max_auto_merges_per_day: int | None = None,
+    trust_window_days: int | None = None,
+    trust_min_samples: int | None = None,
+    trust_adoption_threshold: float | None = None,
     actor: str = "管理员",
 ) -> dict[str, Any]:
+    from backend.app.db.cache import bump_write_version
+    from backend.app.services import plan_branch
+
     cur = get_autonomy_policy(conn)
-    mode = autonomy_mode if autonomy_mode in ("strict", "exception_auto", "high_auto") else cur["autonomy_mode"]
+    valid_modes = ("strict", "branch_confirm", "timeout_auto_merge", "exception_auto", "high_auto")
+    mode = autonomy_mode if autonomy_mode in valid_modes else cur["autonomy_mode"]
     new_clean = cur["auto_clean_low_risk"] if auto_clean_low_risk is None else bool(auto_clean_low_risk)
     new_dem = cur["max_demand_total_delta_pct"] if max_demand_total_delta_pct is None else max(1.0, float(max_demand_total_delta_pct))
     new_aps = cur["max_aps_ot_cost_increase"] if max_aps_ot_cost_increase is None else max(0.0, float(max_aps_ot_cost_increase))
     new_fac = cur["auto_adopt_clean_factors"] if auto_adopt_clean_factors is None else bool(auto_adopt_clean_factors)
+    delay_m = int(cur.get("auto_merge_delay_minutes", 120)) if auto_merge_delay_minutes is None else max(0, min(10080, int(auto_merge_delay_minutes)))
+    clock_m = auto_merge_clock_mode if auto_merge_clock_mode in ("work_hours_only", "wall_clock") else str(cur.get("auto_merge_clock_mode") or "work_hours_only")
+    w_start = auto_merge_work_start.strip() if (auto_merge_work_start and ":" in auto_merge_work_start) else str(cur.get("auto_merge_work_start") or "08:30")
+    w_end = auto_merge_work_end.strip() if (auto_merge_work_end and ":" in auto_merge_work_end) else str(cur.get("auto_merge_work_end") or "18:00")
+    # 硬安全锁：默认保持 low_only
+    risk_ceil = auto_merge_risk_ceiling if auto_merge_risk_ceiling in ("low_only",) else str(cur.get("auto_merge_risk_ceiling") or "low_only")
+    rev_h = int(cur.get("revert_window_hours", 48)) if revert_window_hours is None else max(1, min(720, int(revert_window_hours)))
+    max_auto = int(cur.get("max_auto_merges_per_day", 3)) if max_auto_merges_per_day is None else max(1, min(50, int(max_auto_merges_per_day)))
+    t_win = int(cur.get("trust_window_days", 14)) if trust_window_days is None else max(3, min(90, int(trust_window_days)))
+    t_min = int(cur.get("trust_min_samples", 10)) if trust_min_samples is None else max(1, min(200, int(trust_min_samples)))
+    t_thr = float(cur.get("trust_adoption_threshold", 0.90)) if trust_adoption_threshold is None else max(0.5, min(1.0, float(trust_adoption_threshold)))
+
     conn.execute(
         """
         UPDATE autonomy_policy
         SET autonomy_mode=?, auto_clean_low_risk=?, max_demand_total_delta_pct=?,
-            max_aps_ot_cost_increase=?, auto_adopt_clean_factors=?, updated_at=?
+            max_aps_ot_cost_increase=?, auto_adopt_clean_factors=?,
+            auto_merge_delay_minutes=?, auto_merge_clock_mode=?, auto_merge_work_start=?,
+            auto_merge_work_end=?, auto_merge_risk_ceiling=?, revert_window_hours=?,
+            max_auto_merges_per_day=?, trust_window_days=?, trust_min_samples=?,
+            trust_adoption_threshold=?, updated_at=?
         WHERE id = 1
         """,
-        (mode, 1 if new_clean else 0, new_dem, new_aps, 1 if new_fac else 0, now_iso()),
+        (
+            mode, 1 if new_clean else 0, new_dem, new_aps, 1 if new_fac else 0,
+            delay_m, clock_m, w_start, w_end, risk_ceil, rev_h,
+            max_auto, t_win, t_min, t_thr, now_iso(),
+        ),
     )
+    recalced = plan_branch.recalculate_pending_branch_timers(conn)
+    bump_write_version(conn)
     append_audit(
         conn, actor=actor, action_type="更新AI自治策略", target_obj="autonomy_policy",
-        before_val=cur["autonomy_mode"], after_val=f"{mode} (预测阈值±{new_dem}%, 加班阈值¥{new_aps:.0f})",
-        approval_status="已生效", notes="切换企业 AI 分级自治模式",
+        before_val=cur["autonomy_mode"],
+        after_val=f"{mode} (延迟{delay_m}m/{clock_m}, 熔断{max_auto}/日, 预测±{new_dem}%, 加班¥{new_aps:.0f}, 重算待审分支{recalced}条)",
+        approval_status="已生效", notes="切换企业 AI 分级自治模式与超时合并参数",
     )
     return get_autonomy_policy(conn)
+
+
+def list_autonomy_rules(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    ensure_autonomy_and_schedule_seeded(conn)
+    rows = conn.execute("SELECT * FROM autonomy_rules ORDER BY decision_type").fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        d["enabled"] = bool(d["enabled"])
+        out.append(d)
+    return out
+
+
+def update_autonomy_rule(
+    conn: sqlite3.Connection,
+    decision_type: str,
+    *,
+    max_demand_delta_pct: float | None = None,
+    max_ot_cost_increase: float | None = None,
+    max_inventory_value_delta: float | None = None,
+    max_waste_cost_delta: float | None = None,
+    owner_role: str | None = None,
+    delegate_role: str | None = None,
+    enabled: bool | None = None,
+    actor: str = "管理员",
+) -> dict[str, Any]:
+    ensure_autonomy_and_schedule_seeded(conn)
+    row = conn.execute("SELECT * FROM autonomy_rules WHERE decision_type = ?", (decision_type,)).fetchone()
+    if not row:
+        raise ValueError(f"未找到自治护栏规则：{decision_type}")
+    cur = dict(row)
+    d_pct = cur["max_demand_delta_pct"] if max_demand_delta_pct is None else max(0.5, float(max_demand_delta_pct))
+    ot_c = cur["max_ot_cost_increase"] if max_ot_cost_increase is None else max(0.0, float(max_ot_cost_increase))
+    inv_c = cur["max_inventory_value_delta"] if max_inventory_value_delta is None else max(0.0, float(max_inventory_value_delta))
+    waste_c = cur["max_waste_cost_delta"] if max_waste_cost_delta is None else max(0.0, float(max_waste_cost_delta))
+    o_role = owner_role if (owner_role and owner_role in ROLE_OPTIONS) else str(cur["owner_role"])
+    del_role = cur["delegate_role"] if delegate_role is None else str(delegate_role)
+    en = bool(cur["enabled"]) if enabled is None else bool(enabled)
+    conn.execute(
+        """
+        UPDATE autonomy_rules
+        SET max_demand_delta_pct=?, max_ot_cost_increase=?, max_inventory_value_delta=?,
+            max_waste_cost_delta=?, owner_role=?, delegate_role=?, enabled=?, updated_at=?
+        WHERE decision_type = ?
+        """,
+        (d_pct, ot_c, inv_c, waste_c, o_role, del_role, 1 if en else 0, now_iso(), decision_type),
+    )
+    append_audit(
+        conn, actor=actor, action_type="更新自治护栏规则", target_obj=decision_type,
+        before_val=f"demand±{cur['max_demand_delta_pct']}%, ot¥{cur['max_ot_cost_increase']}",
+        after_val=f"demand±{d_pct}%, ot¥{ot_c}, role={o_role}, enabled={en}",
+        approval_status="已生效", notes="更新分层护栏与审批角色",
+    )
+    updated = dict(conn.execute("SELECT * FROM autonomy_rules WHERE decision_type = ?", (decision_type,)).fetchone())
+    updated["enabled"] = bool(updated["enabled"])
+    return updated
 
 
 # ============================================================================
@@ -715,6 +858,13 @@ def _compute_next_run(cadence: str, run_weekday: int, run_time: str, interval_ho
     if cadence == "interval_hours":
         nxt = now + timedelta(hours=max(1, int(interval_hours)))
         return nxt.strftime("%Y-%m-%d %H:%M:%S")
+    if cadence == "weekdays":
+        cand = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if cand <= now:
+            cand += timedelta(days=1)
+        while cand.isoweekday() > 5:
+            cand += timedelta(days=1)
+        return cand.strftime("%Y-%m-%d %H:%M:%S")
     if cadence == "daily":
         cand = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if cand <= now:
@@ -734,8 +884,15 @@ def get_auto_plan_schedule(conn: sqlite3.Connection) -> dict[str, Any]:
     assert row is not None
     d = dict(row)
     d["is_enabled"] = bool(d["is_enabled"])
+    d["run_times"] = _safe_json(d.get("run_times_json"), [str(d.get("run_time") or "06:30")])
+    d["run_weekdays"] = _safe_json(d.get("run_weekdays_json"), [1, 2, 3, 4, 5])
+    d["notify_channels"] = _safe_json(d.get("notify_channels_json"), ["in_app"])
     runs = [
-        {**dict(r), "steps_summary": _safe_json(r["steps_summary_json"], [])}
+        {
+            **dict(r),
+            "steps_summary": _safe_json(r["steps_summary_json"], []),
+            "impact": _safe_json(r["impact_json"] if "impact_json" in r.keys() else "{}", {}),
+        }
         for r in conn.execute("SELECT * FROM auto_plan_runs ORDER BY created_at DESC LIMIT 6").fetchall()
     ]
     d["recent_runs"] = runs
@@ -749,31 +906,77 @@ def update_auto_plan_schedule(
     cadence: str | None = None,
     run_weekday: int | None = None,
     run_time: str | None = None,
+    run_times_json: list[str] | str | None = None,
+    run_weekdays_json: list[int] | str | None = None,
+    timezone: str | None = None,
     interval_hours: int | None = None,
     factory: str | None = None,
+    notify_mode: str | None = None,
+    notify_time: str | None = None,
+    quiet_hours_start: str | None = None,
+    quiet_hours_end: str | None = None,
+    notify_channels_json: list[str] | str | None = None,
+    remind_before_auto_merge_minutes: int | None = None,
+    escalate_after_minutes: int | None = None,
+    escalate_target_role: str | None = None,
     actor: str = "计划主管",
 ) -> dict[str, Any]:
+    from backend.app.db.cache import bump_write_version
+    from backend.app.services import plan_branch
+
     cur = get_auto_plan_schedule(conn)
     en = cur["is_enabled"] if is_enabled is None else bool(is_enabled)
-    cad = cadence if cadence in ("daily", "weekly", "interval_hours") else cur["cadence"]
+    cad = cadence if cadence in ("daily", "weekdays", "weekly", "interval_hours") else cur["cadence"]
     wd = cur["run_weekday"] if run_weekday is None else max(0, min(6, int(run_weekday)))
     rt = run_time.strip() if (run_time and ":" in run_time) else cur["run_time"]
     ih = cur["interval_hours"] if interval_hours is None else max(1, min(168, int(interval_hours)))
     fac = factory or cur["factory"]
+    tz = (timezone or str(cur.get("timezone") or "Asia/Shanghai")).strip() or "Asia/Shanghai"
+
+    def _to_json_str(val: Any, fallback: str) -> str:
+        if val is None:
+            return fallback
+        if isinstance(val, str):
+            return val
+        return json.dumps(val, ensure_ascii=False)
+
+    rt_json = _to_json_str(run_times_json, str(cur.get("run_times_json") or f'["{rt}"]'))
+    rwd_json = _to_json_str(run_weekdays_json, str(cur.get("run_weekdays_json") or "[1,2,3,4,5]"))
+    n_mode = notify_mode if notify_mode in ("scheduled_window", "immediate") else str(cur.get("notify_mode") or "scheduled_window")
+    n_time = notify_time.strip() if (notify_time and ":" in notify_time) else str(cur.get("notify_time") or "08:30")
+    q_start = quiet_hours_start.strip() if (quiet_hours_start and ":" in quiet_hours_start) else str(cur.get("quiet_hours_start") or "22:00")
+    q_end = quiet_hours_end.strip() if (quiet_hours_end and ":" in quiet_hours_end) else str(cur.get("quiet_hours_end") or "08:00")
+    n_ch_json = _to_json_str(notify_channels_json, str(cur.get("notify_channels_json") or '["in_app"]'))
+    rem_m = int(cur.get("remind_before_auto_merge_minutes", 30)) if remind_before_auto_merge_minutes is None else max(5, min(240, int(remind_before_auto_merge_minutes)))
+    esc_m = int(cur.get("escalate_after_minutes", 180)) if escalate_after_minutes is None else max(15, min(2880, int(escalate_after_minutes)))
+    esc_role = escalate_target_role if (escalate_target_role and escalate_target_role in ROLE_OPTIONS) else str(cur.get("escalate_target_role") or "管理层")
+
     nxt = _compute_next_run(cad, wd, rt, ih)
     conn.execute(
         """
         UPDATE auto_plan_schedule
-        SET is_enabled=?, cadence=?, run_weekday=?, run_time=?, interval_hours=?, factory=?, next_run_at=?, updated_at=?
+        SET is_enabled=?, cadence=?, run_weekday=?, run_time=?, run_times_json=?,
+            run_weekdays_json=?, timezone=?, interval_hours=?, factory=?,
+            notify_mode=?, notify_time=?, quiet_hours_start=?, quiet_hours_end=?,
+            notify_channels_json=?, remind_before_auto_merge_minutes=?, escalate_after_minutes=?,
+            escalate_target_role=?, next_run_at=?, updated_at=?
         WHERE id = 1
         """,
-        (1 if en else 0, cad, wd, rt, ih, fac, nxt, now_iso()),
+        (
+            1 if en else 0, cad, wd, rt, rt_json,
+            rwd_json, tz, ih, fac,
+            n_mode, n_time, q_start, q_end,
+            n_ch_json, rem_m, esc_m,
+            esc_role, nxt, now_iso(),
+        ),
     )
+    recalced = plan_branch.recalculate_pending_branch_timers(conn)
+    bump_write_version(conn)
     append_audit(
         conn, actor=actor, action_type="配置全链路定时调度", target_obj="auto_plan_schedule",
-        before_val=f"enabled={cur['is_enabled']}, cadence={cur['cadence']}",
-        after_val=f"enabled={en}, cadence={cad} ({rt} / next={nxt})",
-        approval_status="已生效", notes="更新全链路自动计划定时器",
+        before_val=f"enabled={cur['is_enabled']}, cadence={cur['cadence']}, notify={cur.get('notify_time')}",
+        after_val=f"enabled={en}, cadence={cad} ({rt} / next={nxt}, notify={n_mode}@{n_time}, quiet={q_start}-{q_end}, 重算待审分支{recalced}条)",
+        approval_status="已生效", notes="更新全链路自动计划、通知与催办定时器",
     )
     return get_auto_plan_schedule(conn)
 
@@ -785,31 +988,45 @@ def run_full_chain_auto_plan(
     trigger_source: str = "手动一键",
     actor: str = "计划主管",
 ) -> dict[str, Any]:
-    """一键/定时全链路智能计划（按分级自治策略自动放行安全步骤，只把例外推入全局待拍板收口中心）：
-    Step 1: 12步 AI 诊断清洗 → Step 2: 分品类动态因子衍生/筛选 → Step 3: 高精度预测编排 → Step 4: 有限排产寻优。
+    """一键/定时全链路智能计划（支持 L1 分支确认 / L1.5 超时自动合并 / L2 例外自治）。
+
+    L1 (branch_confirm) 与 L1.5 (timeout_auto_merge) 下：
+    5 步全部以草案模式一次性算完，打包成 1 条 plan_branches(awaiting_confirm)，零污染 main。
     """
+    from backend.app.services import plan_branch
+
     t0 = time.perf_counter()
     ensure_autonomy_and_schedule_seeded(conn)
     pol = get_autonomy_policy(conn)
-    mode = pol["autonomy_mode"]
+    mode = str(pol["autonomy_mode"])
     can_auto = mode in ("exception_auto", "high_auto")
+    branch_only = mode in ("branch_confirm", "timeout_auto_merge", "strict")
 
     steps_summary: list[dict[str, Any]] = []
     auto_exec_cnt = 0
     exc_cnt = 0
     clar_cnt = 0
+    branch_payload: dict[str, Any] = {"factory": factory, "trigger_source": trigger_source}
 
-    # Stage 1: 12步 AI 诊断式真实数据清洗（带回滚快照与例外绑定动作）
+    # Stage 1: 12步 AI 诊断式真实数据清洗
     cln = cleaning_orchestrator.run_ai_cleaning_diagnosis(
-        conn, auto_execute=can_auto, actor=actor,
+        conn, auto_execute=(can_auto and not branch_only), actor=actor,
     )
-    if cln["status"] == "已自动放行生效":
+    if not branch_only and cln["status"] == "已自动放行生效":
         auto_exec_cnt += 1
         steps_summary.append({
             "stage": "1. 12步AI诊断清洗",
             "status": "auto_done",
             "badge": "自动放行",
             "summary": f"自动选跑 {cln['shadow_diff']['selected_step_count']}/12 步（跳过 {cln['shadow_diff']['skipped_step_count']} 步），健康分升至 {cln['shadow_diff']['health_score_after']}",
+        })
+    elif branch_only:
+        branch_payload["cleaning_draft_id"] = cln["draft_id"]
+        steps_summary.append({
+            "stage": "1. 12步AI诊断清洗",
+            "status": "branch_ready",
+            "badge": "分支已算完",
+            "summary": f"草案 {cln['draft_id']} 已选跑 {cln['shadow_diff']['selected_step_count']}/12 步，健康分 {cln['shadow_diff']['health_score_after']}（未改动主分支）",
         })
     else:
         exc_cnt += 1
@@ -839,25 +1056,35 @@ def run_full_chain_auto_plan(
 
     # Stage 2: 分品类动态因子衍生与筛选
     fac_res = factor_studio.auto_derive_and_screen_factors(
-        conn, recompute_contributions=bool(pol["auto_adopt_clean_factors"]), actor=actor,
+        conn, recompute_contributions=(bool(pol["auto_adopt_clean_factors"]) and not branch_only), actor=actor,
     )
-    auto_exec_cnt += 1
+    if not branch_only:
+        auto_exec_cnt += 1
     steps_summary.append({
         "stage": "2. 分品类动态因子筛选",
-        "status": "auto_done",
-        "badge": "自动放行",
-        "summary": f"校验 {fac_res['factor_count']} 个因子 × {len(fac_res['categories'])} 品类，入池 {fac_res['whitelisted_pairs']} 项，动态重算 {fac_res['recomputed_contributions']} 条贡献",
+        "status": "branch_ready" if branch_only else "auto_done",
+        "badge": "分支已算完" if branch_only else "自动放行",
+        "summary": f"校验 {fac_res['factor_count']} 个因子 × {len(fac_res['categories'])} 品类，入池 {fac_res['whitelisted_pairs']} 项",
     })
 
-    # Stage 3: 高精度需求预测编排（安全阈值内自动发布，超阈值转例外待拍板并绑定立即发布动作）
+    # Stage 3: 高精度需求预测编排
     dem = demand_orchestrator.run_ai_demand_orchestration(conn, factory=factory, actor=actor)
     sd_dem = dem["shadow_diff"]
     base_12w = float(sd_dem.get("total_12w_before") or 0.0)
     delta_12w = float(sd_dem.get("total_12w_delta") or 0.0)
     has_valid_base = base_12w >= 100.0
     dem_delta_pct = round(min(999.9, abs(delta_12w) / base_12w * 100.0), 1) if has_valid_base else 0.0
-    dem_safe = can_auto and (dem_delta_pct <= float(pol["max_demand_total_delta_pct"]) or mode == "high_auto")
-    if dem_safe:
+    dem_within_guard = dem_delta_pct <= float(pol["max_demand_total_delta_pct"])
+
+    if branch_only:
+        branch_payload["demand_draft_id"] = dem["draft_id"]
+        steps_summary.append({
+            "stage": "3. 高精度需求预测",
+            "status": "branch_ready",
+            "badge": "护栏内" if dem_within_guard else "超阈值高风险",
+            "summary": f"草案 {dem['draft_id']} 准度 {100.0 - sd_dem['wape_after']:.1f}%，12周变动 {dem_delta_pct:.1f}%（{delta_12w:+,.0f} 箱）",
+        })
+    elif can_auto and (dem_within_guard or mode == "high_auto"):
         rev_d = demand_orchestrator.review_demand_draft(conn, draft_id=dem["draft_id"], decision="approve", actor=f"{actor}(例外自治)")
         auto_exec_cnt += 1
         steps_summary.append({
@@ -892,12 +1119,20 @@ def run_full_chain_auto_plan(
             "summary": f"{delta_desc}，超 ±{pol['max_demand_total_delta_pct']}% 红线，已挂起待审",
         })
 
-    # Stage 4: S&OP 与 MPS 净需求工单衔接（打通预测 → 齐套/效期核算 → 建议生产工单）
+    # Stage 4: S&OP 与 MPS 净需求工单衔接
     mps_preview = sop.preview_mps_work_orders(conn, factory=factory)
     suggested_list = mps_preview.get("suggested_orders") or []
     kitted_suggested = [s for s in suggested_list if s.get("kitting_status") != "缺料"]
     shortage_suggested = [s for s in suggested_list if s.get("kitting_status") == "缺料"]
-    if not suggested_list:
+    if branch_only:
+        branch_payload["mps_commit"] = bool(len(kitted_suggested) > 0 and len(shortage_suggested) == 0)
+        steps_summary.append({
+            "stage": "4. S&OP与MPS工单衔接",
+            "status": "branch_ready",
+            "badge": "缺料预警" if shortage_suggested else "分支已算完",
+            "summary": f"核算建议工单 {len(suggested_list)} 张（齐套 {len(kitted_suggested)} 张 / 缺料 {len(shortage_suggested)} 张）",
+        })
+    elif not suggested_list:
         auto_exec_cnt += 1
         steps_summary.append({
             "stage": "4. S&OP与MPS工单衔接",
@@ -938,15 +1173,22 @@ def run_full_chain_auto_plan(
             "summary": f"发现 {len(suggested_list)} 张净需求建议工单（含 {len(shortage_suggested)} 张缺料预警），待确认下发",
         })
 
-    # Stage 5: 14 天跨周滚动有限产能 APS 编排寻优（落库全厂唯一生效排程表）
+    # Stage 5: 14 天跨周滚动有限产能 APS 编排寻优
     aps_dr = aps_orchestrator.run_ai_aps_orchestration(conn, factory=factory, actor=actor, horizon_days=14)
     sd_aps = aps_dr["shadow_diff"]
-    aps_safe = (
-        can_auto
-        and sd_aps["overflow_after"] <= sd_aps["overflow_before"]
+    aps_within_guard = (
+        sd_aps["overflow_after"] <= sd_aps["overflow_before"]
         and sd_aps["overtime_cost_delta"] <= float(pol["max_aps_ot_cost_increase"])
     )
-    if aps_safe:
+    if branch_only:
+        branch_payload["aps_draft_id"] = aps_dr["draft_id"]
+        steps_summary.append({
+            "stage": "5. 14天有限产能排产",
+            "status": "branch_ready",
+            "badge": "护栏内" if aps_within_guard else "超阈值高风险",
+            "summary": f"草案 {aps_dr['draft_id']} 准时率 {sd_aps['otd_pct_after']}%，加班变动 ¥{sd_aps['overtime_cost_delta']:+,.0f}",
+        })
+    elif can_auto and aps_within_guard:
         aps_orchestrator.review_aps_draft(conn, draft_id=aps_dr["draft_id"], decision="approve", actor=f"{actor}(例外自治)")
         auto_exec_cnt += 1
         steps_summary.append({
@@ -980,21 +1222,63 @@ def run_full_chain_auto_plan(
             "summary": f"草案 {aps_dr['draft_id']} 超出自治红线，已推送排程主管拍板",
         })
 
+    # 统一风险分级与 6 项影响账单
+    impact_obj = {
+        "demand": f"{dem_delta_pct:.1f}% ({delta_12w:+,.0f} 箱)",
+        "service": f"准时率 {sd_aps['otd_pct_after']}% / 溢出 {sd_aps['overflow_after']} 单",
+        "cost": f"加班变动 ¥{sd_aps['overtime_cost_delta']:+,.0f}",
+        "schedule": f"建议工单 {len(suggested_list)} 张（缺料 {len(shortage_suggested)} 张）",
+        "inventory": f"健康分 {cln['shadow_diff']['health_score_after']}",
+        "waste": f"CIP 清洗 {sd_aps['cip_hours_after']}h",
+    }
+    is_low_risk = dem_within_guard and aps_within_guard and len(shortage_suggested) == 0 and (exc_cnt == 0)
+    risk_level = "low" if is_low_risk else "high"
+    br_status = "awaiting_confirm" if (branch_only or exc_cnt > 0) else "auto_merged"
+
+    branch = plan_branch.create_branch(
+        conn,
+        kind="auto_full_plan",
+        title=f"全链路智能方案分支（{trigger_source} · {'低风险护栏内' if is_low_risk else '含超阈值/缺料项'}）",
+        source="scheduler" if "定时" in trigger_source else "planner",
+        risk_level=risk_level,
+        owner_role="需求计划员" if not (not aps_within_guard and dem_within_guard) else "排程主管",
+        trigger_reason=f"触发方式：{trigger_source} · 模式：{mode}",
+        payload=branch_payload,
+        options=[
+            {"key": "merge", "label": "确认合并整本方案进主分支（推荐）"},
+            {"key": "reject", "label": "驳回本次草案，维持线上主分支不变"},
+        ],
+        impact=impact_obj,
+        diff_summary={"steps_summary": steps_summary, "dem_delta_pct": dem_delta_pct, "aps_ot_cost_delta": sd_aps["overtime_cost_delta"]},
+        status=br_status,
+        actor=actor,
+    )
+
     rows = conn.execute("SELECT run_id FROM auto_plan_runs").fetchall()
     nums = [int(m.group(1)) for r in rows if (m := re.search(r"AUTO-RUN-(\d+)", str(r["run_id"])))]
     run_id = f"AUTO-RUN-{max(nums, default=0) + 1:03d}"
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
     ts = now_iso()
-    run_status = "全部自动闭环" if exc_cnt == 0 else f"自动完成 {auto_exec_cnt} 步 · {exc_cnt} 项例外待拍板"
+    if branch_only:
+        run_status = f"草稿分支 {branch['branch_id']} 已算完待确认（主分支零变动）"
+    else:
+        run_status = "全部自动闭环" if exc_cnt == 0 else f"自动完成 {auto_exec_cnt} 步 · {exc_cnt} 项例外待拍板"
 
     conn.execute(
         """
         INSERT INTO auto_plan_runs
         (run_id, trigger_source, autonomy_mode, factory, status, steps_summary_json,
-         auto_executed_count, exceptions_count, clarifications_created, elapsed_ms, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)
+         auto_executed_count, exceptions_count, clarifications_created, elapsed_ms,
+         branch_id, impact_json, merged_version_id, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
-        (run_id, trigger_source, mode, factory, run_status, json.dumps(steps_summary, ensure_ascii=False), auto_exec_cnt, exc_cnt, clar_cnt, elapsed_ms, ts),
+        (
+            run_id, trigger_source, mode, factory, run_status,
+            json.dumps(steps_summary, ensure_ascii=False),
+            auto_exec_cnt, exc_cnt, clar_cnt, elapsed_ms,
+            branch["branch_id"], json.dumps(impact_obj, ensure_ascii=False),
+            branch.get("merged_version_id") or "", ts,
+        ),
     )
 
     sched = conn.execute("SELECT * FROM auto_plan_schedule WHERE id = 1").fetchone()
@@ -1008,10 +1292,18 @@ def run_full_chain_auto_plan(
     append_audit(
         conn, actor=actor, action_type="全链路智能计划运行", target_obj=run_id,
         before_val=f"触发方式：{trigger_source} ({mode})", after_val=run_status,
-        approval_status="已生效" if exc_cnt == 0 else "含例外待拍板", notes=f"耗时 {elapsed_ms}ms",
+        approval_status="待确认" if br_status == "awaiting_confirm" else "已生效",
+        notes=f"分支 {branch['branch_id']} · 耗时 {elapsed_ms}ms",
     )
     return {
         "run_id": run_id,
+        "branch_id": branch["branch_id"],
+        "branch_status": branch["status"],
+        "risk_level": branch["risk_level"],
+        "notify_at": branch["notify_at"],
+        "auto_merge_at": branch["auto_merge_at"],
+        "escalate_at": branch["escalate_at"],
+        "impact": impact_obj,
         "trigger_source": trigger_source,
         "autonomy_mode": mode,
         "status": run_status,

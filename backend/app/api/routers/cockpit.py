@@ -132,7 +132,36 @@ def cockpit_overview(
             ),
             ttl_sec=300.0,
         )
-        return ok(cockpit.clip_cockpit_range(res, start_date, end_date))
+        from backend.app.services import metrics_registry
+
+        payload = dict(cockpit.clip_cockpit_range(res, start_date, end_date))
+        payload["meta"] = metrics_registry.build_response_meta(conn, trace_prefix="cockpit")
+        return ok(payload)
+
+
+@router.get("/metrics/snapshot")
+def get_metrics_snapshot_api(
+    factory: str = Query(default="all"),
+    category: str = Query(default="all"),
+    horizon_weeks: int = Query(default=8, ge=4, le=52),
+    version_id: str | None = Query(default=None),
+) -> Any:
+    from backend.app.services import metrics_registry
+
+    with db_session() as conn:
+        if (bad_f := _validate_factory(conn, factory)) is not None:
+            return bad_f
+        metrics = metrics_registry.compute_all(
+            conn,
+            factory=factory,
+            category=category,
+            horizon_weeks=horizon_weeks,
+            version_id=version_id,
+        )
+        return ok({
+            "metrics": metrics,
+            "meta": metrics_registry.build_response_meta(conn, version_id=version_id, trace_prefix="metrics"),
+        })
 
 
 @router.get("/cockpit/proactive-packs")
@@ -344,7 +373,17 @@ def put_platform_capabilities_api(
 
 @router.get("/cockpit/accountability")
 def get_cockpit_accountability_api(factory: str = Query(default="all")) -> Any:
-    from backend.app.services import accountability
+    from backend.app.db.cache import cached_read
+    from backend.app.services import accountability, metrics_registry
 
     with db_session() as conn:
-        return ok(accountability.get_accountability_scorecard(conn, factory=factory))
+        data = cached_read(
+            conn,
+            "cockpit_accountability",
+            (factory or "all",),
+            lambda: accountability.get_accountability_scorecard(conn, factory=factory),
+            ttl_sec=180.0,
+        )
+        payload = dict(data) if isinstance(data, dict) else {"data": data}
+        payload["meta"] = metrics_registry.build_response_meta(conn, trace_prefix="accountability")
+        return ok(payload)

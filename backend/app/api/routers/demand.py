@@ -429,8 +429,13 @@ def demand_overview(
     factory: str = Query(default="all"),
     mode: str = Query(default="adj"),
 ) -> dict[str, Any]:
+    from backend.app.services import metrics_registry
+
     with db_session() as conn:
-        return ok(forecasting.get_demand_overview(conn, version=version, factory=factory, mode=mode))
+        raw = forecasting.get_demand_overview(conn, version=version, factory=factory, mode=mode)
+        payload = dict(raw) if isinstance(raw, dict) else {"data": raw}
+        payload["meta"] = metrics_registry.build_response_meta(conn, version_id=version, trace_prefix="demand")
+        return ok(payload)
 
 
 @router.get("/demand/skus/{sku_id}")

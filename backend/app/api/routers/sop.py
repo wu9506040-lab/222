@@ -96,8 +96,13 @@ def sop_overview(
     factory: str = Query(default="all"),
     focus_month: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    from backend.app.services import metrics_registry
+
     with db_session() as conn:
-        return ok(sop.get_sop_overview(conn, version=version, factory=factory, focus_month=focus_month))
+        raw = sop.get_sop_overview(conn, version=version, factory=factory, focus_month=focus_month)
+        payload = dict(raw) if isinstance(raw, dict) else {"data": raw}
+        payload["meta"] = metrics_registry.build_response_meta(conn, version_id=version, trace_prefix="sop")
+        return ok(payload)
 
 
 @router.get("/sop/materials")

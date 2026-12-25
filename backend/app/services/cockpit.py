@@ -1518,7 +1518,14 @@ def _compute_cockpit_overview(
         ),
         "shortage_materials": shortage_mats,
         "shortage_work_orders": material_gap_orders,
-        "blocked_work_orders": material_gap_orders,
+        "blocked_work_orders": (
+            int((mat_v3.get("kpis") or {}).get("blocked_wo_count") or 0)
+            if cat == "all"
+            else (
+                material_gap_orders
+                + sum(1 for _it in scoped_aps_items if str(_it.get("kitting_status") or "") == "部分齐套")
+            )
+        ),
         # V3.0 经营总览 4 张核心 KPI
         "gross_profit_8w": gross_profit_8w,
         "revenue_8w": round(revenue_8w, 1),

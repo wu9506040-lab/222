@@ -26,7 +26,50 @@ class AutonomyPolicyReq(BaseModel):
     max_demand_total_delta_pct: float | None = None
     max_aps_ot_cost_increase: float | None = None
     auto_adopt_clean_factors: bool | None = None
+    auto_merge_delay_minutes: int | None = None
+    auto_merge_clock_mode: str | None = None
+    auto_merge_work_start: str | None = None
+    auto_merge_work_end: str | None = None
+    auto_merge_risk_ceiling: str | None = None
+    revert_window_hours: int | None = None
+    max_auto_merges_per_day: int | None = None
+    trust_window_days: int | None = None
+    trust_min_samples: int | None = None
+    trust_adoption_threshold: float | None = None
     actor: str = "管理员"
+
+
+class AutonomyRuleReq(BaseModel):
+    max_demand_delta_pct: float | None = None
+    max_ot_cost_increase: float | None = None
+    max_inventory_value_delta: float | None = None
+    max_waste_cost_delta: float | None = None
+    owner_role: str | None = None
+    delegate_role: str | None = None
+    enabled: bool | None = None
+    actor: str = "管理员"
+
+
+class BranchMergeReq(BaseModel):
+    expected_base_version_id: str | None = None
+    chosen_option: str = ""
+    actor: str = "计划主管"
+
+
+class BranchRejectReq(BaseModel):
+    reason: str = ""
+    actor: str = "计划主管"
+
+
+class BranchPauseReq(BaseModel):
+    paused: bool = True
+    actor: str = "计划主管"
+
+
+class OutcomeRateReq(BaseModel):
+    rating: str = "符合预期"
+    note: str = ""
+    actor: str = "计划主管"
 
 
 class ClarificationAnswerReq(BaseModel):
@@ -40,8 +83,19 @@ class AutoPlanScheduleReq(BaseModel):
     cadence: str | None = None
     run_weekday: int | None = None
     run_time: str | None = None
+    run_times_json: list[str] | str | None = None
+    run_weekdays_json: list[int] | str | None = None
+    timezone: str | None = None
     interval_hours: int | None = None
     factory: str | None = None
+    notify_mode: str | None = None
+    notify_time: str | None = None
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    notify_channels_json: list[str] | str | None = None
+    remind_before_auto_merge_minutes: int | None = None
+    escalate_after_minutes: int | None = None
+    escalate_target_role: str | None = None
     actor: str = "计划主管"
 
 
@@ -239,9 +293,176 @@ def update_autonomy_policy_api(
                 max_demand_total_delta_pct=body.max_demand_total_delta_pct,
                 max_aps_ot_cost_increase=body.max_aps_ot_cost_increase,
                 auto_adopt_clean_factors=body.auto_adopt_clean_factors,
+                auto_merge_delay_minutes=body.auto_merge_delay_minutes,
+                auto_merge_clock_mode=body.auto_merge_clock_mode,
+                auto_merge_work_start=body.auto_merge_work_start,
+                auto_merge_work_end=body.auto_merge_work_end,
+                auto_merge_risk_ceiling=body.auto_merge_risk_ceiling,
+                revert_window_hours=body.revert_window_hours,
+                max_auto_merges_per_day=body.max_auto_merges_per_day,
+                trust_window_days=body.trust_window_days,
+                trust_min_samples=body.trust_min_samples,
+                trust_adoption_threshold=body.trust_adoption_threshold,
                 actor=body.actor,
             )
         )
+
+
+@router.get("/autonomy/rules")
+def list_autonomy_rules_api() -> dict[str, Any]:
+    with db_session() as conn:
+        return ok({"items": autonomy_and_docs.list_autonomy_rules(conn)})
+
+
+@router.put("/autonomy/rules/{decision_type}")
+def update_autonomy_rule_api(
+    decision_type: str,
+    body: AutonomyRuleReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ADMIN)),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                autonomy_and_docs.update_autonomy_rule(
+                    conn,
+                    decision_type,
+                    max_demand_delta_pct=body.max_demand_delta_pct,
+                    max_ot_cost_increase=body.max_ot_cost_increase,
+                    max_inventory_value_delta=body.max_inventory_value_delta,
+                    max_waste_cost_delta=body.max_waste_cost_delta,
+                    owner_role=body.owner_role,
+                    delegate_role=body.delegate_role,
+                    enabled=body.enabled,
+                    actor=body.actor,
+                )
+            )
+    except ValueError as exc:
+        return err("AUTONOMY_RULE_ERROR", str(exc), 422)
+
+
+@router.get("/autonomy/trust")
+def get_autonomy_trust_api() -> dict[str, Any]:
+    from backend.app.services import plan_branch
+
+    with db_session() as conn:
+        return ok(plan_branch.get_trust_summary(conn))
+
+
+@router.post("/autonomy/outcomes/{outcome_id}/rate")
+def rate_outcome_api(
+    outcome_id: str,
+    body: OutcomeRateReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(plan_branch.rate_decision_outcome(conn, outcome_id, rating=body.rating, note=body.note, actor=body.actor))
+    except ValueError as exc:
+        return err("OUTCOME_RATE_ERROR", str(exc), 404)
+
+
+@router.get("/plan-branches")
+def list_plan_branches_api(
+    status: str = Query(default="all"),
+    owner_role: str = Query(default="all"),
+    limit: int = Query(default=30, ge=1, le=200),
+) -> dict[str, Any]:
+    from backend.app.services import plan_branch
+
+    with db_session() as conn:
+        return ok({"items": plan_branch.list_branches(conn, status=status, owner_role=owner_role, limit=limit)})
+
+
+@router.get("/plan-branches/badge")
+def plan_branches_badge_api(owner_role: str = Query(default="all")) -> dict[str, Any]:
+    from backend.app.services import plan_branch
+
+    with db_session() as conn:
+        return ok(plan_branch.get_pending_badge_count(conn, owner_role=owner_role))
+
+
+@router.get("/plan-branches/{branch_id}")
+def get_plan_branch_api(branch_id: str) -> Any:
+    from backend.app.services import plan_branch
+
+    with db_session() as conn:
+        br = plan_branch.get_branch(conn, branch_id)
+        if not br:
+            return err("BRANCH_NOT_FOUND", f"未找到计划分支：{branch_id}", 404)
+        return ok(br)
+
+
+@router.post("/plan-branches/{branch_id}/merge")
+def merge_plan_branch_api(
+    branch_id: str,
+    body: BranchMergeReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(
+                plan_branch.merge_branch(
+                    conn,
+                    branch_id,
+                    expected_base_version_id=body.expected_base_version_id,
+                    chosen_option=body.chosen_option,
+                    actor=body.actor,
+                    auto=False,
+                )
+            )
+    except plan_branch.BranchConflictError as exc:
+        return err("BRANCH_CONFLICT", str(exc), 409)
+    except ValueError as exc:
+        return err("BRANCH_MERGE_ERROR", str(exc), 422)
+
+
+@router.post("/plan-branches/{branch_id}/reject")
+def reject_plan_branch_api(
+    branch_id: str,
+    body: BranchRejectReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(plan_branch.reject_branch(conn, branch_id, reason=body.reason, actor=body.actor))
+    except ValueError as exc:
+        return err("BRANCH_REJECT_ERROR", str(exc), 422)
+
+
+@router.post("/plan-branches/{branch_id}/revert")
+def revert_plan_branch_api(
+    branch_id: str,
+    body: BranchRejectReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(plan_branch.revert_branch(conn, branch_id, actor=body.actor))
+    except ValueError as exc:
+        return err("BRANCH_REVERT_ERROR", str(exc), 422)
+
+
+@router.post("/plan-branches/{branch_id}/pause-auto-merge")
+def pause_plan_branch_auto_merge_api(
+    branch_id: str,
+    body: BranchPauseReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(plan_branch.pause_branch_auto_merge(conn, branch_id, paused=body.paused, actor=body.actor))
+    except ValueError as exc:
+        return err("BRANCH_PAUSE_ERROR", str(exc), 422)
 
 
 @router.get("/clarifications")
@@ -296,8 +517,19 @@ def update_auto_plan_schedule_api(
                 cadence=body.cadence,
                 run_weekday=body.run_weekday,
                 run_time=body.run_time,
+                run_times_json=body.run_times_json,
+                run_weekdays_json=body.run_weekdays_json,
+                timezone=body.timezone,
                 interval_hours=body.interval_hours,
                 factory=body.factory,
+                notify_mode=body.notify_mode,
+                notify_time=body.notify_time,
+                quiet_hours_start=body.quiet_hours_start,
+                quiet_hours_end=body.quiet_hours_end,
+                notify_channels_json=body.notify_channels_json,
+                remind_before_auto_merge_minutes=body.remind_before_auto_merge_minutes,
+                escalate_after_minutes=body.escalate_after_minutes,
+                escalate_target_role=body.escalate_target_role,
                 actor=body.actor,
             )
         )

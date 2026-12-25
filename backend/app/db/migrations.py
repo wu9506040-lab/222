@@ -75,6 +75,34 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     # v14.2 WP-15：统一 system_seed_flags 语义列（applied_at 为标准列，保留 done_at 兼容旧代码）
     ("system_seed_flags", "applied_at", "TEXT NOT NULL DEFAULT ''"),
     ("system_seed_flags", "done_at", "TEXT NOT NULL DEFAULT ''"),
+    # v15.1 Stage 1: 全可配置自治调度/通知/超时自动合并 + 计划分支回执
+    ("auto_plan_schedule", "run_times_json", "TEXT NOT NULL DEFAULT '[\"06:30\"]'"),
+    ("auto_plan_schedule", "run_weekdays_json", "TEXT NOT NULL DEFAULT '[1,2,3,4,5]'"),
+    ("auto_plan_schedule", "timezone", "TEXT NOT NULL DEFAULT 'Asia/Shanghai'"),
+    ("auto_plan_schedule", "notify_mode", "TEXT NOT NULL DEFAULT 'scheduled_window'"),
+    ("auto_plan_schedule", "notify_time", "TEXT NOT NULL DEFAULT '08:30'"),
+    ("auto_plan_schedule", "quiet_hours_start", "TEXT NOT NULL DEFAULT '22:00'"),
+    ("auto_plan_schedule", "quiet_hours_end", "TEXT NOT NULL DEFAULT '08:00'"),
+    ("auto_plan_schedule", "notify_channels_json", "TEXT NOT NULL DEFAULT '[\"in_app\"]'"),
+    ("auto_plan_schedule", "remind_before_auto_merge_minutes", "INTEGER NOT NULL DEFAULT 30"),
+    ("auto_plan_schedule", "escalate_after_minutes", "INTEGER NOT NULL DEFAULT 180"),
+    ("auto_plan_schedule", "escalate_target_role", "TEXT NOT NULL DEFAULT '管理层'"),
+    ("autonomy_policy", "auto_merge_delay_minutes", "INTEGER NOT NULL DEFAULT 120"),
+    ("autonomy_policy", "auto_merge_clock_mode", "TEXT NOT NULL DEFAULT 'work_hours_only'"),
+    ("autonomy_policy", "auto_merge_work_start", "TEXT NOT NULL DEFAULT '08:30'"),
+    ("autonomy_policy", "auto_merge_work_end", "TEXT NOT NULL DEFAULT '18:00'"),
+    ("autonomy_policy", "auto_merge_risk_ceiling", "TEXT NOT NULL DEFAULT 'low_only'"),
+    ("autonomy_policy", "revert_window_hours", "INTEGER NOT NULL DEFAULT 48"),
+    ("autonomy_policy", "max_auto_merges_per_day", "INTEGER NOT NULL DEFAULT 3"),
+    ("autonomy_policy", "trust_window_days", "INTEGER NOT NULL DEFAULT 14"),
+    ("autonomy_policy", "trust_min_samples", "INTEGER NOT NULL DEFAULT 10"),
+    ("autonomy_policy", "trust_adoption_threshold", "REAL NOT NULL DEFAULT 0.90"),
+    ("auto_plan_runs", "branch_id", "TEXT NOT NULL DEFAULT ''"),
+    ("auto_plan_runs", "impact_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("auto_plan_runs", "merged_version_id", "TEXT NOT NULL DEFAULT ''"),
+    ("ai_clarifications", "branch_id", "TEXT NOT NULL DEFAULT ''"),
+    ("ai_clarifications", "impact_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("ai_clarifications", "auto_option", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 INDEX_STATEMENTS: list[str] = [
@@ -240,6 +268,7 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     _backfill_demo_aps_samples(conn)
     _ensure_v3_phase3_schema(conn)
     _ensure_v32_ssot_and_kb_seeds(conn)
+    ensure_v15_stage1_schema(conn)
     try:
         from backend.app.services import consensus, planning_policy
 
@@ -251,6 +280,92 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     if get_dialect(conn) == "sqlite":
         conn.execute("PRAGMA user_version = 6")
     return applied
+
+
+def ensure_v15_stage1_schema(conn: Any) -> None:
+    """v15.1 Stage 1 幂等建表与列补齐（plan_branches / autonomy_rules / decision_outcomes）。"""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS plan_branches (
+            branch_id             TEXT PRIMARY KEY,
+            parent_branch_id      TEXT NOT NULL DEFAULT 'main',
+            base_version_id       TEXT NOT NULL DEFAULT '',
+            kind                  TEXT NOT NULL,
+            source                TEXT NOT NULL DEFAULT 'planner',
+            status                TEXT NOT NULL DEFAULT 'awaiting_confirm',
+            risk_level            TEXT NOT NULL DEFAULT 'low',
+            owner_role            TEXT NOT NULL DEFAULT '需求计划员',
+            title                 TEXT NOT NULL,
+            trigger_reason        TEXT NOT NULL DEFAULT '',
+            payload_json          TEXT NOT NULL DEFAULT '{}',
+            options_json          TEXT NOT NULL DEFAULT '[]',
+            chosen_option         TEXT NOT NULL DEFAULT '',
+            impact_json           TEXT NOT NULL DEFAULT '{}',
+            diff_summary_json     TEXT NOT NULL DEFAULT '{}',
+            snapshot_id           TEXT NOT NULL DEFAULT '',
+            merged_version_id     TEXT NOT NULL DEFAULT '',
+            auto_merge_paused     INTEGER NOT NULL DEFAULT 0,
+            notify_at             TEXT NOT NULL DEFAULT '',
+            notified_at           TEXT NOT NULL DEFAULT '',
+            pre_merge_reminded_at TEXT NOT NULL DEFAULT '',
+            auto_merge_at         TEXT NOT NULL DEFAULT '',
+            escalate_at           TEXT NOT NULL DEFAULT '',
+            escalated_at          TEXT NOT NULL DEFAULT '',
+            actor                 TEXT NOT NULL DEFAULT '',
+            trace_id              TEXT NOT NULL DEFAULT '',
+            created_at            TEXT NOT NULL DEFAULT '',
+            merged_at             TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_plan_branches_status_created ON plan_branches(status, created_at DESC)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS autonomy_rules (
+            decision_type             TEXT PRIMARY KEY,
+            max_demand_delta_pct      REAL NOT NULL DEFAULT 10.0,
+            max_ot_cost_increase      REAL NOT NULL DEFAULT 3000.0,
+            max_inventory_value_delta REAL NOT NULL DEFAULT 150000.0,
+            max_waste_cost_delta      REAL NOT NULL DEFAULT 20000.0,
+            owner_role                TEXT NOT NULL DEFAULT '需求计划员',
+            delegate_role             TEXT NOT NULL DEFAULT '',
+            enabled                   INTEGER NOT NULL DEFAULT 1,
+            updated_at                TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS decision_outcomes (
+            outcome_id          TEXT PRIMARY KEY,
+            branch_id           TEXT NOT NULL DEFAULT '',
+            decision_type       TEXT NOT NULL DEFAULT '',
+            action              TEXT NOT NULL,
+            recommended_option  TEXT NOT NULL DEFAULT '',
+            chosen_option       TEXT NOT NULL DEFAULT '',
+            adopted_recommended INTEGER NOT NULL DEFAULT 1,
+            reason              TEXT NOT NULL DEFAULT '',
+            kb_rule_id          TEXT NOT NULL DEFAULT '',
+            rating              TEXT NOT NULL DEFAULT '',
+            rating_note         TEXT NOT NULL DEFAULT '',
+            actor               TEXT NOT NULL DEFAULT '',
+            created_at          TEXT NOT NULL DEFAULT '',
+            rated_at            TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_decision_outcomes_created ON decision_outcomes(created_at DESC)")
+
+    for tbl, col, col_def in MIGRATIONS:
+        if tbl not in ("auto_plan_schedule", "autonomy_policy", "auto_plan_runs", "ai_clarifications"):
+            continue
+        cols = _table_columns(conn, tbl)
+        if not cols or col in cols:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}")
+        except Exception as exc:
+            _LOG.warning("ensure_v15_stage1_schema skip %s.%s: %s", tbl, col, exc)
 
 
 def _ensure_v3_phase3_schema(conn: Any) -> None:
