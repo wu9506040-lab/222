@@ -2588,8 +2588,13 @@ def get_aps_overview(
         and solver_mode is None
     )
 
+    from backend.app.core.industry_packs import is_capability_enabled as _is_cap_on
     from backend.app.services import feature_registry as _feat_reg
     _feat_flags = _feat_reg.get_active_feature_flags(conn)
+    _campaign_lot_on = _is_cap_on(conn, "cap_campaign_lot")
+    _effective_constraints = _feat_reg.get_effective_constraints(conn, factory=factory or "all")
+    if not _campaign_lot_on:
+        setup_w = 0.05
     _mold_feat = _feat_flags.get("aps_mold_tooling") or {}
     _kit_feat = _feat_flags.get("aps_material_kitting") or {}
     _freeze_feat = _feat_flags.get("aps_wip_shelf_life") or {}
@@ -3071,6 +3076,8 @@ def get_aps_overview(
         },
         "ai_recommendations": v3_meta["ai_recommendations"],
         "bottleneck_line": v3_meta.get("bottleneck_line"),
+        "effective_constraints": _effective_constraints,
+        "campaign_lot_enabled": _campaign_lot_on,
         "kpi_whitebox": v3_meta.get("kpi_whitebox"),
         "cost_breakdown": v3_meta.get("cost_breakdown"),
         "line_risk_summary": v3_meta.get("line_risk_summary"),

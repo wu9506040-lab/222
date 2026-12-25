@@ -1,6 +1,7 @@
 import { PlanVersionBar } from '../components/PlanVersionBar';
 import FvaAuditCard from '../components/FvaAuditCard';
 import ActiveFeaturesStrip from '../components/ActiveFeaturesStrip';
+import TraceNumber from '../components/TraceNumber';
 import { isAbortError } from '../api/client';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -1295,6 +1296,14 @@ export default function DemandPage() {
   return (
     <div className="v3-demand">
       <ActiveFeaturesStrip domain="demand_feature" onUpdated={() => refreshAll()} />
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12, color: '#475569', marginBottom: 6 }}>
+        <TraceNumber traceRef={`demand_week:${selectedSkuId || 'all'}:main`}>
+          <span>🔍 {selectedSkuId || '全品'} 预测公式链</span>
+        </TraceNumber>
+        <TraceNumber traceRef={`forecast_factor:${selectedSkuId || 'all'}:main`}>
+          <span>🔍 因子贡献拆解</span>
+        </TraceNumber>
+      </div>
       <FvaAuditCard
         onInspectSku={(sid) => {
           const normalized = sid.replace(/^(?:spu|sku):/i, '');

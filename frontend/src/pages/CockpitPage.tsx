@@ -1,4 +1,5 @@
 import AccountabilityCard from '../components/AccountabilityCard';
+import TraceNumber from '../components/TraceNumber';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -1158,7 +1159,22 @@ export default function CockpitPage() {
                   </div>
                   <div className="v3-kpi-main-row">
                     <div className="v3-kpi-val-wrap">
-                      <span className="v3-kpi-big tnum">{c.value}</span>
+                      <span className="v3-kpi-big tnum">
+                        <TraceNumber
+                          traceRef={
+                            c.key === 'sales'
+                              ? 'demand_week:all:main'
+                              : c.key === 'inventory'
+                              ? 'kitting:all:main'
+                              : c.key === 'production'
+                              ? 'capacity_bottleneck:top:main'
+                              : 'net_gap:all:main'
+                          }
+                          title="点击打开白盒公式链（计算依据追踪）"
+                        >
+                          {c.value}
+                        </TraceNumber>
+                      </span>
                       <span className={`v3-kpi-pill is-${c.pillTone}`}>{c.pillText}</span>
                     </div>
                     <div className="v3-kpi-viz" aria-hidden="true">

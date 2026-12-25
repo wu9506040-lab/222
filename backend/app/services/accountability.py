@@ -137,7 +137,10 @@ def get_accountability_scorecard(conn: sqlite3.Connection, *, factory: str = "al
             ),
             1,
         )
-    calib_items = execution.compute_mes_rate_calibrations(conn)
+    from backend.app.core.industry_packs import is_capability_enabled
+
+    execution_loop_enabled = is_capability_enabled(conn, "cap_execution_loop")
+    calib_items = execution.compute_mes_rate_calibrations(conn) if execution_loop_enabled else []
     drift_lines = sum(1 for c in calib_items if abs(float(c.get("drift_pct") or 0.0)) >= 3.0)
 
     mfg_score = max(40, min(100, round(avg_ach_pct - unplanned_h * 0.6 - drift_lines * 2.5, 1)))

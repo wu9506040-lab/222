@@ -9,6 +9,7 @@ import { apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { computeDualLayerAxisLayout, formatCalendarTickLabel, shouldShowBrush, validateDateRange } from '../utils/timeSeries';
 import { TermTip } from '../components/TermTip';
 import InventoryWorkbench from '../components/InventoryWorkbench';
+import TraceNumber from '../components/TraceNumber';
 import PlanBranchDiffModal, { type PlanBranchDiffRecord } from '../components/PlanBranchDiffModal';
 import { useAppContext, useUnitConfig } from '../store/AppContext';
 import { downloadCsv } from '../utils/csv';
@@ -1307,7 +1308,9 @@ export default function SopPage() {
                             </div>
                             <div className="v3-wh-card-nums tnum">
                               <span>现货 {fmtNum(wl.on_hand, 0)}</span>
-                              <span>安全线 {fmtNum(wl.safety_stock, 0)}</span>
+                              <TraceNumber traceRef={`safety_stock:${selectedAlert.sku_id}@${wl.warehouse_code}:main`} title="点击查看 {z, σ, LT, k_event, 保质期封顶} 公式分解">
+                                <span>安全线 {fmtNum(wl.safety_stock, 0)} <span className="pill pill-info" style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}>模型</span></span>
+                              </TraceNumber>
                               <span>在途 {fmtNum(wl.in_transit, 0)}</span>
                             </div>
                             <div className="v3-wh-sat-track">

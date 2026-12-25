@@ -124,6 +124,20 @@ DEFAULT_POLICY: dict[str, Any] = {
     "near_expiry_warn_days": 30,
     "near_expiry_critical_days": 15,
     "aps_shelf_life_soft_penalty": 5000,
+    # --- v15.1 Stage 4 / WP-06 & WP-07: 零魔法数字与一屏配置全量外置 ---
+    "shift_start_hhmm": "08:00",
+    "shift_end_hhmm": "20:00",
+    "work_days_per_week": 6,
+    "daily_overtime_cap_hours": 2.0,
+    "freeze_unlock_roles": "管理层,排程主管",
+    "weather_temp_delta_trigger_c": 3.0,
+    "factor_backtest_min_wape_gain_pct": 0.5,
+    "factor_backtest_window_weeks": 8,
+    "changeover_light_min": 15.0,
+    "cip_deep_clean_min": 45.0,
+    "role_mask_financial_for_scheduler": False,
+    "ai_allow_draft_branch": True,
+    "default_display_unit": "万箱",
 }
 
 # 全站唯一行业默认预设：仅作为「一键帮填默认规则值」的快捷助手，所有字段仍写入同一份 planning_policies 单一权威存储
@@ -490,6 +504,18 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "order_consume_window_days": (1, 28),
         "cold_start_min_weeks": (4, 26),
         "peak_prebuild_weeks": (0, 16),
+        "branch_archive_days": (7, 365),
+        "ss_shelf_buffer_days": (0, 30),
+        "ss_error_lookback_weeks": (4, 52),
+        "ss_manual_default_ttl_days": (1, 365),
+        "in_transit_buffer_days_ambient": (0, 10),
+        "in_transit_buffer_days_cold": (0, 14),
+        "in_transit_buffer_days_qms": (0, 14),
+        "near_expiry_warn_days": (7, 180),
+        "near_expiry_critical_days": (1, 90),
+        "aps_shelf_life_soft_penalty": (100, 50000),
+        "work_days_per_week": (5, 7),
+        "factor_backtest_window_weeks": (4, 26),
     }
     float_bounds = {
         "default_safety_stock_days": (0.0, 60.0),
@@ -517,6 +543,18 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "extra_shift_hours_per_day": (1.0, 12.0),
         "extra_shift_weekly_cost": (0.0, 50000.0),
         "changeover_downtime_cost_per_hour": (0.0, 5000.0),
+        "branch_forecast_deadband_pct": (0.0, 20.0),
+        "branch_ss_deadband_cases": (0.0, 500.0),
+        "reverse_gap_min_trigger_cases": (0.0, 5000.0),
+        "ss_sl_a_pct": (50.0, 99.9),
+        "ss_sl_b_pct": (50.0, 99.9),
+        "ss_sl_c_pct": (50.0, 99.9),
+        "ss_recompute_deadband_pct": (0.0, 50.0),
+        "daily_overtime_cap_hours": (0.0, 6.0),
+        "weather_temp_delta_trigger_c": (1.0, 10.0),
+        "factor_backtest_min_wape_gain_pct": (0.0, 10.0),
+        "changeover_light_min": (0.0, 120.0),
+        "cip_deep_clean_min": (0.0, 240.0),
     }
     bool_keys = {
         "prefer_drp_transfer",
@@ -537,6 +575,8 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "recon_breaker_enabled",
         "demand_lock_weekly",
         "allow_weekend_overtime",
+        "role_mask_financial_for_scheduler",
+        "ai_allow_draft_branch",
     }
 
     for k, v in norm_patch.items():
@@ -589,6 +629,14 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
             next_p[k] = val_s[:64] if val_s else "same_category"
         elif k in ("template_code", "template_name"):
             next_p[k] = str(v)
+        elif k in ("shift_start_hhmm", "shift_end_hhmm"):
+            sv = str(v).strip()
+            if len(sv) == 5 and ":" in sv:
+                next_p[k] = sv
+        elif k in ("freeze_unlock_roles", "reverse_cap_options_order"):
+            next_p[k] = str(v).strip()[:120]
+        elif k == "default_display_unit" and str(v).strip() in ("万箱", "箱", "万元", "吨", "件"):
+            next_p[k] = str(v).strip()
 
     if next_p["planning_time_fence_days"] < next_p["demand_time_fence_days"]:
         next_p["planning_time_fence_days"] = next_p["demand_time_fence_days"] + 7

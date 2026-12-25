@@ -608,6 +608,7 @@ def optimize_line_order_cpsat(
     tou_tariff: dict[str, float] | None = None,
     day_start_hour: float = 8.0,
     shelf_life_weight: int = 5000,
+    campaign_lot_enabled: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """使用 Google OR-Tools CP-SAT 对单产线非冻结工单执行数学规划寻优：
     - AddCircuit 相邻序列换线变量（精准计算真实相邻换线/CIP）；
@@ -815,7 +816,7 @@ def optimize_line_order_cpsat(
                 tou_cost_vars.append(tc_v)
 
     w_due = max(1, int(round(due_weight * 100)))
-    w_setup = max(1, int(round(setup_weight * 100)))
+    w_setup = max(1, int(round(setup_weight * 100))) if campaign_lot_enabled else 0
     makespan = model.NewIntVar(0, horizon, "makespan")
     for i in range(n):
         model.Add(makespan >= ends[i])
@@ -1085,6 +1086,7 @@ def optimize_cross_line_precedence_cpsat(
     tou_weight: float = 0.04,
     tou_tariff: dict[str, float] | None = None,
     day_start_hour_map: dict[str, float] | None = None,
+    campaign_lot_enabled: bool = True,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int], dict[str, Any]]:
     """跨产线多工序联合 CP-SAT 求解器：
     1. Circuit 相邻换线变量（精准计算非对称换线/CIP，无 O(n²) 重复计费）；
@@ -1405,7 +1407,7 @@ def optimize_cross_line_precedence_cpsat(
     for i in range(len(flat_jobs)):
         model.Add(makespan >= ends[i])
     w_due = max(1, int(round(due_weight * 100)))
-    w_setup = max(1, int(round(setup_weight * 100)))
+    w_setup = max(1, int(round(setup_weight * 100))) if campaign_lot_enabled else 0
     total_setup_expr = sum(setup_terms) if setup_terms else 0
     total_tou_expr = sum(tou_cost_vars) if tou_cost_vars else 0
     x_shelf_vars: list[Any] = []

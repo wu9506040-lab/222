@@ -2,6 +2,7 @@ import ConnectorsOutboxPanel from '../components/ConnectorsOutboxPanel';
 import IndustryPackPanel from '../components/IndustryPackPanel';
 import EnterpriseRolloutPanel from '../components/EnterpriseRolloutPanel';
 import FeatureRegistryPanel from '../components/FeatureRegistryPanel';
+import OneScreenConfigHub from '../components/OneScreenConfigHub';
 import { safeStorageGet } from '../utils/safeJson';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -11,13 +12,13 @@ import { TermTip } from '../components/TermTip';
 import { useAppContext, useUnitConfig, useTerminology } from '../store/AppContext';
 
 type Dict = Record<string, unknown>;
-type TabKey = 'lines' | 'calendar' | 'changeover' | 'rules' | 'features' | 'customer' | 'data' | 'rollout' | 'audit' | 'ai';
-const VALID_SECTIONS: TabKey[] = ['lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
+type TabKey = 'overview' | 'lines' | 'calendar' | 'changeover' | 'rules' | 'features' | 'customer' | 'data' | 'rollout' | 'audit' | 'ai';
+const VALID_SECTIONS: TabKey[] = ['overview', 'lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
 function resolveSection(raw: string | null): TabKey {
-  if (!raw) return 'lines';
+  if (!raw) return 'overview';
   if (raw === 'master') return 'lines';
   if (VALID_SECTIONS.includes(raw as TabKey)) return raw as TabKey;
-  return 'lines';
+  return 'overview';
 }
 
 interface RuleField {
@@ -1185,6 +1186,12 @@ export default function ConfigCenterPage() {
 
   const navGroups: { title: string; isAdmin?: boolean; items: { key: TabKey; label: string; badge?: number }[] }[] = [
     {
+      title: '总览（一屏 1-2-3 级）',
+      items: [
+        { key: 'overview', label: '一屏配置总览' },
+      ],
+    },
+    {
       title: '工厂与主数据',
       items: [
         { key: 'lines', label: '产线与节拍' },
@@ -1213,6 +1220,7 @@ export default function ConfigCenterPage() {
   ];
 
   const sectionMeta: Record<TabKey, { title: string; desc: string }> = {
+    overview: { title: '一屏配置总览（1-2-3 级渐进）', desc: '左侧 5 域 → 右侧 2×3 摘要卡片 → 滑出抽屉精调（常用展开 / 高级折叠），全站参数收敛零魔法数字。' },
     lines: { title: '产线与节拍', desc: '维护工厂产线启停、日工时与单品工艺路线标准节拍，保存后即时驱动排产负荷。' },
     calendar: { title: '班次与停机', desc: '管理产线班次、加班规则与计划检修/故障停机窗口。' },
     changeover: { title: '换线与物料', desc: '配置换线与 CIP 清洗耗时、多级 BOM、SKU 多单位换算及新品冷启动类比。' },
@@ -1263,6 +1271,7 @@ export default function ConfigCenterPage() {
             <p>{curMeta.desc}</p>
           </div>
 
+          {tab === 'overview' && <OneScreenConfigHub onOpenDeepTab={(t) => switchTab(t as TabKey)} />}
           {tab === 'features' && <FeatureRegistryPanel />}
         {tab === 'lines' && (
             <div className="cc-row-actions">

@@ -8,6 +8,8 @@ import GlobalSimBar from './components/GlobalSimBar';
 import IntelRadarDrawer, { type IntelFeedResponse, type IntelSummary } from './components/IntelRadarDrawer';
 import NotificationCenter from './components/NotificationCenter';
 import WeatherCenterDrawer from './components/WeatherCenterDrawer';
+import TraceDrawer from './components/TraceDrawer';
+import { TraceProvider } from './components/TraceContext';
 import { ModalShell } from './components/Phase9Panels';
 import { SlideDrawer } from './components/SlideDrawer';
 import { SparklesIcon } from './components/Icons';
@@ -680,6 +682,7 @@ function ShellLayout() {
       </ModalShell>
 
       <WeatherCenterDrawer open={weatherOpen} onClose={() => setWeatherOpen(false)} />
+      <TraceDrawer />
       <IntelRadarDrawer
         open={intelOpen}
         onClose={() => setIntelOpen(false)}
@@ -712,7 +715,9 @@ export default function App() {
     <ErrorBoundary scope="root">
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <AppProvider>
-          <ShellLayout />
+          <TraceProvider>
+            <ShellLayout />
+          </TraceProvider>
         </AppProvider>
       </BrowserRouter>
     </ErrorBoundary>

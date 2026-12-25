@@ -113,6 +113,14 @@ INDUSTRY_PACKS: dict[str, dict[str, Any]] = {
             "mold_pool_capacity": 4,
             "crew_pool_capacity": 24,
         },
+        "pack_blueprint": {
+            "objects": ["SKU 成品", "原辅料与包材批次", "车间产线", "区域分仓", "客户/渠道"],
+            "process_templates": ["前道调制/烘焙", "冷却/QA 微生物放行静置", "自动包装与礼盒装盒"],
+            "constraint_templates": ["物料齐套硬约束", "FEFO 保质期允收", "模具并发软约束", "过敏原 CIP 深洗"],
+            "event_templates": ["春节", "元旦", "端午", "618", "中秋", "国庆", "双11"],
+            "report_sets": ["经营总览大盘", "产销平衡表", "库存效期齐套表", "14天APS甘特图", "四部门偏差记分卡"],
+            "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"],
+        },
         "terminology": {
             "periodic_reset": "CIP 强制清洗",
             "release_gate": "QA 微生物放行",
@@ -207,6 +215,14 @@ INDUSTRY_PACKS: dict[str, dict[str, Any]] = {
             "mold_pool_capacity": 6,
             "crew_pool_capacity": 32,
         },
+        "pack_blueprint": {
+            "objects": ["整机/模组 SKU", "ECN 版本物料", "SMT/总装线", "VMI/成品仓", "B2B 客户"],
+            "process_templates": ["SMT/成型", "老化测试与 OQC 放行", "总装联调与包装"],
+            "constraint_templates": ["多级 BOM 齐套", "治具/测试机台共享池", "ECN 切换约束", "库龄管控"],
+            "event_templates": ["新品发布", "季度备货", "大客户集中交付", "618", "双11"],
+            "report_sets": ["经营总览", "MPS/ATP 承诺表", "长周期缺料看板", "车间排程甘特图", "执行达成记分卡"],
+            "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"],
+        },
         "terminology": {
             "periodic_reset": "治具/钢网周期校准",
             "release_gate": "老化测试与 OQC 放行",
@@ -298,6 +314,14 @@ INDUSTRY_PACKS: dict[str, dict[str, Any]] = {
             "soft_peg_ttl_hours": 48,
             "mold_pool_capacity": 5,
             "crew_pool_capacity": 20,
+        },
+        "pack_blueprint": {
+            "objects": ["牌号/配方 SKU", "单体/助剂批次", "反应釜/成型机", "储罐/危化仓", "工业客户"],
+            "process_templates": ["配料投釜/聚合", "化验放行与固化静置", "分装灌装/造粒"],
+            "constraint_templates": ["浅到深换色洗釜", "连续炉次最小批量", "活性保质期约束", "罐容暂存约束"],
+            "event_templates": ["年度检修", "旺季备料", "原料调价窗口", "国庆"],
+            "report_sets": ["装置负荷大盘", "牌号产销平衡", "储罐库存与活性期", "连续炉次排程", "能耗与洗釜损耗"],
+            "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"],
         },
         "terminology": {
             "periodic_reset": "反应釜/模具周期清洗",
@@ -461,6 +485,7 @@ def get_platform_capabilities(conn: sqlite3.Connection) -> dict[str, Any]:
         "capability_catalog": catalog_enriched,
         "uom": uom,
         "params": dict(pack["default_params"]),
+        "pack_blueprint": dict(pack.get("pack_blueprint") or {}),
         "terminology": dict(pack["terminology"]),
         "intel_queries": list(pack["intel_queries"]),
         "intel_keywords": list(pack["intel_keywords"]) + [str(x) for x in (custom_intel or []) if str(x).strip()],

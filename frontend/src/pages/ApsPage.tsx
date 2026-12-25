@@ -3,6 +3,7 @@ import ApsExecutionDrawer from '../components/ApsExecutionDrawer';
 import ApsEnterpriseConstraintsPanel from '../components/ApsEnterpriseConstraintsPanel';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import ExecutablePlanModal from '../components/ExecutablePlanModal';
+import TraceNumber from '../components/TraceNumber';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import {
@@ -3724,6 +3725,9 @@ export default function ApsPage() {
                   <span>{selectedJob.line_name}</span>
                   <span>换线 / <TermTip term="CIP" label="CIP" /> {fmtNum(selectedJob.setup_hours, 2)} h</span>
                   <span>齐套 {bomOkCount}/{bomEntries.length || '—'} 项</span>
+                  <TraceNumber traceRef={`wo_schedule:${selectedJob.mo_id}:main`}>
+                    <span>🔍 公式链</span>
+                  </TraceNumber>
                 </div>
               </div>
 

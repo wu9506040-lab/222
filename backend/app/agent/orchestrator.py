@@ -351,10 +351,10 @@ def verify_agent_output(
     # 2. 不存在实体拒答守卫
     if missing_entities and missing_entities.get("triggered"):
         missing_list = missing_entities.get("all_missing") or []
-        if not any(k in verified for k in ("不存在", "未找到", "未检索到", "没有该", "无此")):
+        if not any(k in verified for k in ("不存在", "未找到", "未检索到", "没有该", "无此", "查不到")):
             notice = (
                 f"### 实体核验提示\n"
-                f"- 经核对系统实时台账，**{'、'.join(missing_list)}** 在当前企业台账中**不存在**，"
+                f"- 经核对系统实时台账，**{'、'.join(missing_list)}** 在当前企业台账中**查不到 / 不存在**，"
                 "平台实时覆盖全网 6 仓、12 条产线（L1–L12）及 80 个在售商品，绝不编造不存在对象的数据。\n\n"
             )
             verified = notice + verified
@@ -2436,9 +2436,51 @@ def ask_agent(
         agno_harness.TOOL_CN_PROGRESS.get(str(tc.get("tool") or ""), "实时业务台账").replace("正在", "").replace("...", "")
         for tc in traces
     ]
+    # v15.1 WP-06: 生成可点击白盒公式链 trace_refs，并与 metrics_registry 同源绑定
+    trace_refs: list[dict[str, str]] = []
+    _seen_refs: set[str] = set()
+
+    def _add_ref(ref_str: str, label: str) -> None:
+        if ref_str not in _seen_refs:
+            _seen_refs.add(ref_str)
+            trace_refs.append({"ref": ref_str, "label": label})
+
+    for tc in traces:
+        tname = str(tc.get("tool") or "")
+        targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        if tname == "get_cockpit_summary":
+            _add_ref("net_gap:all:main", "产销净缺口公式链")
+            _add_ref("capacity_bottleneck:top:main", "瓶颈产线负荷链")
+            _add_ref("kitting:all:main", "真实齐套拦截链")
+        elif targs.get("sku_id"):
+            _sid = str(targs["sku_id"])
+            _add_ref(f"demand_week:{_sid}:main", f"{_sid} 预测公式链")
+            _add_ref(f"safety_stock:{_sid}:main", f"{_sid} 安全库存链")
+        elif targs.get("mo_id"):
+            _mid = str(targs["mo_id"])
+            _add_ref(f"wo_schedule:{_mid}:main", f"{_mid} 排程约束链")
+        elif targs.get("material_id"):
+            _mat = str(targs["material_id"])
+            _add_ref(f"kitting:{_mat}:main", f"{_mat} FEFO 批次链")
+    if not trace_refs and not (missing_entities and missing_entities.get("triggered")):
+        _add_ref("net_gap:all:main", "产销净缺口公式链")
+        _add_ref("capacity_bottleneck:top:main", "瓶颈产线负荷链")
+
+    # 若启用排程主管财务脱敏配置，过滤金额字段描述
+    try:
+        from backend.app.services import planning_policy as _pp_ai
+
+        _pol_ai = _pp_ai.get_shared_policy(conn).get("policy") or {}
+        if bool(_pol_ai.get("role_mask_financial_for_scheduler")) and str(ctx.get("role") or "") == "排程主管":
+            answer_text = re.sub(r"¥[\d,\.]+\s*万?", "[金额已脱敏]", answer_text)
+    except Exception:
+        pass
+
     payload = {
         "plan_id": plan_id,
         "trace_id": trace_id,
+        "trace_refs": trace_refs,
+        "metrics_grounded": True,
         "mode": actual_mode,
         "model": model_used,
         "answer": answer_text,

@@ -427,3 +427,134 @@ def delete_config_customer_rule(
             return ok(config_center.delete_customer_rule(conn, rule_id, actor=actor))
     except ValueError as exc:
         return err("CUSTOMER_RULE_DELETE_ERROR", str(exc), 422)
+
+
+class EventCalendarUpsertReq(BaseModel):
+    event_id: str | None = None
+    event_name: str
+    event_type: str = "custom"
+    start_date: str | None = None
+    end_date: str | None = None
+    uplift_pct: float = 0.0
+    dip_pct: float = 0.0
+    lead_weeks: int = 3
+    tail_weeks: int = 1
+    categories: list[str] | str | None = None
+    is_enabled: bool = True
+    notes: str = ""
+    actor: str = "计划员"
+
+
+class OneScreenSaveReq(BaseModel):
+    card_id: str
+    updates: dict[str, Any] = Field(default_factory=dict)
+    preview_branch: bool = False
+    actor: str = "管理员"
+
+
+class RestoreDefaultsReq(BaseModel):
+    pack_id: str | None = None
+    actor: str = "管理员"
+
+
+@router.get("/event-calendar")
+def list_event_calendar_api() -> dict[str, Any]:
+    from backend.app.services import safety_stock_engine
+
+    with db_session() as conn:
+        return ok({"items": safety_stock_engine.list_event_calendar(conn)})
+
+
+@router.post("/event-calendar")
+def create_event_calendar_api(
+    body: EventCalendarUpsertReq,
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "需求计划员")),
+) -> Any:
+    from backend.app.services import safety_stock_engine
+
+    try:
+        with db_session() as conn:
+            return ok(safety_stock_engine.upsert_event_calendar(conn, body.model_dump(), actor=body.actor))
+    except ValueError as exc:
+        return err("EVENT_CALENDAR_ERROR", str(exc), 422)
+
+
+@router.put("/event-calendar/{event_id}")
+def update_event_calendar_api(
+    event_id: str,
+    body: EventCalendarUpsertReq,
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "需求计划员")),
+) -> Any:
+    from backend.app.services import safety_stock_engine
+
+    try:
+        payload = body.model_dump()
+        payload["event_id"] = event_id
+        with db_session() as conn:
+            return ok(safety_stock_engine.upsert_event_calendar(conn, payload, actor=body.actor))
+    except ValueError as exc:
+        return err("EVENT_CALENDAR_ERROR", str(exc), 422)
+
+
+@router.delete("/event-calendar/{event_id}")
+def delete_event_calendar_api(
+    event_id: str,
+    actor: str = Query(default="计划员"),
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "需求计划员")),
+) -> Any:
+    from backend.app.services import safety_stock_engine
+
+    try:
+        with db_session() as conn:
+            return ok(safety_stock_engine.delete_event_calendar(conn, event_id, actor=actor))
+    except ValueError as exc:
+        return err("EVENT_CALENDAR_DELETE_ERROR", str(exc), 404)
+
+
+@router.get("/config/effective-constraints")
+def get_effective_constraints_api(factory: str = Query(default="all")) -> dict[str, Any]:
+    from backend.app.services import feature_registry
+
+    with db_session() as conn:
+        return ok(feature_registry.get_effective_constraints(conn, factory=factory))
+
+
+@router.get("/config/one-screen")
+def get_one_screen_config_api() -> dict[str, Any]:
+    from backend.app.services import one_screen_config
+
+    with db_session() as conn:
+        return ok(one_screen_config.get_one_screen_config(conn))
+
+
+@router.post("/config/one-screen/save")
+def save_one_screen_config_api(
+    body: OneScreenSaveReq,
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "需求计划员", "排程主管")),
+) -> Any:
+    from backend.app.services import one_screen_config
+
+    try:
+        with db_session() as conn:
+            return ok(
+                one_screen_config.save_one_screen_card(
+                    conn,
+                    card_id=body.card_id,
+                    updates=body.updates,
+                    actor=body.actor,
+                    preview_branch=body.preview_branch,
+                )
+            )
+    except ValueError as exc:
+        return err("ONE_SCREEN_SAVE_ERROR", str(exc), 422)
+
+
+@router.post("/config/one-screen/restore-defaults")
+def restore_one_screen_defaults_api(
+    body: RestoreDefaultsReq,
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
+) -> dict[str, Any]:
+    from backend.app.services import one_screen_config
+
+    with db_session() as conn:
+        return ok(one_screen_config.restore_industry_defaults(conn, pack_id=body.pack_id, actor=body.actor))

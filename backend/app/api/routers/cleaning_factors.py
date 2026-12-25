@@ -56,6 +56,20 @@ class FactorScreenReq(BaseModel):
     actor: str = "计划员"
 
 
+class FactorShadowBacktestReq(BaseModel):
+    factor_name: str
+    target_nodes: list[str] | None = None
+    window_weeks: int | None = None
+    min_wape_gain_pct: float | None = None
+
+
+class FactorPublishReq(BaseModel):
+    factor_name: str
+    target_nodes: list[str] | None = None
+    via_branch: bool = True
+    actor: str = "计划员"
+
+
 @router.get("/cleaning/studio")
 def cleaning_studio_api() -> dict[str, Any]:
     with db_session() as conn:
@@ -220,3 +234,43 @@ async def factor_studio_import_api(
         return err("UPLOAD_TOO_LARGE", str(exc), 413)
     except ValueError as exc:
         return err("FACTOR_IMPORT_ERROR", str(exc), 422)
+
+
+@router.post("/factors/studio/shadow-backtest")
+def factor_studio_shadow_backtest_api(
+    body: FactorShadowBacktestReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                factor_studio.shadow_backtest_factor(
+                    conn,
+                    factor_name=body.factor_name,
+                    target_nodes=body.target_nodes,
+                    window_weeks=body.window_weeks,
+                    min_wape_gain_pct=body.min_wape_gain_pct,
+                )
+            )
+    except ValueError as exc:
+        return err("FACTOR_BACKTEST_ERROR", str(exc), 422)
+
+
+@router.post("/factors/studio/publish")
+def factor_studio_publish_api(
+    body: FactorPublishReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                factor_studio.publish_factor_to_branch(
+                    conn,
+                    factor_name=body.factor_name,
+                    target_nodes=body.target_nodes,
+                    actor=body.actor,
+                    via_branch=body.via_branch,
+                )
+            )
+    except ValueError as exc:
+        return err("FACTOR_PUBLISH_ERROR", str(exc), 422)

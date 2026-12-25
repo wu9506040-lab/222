@@ -23,6 +23,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "物料齐套约束",
         "domain": "aps_constraint",
         "category": "material",
+        "scope": "L1_platform",
+        "visibility": "common",
+        "applies_to_nodes": ["kitting", "wo_schedule"],
         "enabled": True,
         "mode": "hard",
         "allowed_modes": ["hard", "monitor", "off"],
@@ -36,6 +39,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "模具与工装并发约束",
         "domain": "aps_constraint",
         "category": "resource",
+        "scope": "L2_industry",
+        "visibility": "common",
+        "applies_to_nodes": ["wo_schedule", "capacity_bottleneck"],
         "enabled": True,
         "mode": "soft",
         "allowed_modes": ["hard", "soft", "monitor", "off"],
@@ -49,6 +55,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "冷库与暂存容积约束",
         "domain": "aps_constraint",
         "category": "storage",
+        "scope": "L2_industry",
+        "visibility": "advanced",
+        "applies_to_nodes": ["wo_schedule", "safety_stock"],
         "enabled": True,
         "mode": "monitor",
         "allowed_modes": ["hard", "soft", "monitor", "off"],
@@ -62,6 +71,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "关键技师与 CIP 认证池",
         "domain": "aps_constraint",
         "category": "resource",
+        "scope": "L3_tenant",
+        "visibility": "advanced",
+        "applies_to_nodes": ["wo_schedule"],
         "enabled": False,
         "mode": "monitor",
         "allowed_modes": ["hard", "soft", "monitor", "off"],
@@ -75,6 +87,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "换线与过敏原 CIP 聚团",
         "domain": "aps_constraint",
         "category": "policy",
+        "scope": "L2_industry",
+        "visibility": "common",
+        "applies_to_nodes": ["wo_schedule", "capacity_bottleneck"],
         "enabled": True,
         "mode": "soft",
         "allowed_modes": ["soft", "monitor", "off"],
@@ -88,6 +103,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "冻结区与半成品效期保护",
         "domain": "aps_constraint",
         "category": "policy",
+        "scope": "L1_platform",
+        "visibility": "common",
+        "applies_to_nodes": ["wo_schedule", "safety_stock"],
         "enabled": True,
         "mode": "hard",
         "allowed_modes": ["hard", "monitor", "off"],
@@ -102,6 +120,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "促销与大促档期事件",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L1_platform",
+        "visibility": "common",
+        "applies_to_nodes": ["demand_week", "forecast_factor"],
         "enabled": True,
         "mode": "active",
         "allowed_modes": ["active", "monitor", "off"],
@@ -115,6 +136,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "新品上新与渠道铺货事件",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L2_industry",
+        "visibility": "common",
+        "applies_to_nodes": ["demand_week", "forecast_factor"],
         "enabled": True,
         "mode": "active",
         "allowed_modes": ["active", "monitor", "off"],
@@ -128,6 +152,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "大单增量与退单/停产事件",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L1_platform",
+        "visibility": "common",
+        "applies_to_nodes": ["demand_week", "net_gap"],
         "enabled": True,
         "mode": "active",
         "allowed_modes": ["active", "monitor", "off"],
@@ -141,6 +168,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "缺货损耗与断货恢复事件",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L2_industry",
+        "visibility": "advanced",
+        "applies_to_nodes": ["demand_week", "safety_stock"],
         "enabled": True,
         "mode": "active",
         "allowed_modes": ["active", "monitor", "off"],
@@ -154,6 +184,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "竞品动态与调价冲击事件",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L3_tenant",
+        "visibility": "advanced",
+        "applies_to_nodes": ["forecast_factor", "demand_week"],
         "enabled": False,
         "mode": "monitor",
         "allowed_modes": ["active", "monitor", "off"],
@@ -167,6 +200,9 @@ DEFAULT_FEATURES: list[dict[str, Any]] = [
         "name": "外部天气与气温异常特征",
         "domain": "demand_feature",
         "category": "event",
+        "scope": "L3_tenant",
+        "visibility": "common",
+        "applies_to_nodes": ["forecast_factor", "demand_week"],
         "enabled": False,
         "mode": "off",
         "allowed_modes": ["active", "monitor", "off"],
@@ -381,6 +417,9 @@ def get_active_feature_flags(conn: sqlite3.Connection) -> dict[str, dict[str, An
             "name": f["name"],
             "domain": f["domain"],
             "category": f["category"],
+            "scope": f.get("scope", "L2_industry"),
+            "visibility": f.get("visibility", "common"),
+            "applies_to_nodes": list(f.get("applies_to_nodes") or []),
             "enabled": enabled,
             "mode": mode,
             "effective_mode": effective_mode,
@@ -452,6 +491,9 @@ def get_feature_registry(conn: sqlite3.Connection) -> dict[str, Any]:
                 "name": f["name"],
                 "domain": f["domain"],
                 "category": f["category"],
+                "scope": f.get("scope", "L2_industry"),
+                "visibility": f.get("visibility", "common"),
+                "applies_to_nodes": list(f.get("applies_to_nodes") or []),
                 "enabled": enabled,
                 "mode": mode,
                 "effective_mode": effective_mode,
@@ -576,6 +618,118 @@ def update_feature(
     return get_feature_registry(conn)
 
 
+def _hours_between_hhmm(start_hhmm: str, end_hhmm: str, default: float = 12.0) -> float:
+    try:
+        sh, sm = [int(x) for x in str(start_hhmm).strip().split(":")[:2]]
+        eh, em = [int(x) for x in str(end_hhmm).strip().split(":")[:2]]
+        diff = (eh * 60 + em - (sh * 60 + sm)) / 60.0
+        if diff <= 0:
+            diff += 24.0
+        return round(max(4.0, min(24.0, diff)), 2)
+    except Exception:
+        return default
+
+
+def get_effective_constraints(conn: sqlite3.Connection, factory: str = "all") -> dict[str, Any]:
+    """统一有效约束视图（单一数据源）：聚合 planning_policy + feature_registry + 换线矩阵 + 渠道效期红线。"""
+    from backend.app.services import planning_policy
+
+    pol = dict(planning_policy.get_shared_policy(conn).get("policy") or {})
+    flags = get_active_feature_flags(conn)
+    shift_start = str(pol.get("shift_start_hhmm") or "08:00")
+    shift_end = str(pol.get("shift_end_hhmm") or "20:00")
+    shift_hours = _hours_between_hhmm(shift_start, shift_end, default=float(pol.get("default_shift_hours") or 12.0))
+    freeze_params = (flags.get("aps_wip_shelf_life") or {}).get("params") or {}
+    freeze_days = int(pol.get("freeze_days", freeze_params.get("freeze_days", 3)))
+
+    changeover_rows: list[dict[str, Any]] = []
+    try:
+        changeover_rows = [dict(r) for r in conn.execute("SELECT * FROM changeover_matrix ORDER BY id").fetchall()]
+    except Exception:
+        changeover_rows = []
+
+    channel_rules: list[dict[str, Any]] = []
+    try:
+        channel_rules = [dict(r) for r in conn.execute("SELECT * FROM channel_shelf_life_rules ORDER BY channel").fetchall()]
+    except Exception:
+        channel_rules = [
+            {"channel": "商超/KA", "min_remaining_pct": int(pol.get("channel_shelf_life_ka_pct", 67))},
+            {"channel": "电商", "min_remaining_pct": int(pol.get("channel_shelf_life_ecom_pct", 50))},
+            {"channel": "特通/清仓", "min_remaining_pct": int(pol.get("channel_shelf_life_clearance_pct", 33))},
+        ]
+
+    lines_summary: list[dict[str, Any]] = []
+    try:
+        where = "" if (factory or "all") == "all" else "WHERE factory_code = ?"
+        params: tuple[Any, ...] = () if (factory or "all") == "all" else (factory,)
+        lines_summary = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT line_code, line_name, factory_code, shift_hours, shift_pattern FROM production_lines {where} ORDER BY line_code",
+                params,
+            ).fetchall()
+        ]
+    except Exception:
+        pass
+
+    return {
+        "factory": factory or "all",
+        "shift": {
+            "start_hhmm": shift_start,
+            "end_hhmm": shift_end,
+            "hours_per_day": shift_hours,
+            "work_days_per_week": int(pol.get("work_days_per_week", 6)),
+            "daily_overtime_cap_hours": float(pol.get("daily_overtime_cap_hours", pol.get("overtime_hours_cap", 2.0))),
+            "allow_weekend_overtime": bool(pol.get("allow_weekend_overtime", False)),
+            "lines": lines_summary,
+        },
+        "freeze_zone": {
+            "enabled": bool((flags.get("aps_wip_shelf_life") or {}).get("enabled", True)),
+            "freeze_days": freeze_days,
+            "freeze_mode": str(pol.get("freeze_mode") or "hybrid"),
+            "unlock_roles": [r.strip() for r in str(pol.get("freeze_unlock_roles") or "管理层,排程主管").split(",") if r.strip()],
+        },
+        "prebuild": {
+            "peak_prebuild_weeks": int(pol.get("peak_prebuild_weeks", 6)),
+            "peak_prebuild_uplift_pct": float(pol.get("peak_prebuild_uplift_pct", 15.0)),
+        },
+        "changeover": {
+            "mode": str(pol.get("changeover_mode") or "allergen_cip"),
+            "light_min": float(pol.get("changeover_light_min", pol.get("standard_changeover_minutes", 15.0))),
+            "cip_deep_clean_min": float(pol.get("cip_deep_clean_min", pol.get("allergen_cip_minutes", 45.0))),
+            "downtime_cost_per_hour": float(pol.get("changeover_downtime_cost_per_hour", 380.0)),
+            "matrix": changeover_rows,
+        },
+        "shelf_life": {
+            "enabled": bool(pol.get("enable_shelf_life_control", True)),
+            "soft_penalty_weight": int(pol.get("aps_shelf_life_soft_penalty", 5000)),
+            "near_expiry_warn_days": int(pol.get("near_expiry_warn_days", 30)),
+            "near_expiry_critical_days": int(pol.get("near_expiry_critical_days", 15)),
+            "in_transit_buffer_days_ambient": int(pol.get("in_transit_buffer_days_ambient", 1)),
+            "in_transit_buffer_days_cold": int(pol.get("in_transit_buffer_days_cold", 2)),
+            "in_transit_buffer_days_qms": int(pol.get("in_transit_buffer_days_qms", 2)),
+            "channel_rules": channel_rules,
+        },
+        "lot_and_tou": {
+            "moq_cases": int(pol.get("moq_cases", 200)),
+            "lot_multiple_cases": int(pol.get("lot_multiple_cases", 50)),
+            "process_scrap_pct": float(pol.get("process_scrap_pct", 2.0)),
+            "overtime_cost_per_hour": float(pol.get("overtime_cost_per_hour", 1240.0)),
+        },
+        "signals": {
+            "weather_temp_delta_trigger_c": float(pol.get("weather_temp_delta_trigger_c", 3.0)),
+            "factor_backtest_min_wape_gain_pct": float(pol.get("factor_backtest_min_wape_gain_pct", 0.5)),
+            "factor_backtest_window_weeks": int(pol.get("factor_backtest_window_weeks", 8)),
+        },
+        "governance": {
+            "role_mask_financial_for_scheduler": bool(pol.get("role_mask_financial_for_scheduler", False)),
+            "ai_allow_draft_branch": bool(pol.get("ai_allow_draft_branch", True)),
+            "default_display_unit": str(pol.get("default_display_unit") or "万箱"),
+        },
+        "feature_flags": flags,
+    }
+
+
 def apply_feature_preset(
     conn: sqlite3.Connection,
     *,
@@ -615,3 +769,115 @@ def apply_feature_preset(
     bump_write_version(conn)
     conn.commit()
     return get_feature_registry(conn)
+
+
+def _hours_between_hhmm(start_hhmm: str, end_hhmm: str, default: float = 12.0) -> float:
+    try:
+        sh, sm = [int(x) for x in str(start_hhmm).strip().split(":")[:2]]
+        eh, em = [int(x) for x in str(end_hhmm).strip().split(":")[:2]]
+        diff = (eh * 60 + em - (sh * 60 + sm)) / 60.0
+        if diff <= 0:
+            diff += 24.0
+        return round(max(4.0, min(24.0, diff)), 2)
+    except Exception:
+        return default
+
+
+def get_effective_constraints(conn: sqlite3.Connection, factory: str = "all") -> dict[str, Any]:
+    """统一有效约束视图（单一数据源）：聚合 planning_policy + feature_registry + 换线矩阵 + 渠道效期红线。"""
+    from backend.app.services import planning_policy
+
+    pol = dict(planning_policy.get_shared_policy(conn).get("policy") or {})
+    flags = get_active_feature_flags(conn)
+    shift_start = str(pol.get("shift_start_hhmm") or "08:00")
+    shift_end = str(pol.get("shift_end_hhmm") or "20:00")
+    shift_hours = _hours_between_hhmm(shift_start, shift_end, default=float(pol.get("default_shift_hours") or 12.0))
+    freeze_params = (flags.get("aps_wip_shelf_life") or {}).get("params") or {}
+    freeze_days = int(pol.get("freeze_days", freeze_params.get("freeze_days", 3)))
+
+    changeover_rows: list[dict[str, Any]] = []
+    try:
+        changeover_rows = [dict(r) for r in conn.execute("SELECT * FROM changeover_matrix ORDER BY id").fetchall()]
+    except Exception:
+        changeover_rows = []
+
+    channel_rules: list[dict[str, Any]] = []
+    try:
+        channel_rules = [dict(r) for r in conn.execute("SELECT * FROM channel_shelf_life_rules ORDER BY channel").fetchall()]
+    except Exception:
+        channel_rules = [
+            {"channel": "商超/KA", "min_remaining_pct": int(pol.get("channel_shelf_life_ka_pct", 67))},
+            {"channel": "电商", "min_remaining_pct": int(pol.get("channel_shelf_life_ecom_pct", 50))},
+            {"channel": "特通/清仓", "min_remaining_pct": int(pol.get("channel_shelf_life_clearance_pct", 33))},
+        ]
+
+    lines_summary: list[dict[str, Any]] = []
+    try:
+        where = "" if (factory or "all") == "all" else "WHERE factory_code = ?"
+        params: tuple[Any, ...] = () if (factory or "all") == "all" else (factory,)
+        lines_summary = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT line_code, line_name, factory_code, shift_hours, shift_pattern FROM production_lines {where} ORDER BY line_code",
+                params,
+            ).fetchall()
+        ]
+    except Exception:
+        pass
+
+    return {
+        "factory": factory or "all",
+        "shift": {
+            "start_hhmm": shift_start,
+            "end_hhmm": shift_end,
+            "hours_per_day": shift_hours,
+            "work_days_per_week": int(pol.get("work_days_per_week", 6)),
+            "daily_overtime_cap_hours": float(pol.get("daily_overtime_cap_hours", pol.get("overtime_hours_cap", 2.0))),
+            "allow_weekend_overtime": bool(pol.get("allow_weekend_overtime", False)),
+            "lines": lines_summary,
+        },
+        "freeze_zone": {
+            "enabled": bool((flags.get("aps_wip_shelf_life") or {}).get("enabled", True)),
+            "freeze_days": freeze_days,
+            "freeze_mode": str(pol.get("freeze_mode") or "hybrid"),
+            "unlock_roles": [r.strip() for r in str(pol.get("freeze_unlock_roles") or "管理层,排程主管").split(",") if r.strip()],
+        },
+        "prebuild": {
+            "peak_prebuild_weeks": int(pol.get("peak_prebuild_weeks", 6)),
+            "peak_prebuild_uplift_pct": float(pol.get("peak_prebuild_uplift_pct", 15.0)),
+        },
+        "changeover": {
+            "mode": str(pol.get("changeover_mode") or "allergen_cip"),
+            "light_min": float(pol.get("changeover_light_min", pol.get("standard_changeover_minutes", 15.0))),
+            "cip_deep_clean_min": float(pol.get("cip_deep_clean_min", pol.get("allergen_cip_minutes", 45.0))),
+            "downtime_cost_per_hour": float(pol.get("changeover_downtime_cost_per_hour", 380.0)),
+            "matrix": changeover_rows,
+        },
+        "shelf_life": {
+            "enabled": bool(pol.get("enable_shelf_life_control", True)),
+            "soft_penalty_weight": int(pol.get("aps_shelf_life_soft_penalty", 5000)),
+            "near_expiry_warn_days": int(pol.get("near_expiry_warn_days", 30)),
+            "near_expiry_critical_days": int(pol.get("near_expiry_critical_days", 15)),
+            "in_transit_buffer_days_ambient": int(pol.get("in_transit_buffer_days_ambient", 1)),
+            "in_transit_buffer_days_cold": int(pol.get("in_transit_buffer_days_cold", 2)),
+            "in_transit_buffer_days_qms": int(pol.get("in_transit_buffer_days_qms", 2)),
+            "channel_rules": channel_rules,
+        },
+        "lot_and_tou": {
+            "moq_cases": int(pol.get("moq_cases", 200)),
+            "lot_multiple_cases": int(pol.get("lot_multiple_cases", 50)),
+            "process_scrap_pct": float(pol.get("process_scrap_pct", 2.0)),
+            "overtime_cost_per_hour": float(pol.get("overtime_cost_per_hour", 1240.0)),
+        },
+        "signals": {
+            "weather_temp_delta_trigger_c": float(pol.get("weather_temp_delta_trigger_c", 3.0)),
+            "factor_backtest_min_wape_gain_pct": float(pol.get("factor_backtest_min_wape_gain_pct", 0.5)),
+            "factor_backtest_window_weeks": int(pol.get("factor_backtest_window_weeks", 8)),
+        },
+        "governance": {
+            "role_mask_financial_for_scheduler": bool(pol.get("role_mask_financial_for_scheduler", False)),
+            "ai_allow_draft_branch": bool(pol.get("ai_allow_draft_branch", True)),
+            "default_display_unit": str(pol.get("default_display_unit") or "万箱"),
+        },
+        "feature_flags": flags,
+    }

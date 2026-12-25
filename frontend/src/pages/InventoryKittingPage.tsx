@@ -1,8 +1,11 @@
 import SopEnterprisePanels from '../components/SopEnterprisePanels';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiGet } from '../api/client';
+import { apiGet, apiPost } from '../api/client';
 import { TermTip } from '../components/TermTip';
+import TraceNumber from '../components/TraceNumber';
+import { ModalShell } from '../components/Phase9Panels';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from '../components/PlanBranchDiffModal';
 import { useAppContext, useUnitConfig } from '../store/AppContext';
 
 interface KittingJob {
@@ -108,6 +111,46 @@ export default function InventoryKittingPage() {
     fefo_enabled: boolean;
   } | null>(null);
   const [stockPage, setStockPage] = useState(1);
+  const [fefoOpen, setFefoOpen] = useState(false);
+  const [fefoLoading, setFefoLoading] = useState(false);
+  const [fefoData, setFefoData] = useState<{ material_id?: string; total_available?: number; allocations?: { lot_id?: string; batch_no?: string; qty?: number; expiry_date?: string }[] } | null>(null);
+  const [nearExpiryBranch, setNearExpiryBranch] = useState<PlanBranchDiffRecord | null>(null);
+  const [scanBusy, setScanBusy] = useState(false);
+  const { pushToast } = useAppContext();
+
+  const openFefoPreview = async () => {
+    const targetMat = matRows[0]?.material_id || 'M-021';
+    setFefoOpen(true);
+    setFefoLoading(true);
+    try {
+      const res = await apiGet<{ material_id?: string; total_available?: number; allocations?: { lot_id?: string; batch_no?: string; qty?: number; expiry_date?: string }[] }>(
+        `/inventory-truth/fefo/${encodeURIComponent(targetMat)}`,
+        { required_qty: 100 },
+      );
+      setFefoData(res);
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '加载 FEFO 批次失败');
+    } finally {
+      setFefoLoading(false);
+    }
+  };
+
+  const handleScanNearExpiry = async () => {
+    setScanBusy(true);
+    try {
+      const res = await apiPost<{ branches?: PlanBranchDiffRecord[]; created_count?: number }>('/inventory-truth/near-expiry/scan', {});
+      const firstBr = res?.branches?.[0];
+      if (firstBr) {
+        setNearExpiryBranch(firstBr);
+      } else {
+        pushToast('ok', '临期扫描完成：暂无触发处置门槛的临期批次');
+      }
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '扫描临期批次失败');
+    } finally {
+      setScanBusy(false);
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [kitFilter, setKitFilter] = useState<'all' | 'shortage' | 'partial' | 'ok'>('all');
   const [rightTab, setRightTab] = useState<'materials' | 'expiry' | 'qms' | 'lots' | 'stock'>('materials');
@@ -321,13 +364,23 @@ export default function InventoryKittingPage() {
           }}
         >
           <strong>运行时真值齐套核验：</strong>
-          <span className="pill pill-ok">在途覆盖 {truthSummary.in_transit_covered_count} 项</span>
-          <span className={`pill ${truthSummary.true_shortage_count > 0 ? 'pill-warn' : 'pill-ok'}`}>真缺料 {truthSummary.true_shortage_count} 项</span>
+          <TraceNumber traceRef="kitting:all:main">
+            <span className="pill pill-ok">在途覆盖 {truthSummary.in_transit_covered_count} 项</span>
+          </TraceNumber>
+          <TraceNumber traceRef="kitting:all:main">
+            <span className={`pill ${truthSummary.true_shortage_count > 0 ? 'pill-warn' : 'pill-ok'}`}>真缺料 {truthSummary.true_shortage_count} 项</span>
+          </TraceNumber>
           <span className={`pill ${truthSummary.qms_blocked_mo_count > 0 ? 'pill-err' : 'pill-ok'}`}>QMS 隔离拦截 {truthSummary.qms_blocked_mo_count} 单</span>
           <span className={`pill ${truthSummary.scheduled_kitted_eta_conflict_count === 0 ? 'pill-ok' : 'pill-err'}`}>
             ETA 冲突 {truthSummary.scheduled_kitted_eta_conflict_count} 单
           </span>
           {truthSummary.fefo_enabled && <span className="pill pill-info">原料 FEFO 先到期先领已启用</span>}
+          <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto', fontSize: 11.5 }} onClick={() => void openFefoPreview()}>
+            查看 FEFO 批次
+          </button>
+          <button type="button" className="btn btn-sm btn-primary" style={{ fontSize: 11.5 }} disabled={scanBusy} onClick={() => void handleScanNearExpiry()}>
+            {scanBusy ? '扫描中…' : '扫描临期处置分支'}
+          </button>
         </div>
       )}
 
@@ -596,6 +649,44 @@ export default function InventoryKittingPage() {
           </div>
         </div>
       </section>
+
+      <ModalShell open={fefoOpen} onClose={() => setFefoOpen(false)} width={520} title="原料 FEFO 先到期先领批次预览" subtitle={fefoData?.material_id ? `物料：${fefoData.material_id} · 可用总量 ${fmtNum(fefoData.total_available || 0)}` : '按到期日升序优先消耗近效期非隔离批次'}>
+        {fefoLoading && <div className="empty-state">加载 FEFO 批次中…</div>}
+        {!fefoLoading && (
+          <table className="data-table" style={{ fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th>批次号</th>
+                <th>到期日</th>
+                <th style={{ textAlign: 'right' }}>可分配量</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(fefoData?.allocations || []).map((lot, idx) => (
+                <tr key={`${lot.lot_id || idx}`}>
+                  <td><strong>{lot.batch_no || lot.lot_id}</strong></td>
+                  <td className="tnum">{lot.expiry_date || '—'}</td>
+                  <td className="tnum" style={{ textAlign: 'right' }}>{fmtNum(lot.qty || 0)}</td>
+                </tr>
+              ))}
+              {(fefoData?.allocations || []).length === 0 && (
+                <tr><td colSpan={3} style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>暂无可分配批次</td></tr>
+              )}
+            </tbody>
+          </table>
+        )}
+      </ModalShell>
+
+      <PlanBranchDiffModal
+        open={Boolean(nearExpiryBranch)}
+        branch={nearExpiryBranch}
+        onClose={() => setNearExpiryBranch(null)}
+        onBranchChange={(next) => setNearExpiryBranch(next)}
+        onMerged={() => {
+          setNearExpiryBranch(null);
+          pushToast('ok', '临期处置分支已合并生效');
+        }}
+      />
     </div>
   );
 }

@@ -813,3 +813,30 @@ def api_v142_rollback_version(
             return ok({**res, "versions": pv_svc.list_versions(conn, domain=res["domain"])})
     except ValueError as exc:
         return err("VERSION_ROLLBACK_ERROR", str(exc), 400)
+
+
+@router.get("/trace")
+def get_calc_trace_api(
+    ref: str | None = Query(default=None),
+    node_type: str | None = Query(default=None),
+    node_id: str | None = Query(default=None),
+    version_id: str = Query(default="main"),
+    factory: str = Query(default="all"),
+) -> Any:
+    """WP-06 白盒计算链统一查询入口（8 类节点）。"""
+    from backend.app.services import calc_trace
+
+    try:
+        with db_session() as conn:
+            return ok(
+                calc_trace.resolve_trace(
+                    conn,
+                    ref=ref,
+                    node_type=node_type,
+                    node_id=node_id,
+                    version_id=version_id,
+                    factory=factory,
+                )
+            )
+    except ValueError as exc:
+        return err("TRACE_NODE_ERROR", str(exc), 422)

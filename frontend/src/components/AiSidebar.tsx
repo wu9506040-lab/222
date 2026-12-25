@@ -16,6 +16,7 @@ import { apiPost, apiPut, fmtNum } from '../api/client';
 import { BRAND } from '../brand';
 import { formatQtyAxis } from './ChartUtils';
 import { useAppContext } from '../store/AppContext';
+import { useTrace } from './TraceContext';
 
 interface ChartSeries {
   key: string;
@@ -134,6 +135,7 @@ interface AgentResponse {
   mode: string;
   model: string;
   answer: string;
+  trace_refs?: { ref: string; label: string }[];
   checked_sources?: string[];
   citations: { label: string; route: string; external?: string }[];
   chart_spec?: ChartSpec | null;
@@ -386,6 +388,7 @@ export default function AiSidebar() {
     refreshAll,
     pushToast,
   } = useAppContext();
+  const { openTrace } = useTrace();
 
   const [wide, setWide] = useState(false);
   const [input, setInput] = useState('');
@@ -535,6 +538,7 @@ export default function AiSidebar() {
                           plan_id: res.plan_id,
                           mode: res.mode,
                           model: res.model,
+                          trace_refs: res.trace_refs,
                           checked_sources: res.checked_sources,
                           citations: res.citations,
                           chart_spec: res.chart_spec,
@@ -938,6 +942,21 @@ export default function AiSidebar() {
               )}
 
               {/* 一键可执行行动按钮 */}
+              {m.meta?.trace_refs && m.meta.trace_refs.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                  {m.meta.trace_refs.map((tr) => (
+                    <button
+                      key={tr.ref}
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => openTrace(tr.ref)}
+                    >
+                      🔍 {tr.label}
+                    </button>
+                  ))}
+                </div>
+              )}
               {m.meta?.structured_card?.action_buttons && m.meta.structured_card.action_buttons.length > 0 && (
                 <div className="ai-sc-actions">
                   {m.meta.structured_card.action_buttons.map((ab, idx) =>

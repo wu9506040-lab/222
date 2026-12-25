@@ -98,6 +98,101 @@ def list_event_calendar(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return out
 
 
+def upsert_event_calendar(
+    conn: sqlite3.Connection,
+    payload: dict[str, Any],
+    *,
+    actor: str = "计划员",
+) -> dict[str, Any]:
+    ensure_event_calendar_seeded(conn)
+    ev_id = str(payload.get("event_id") or "").strip()
+    ev_name = str(payload.get("event_name") or "").strip()
+    if not ev_name:
+        raise ValueError("event_name 不能为空")
+    if not ev_id:
+        ev_id = f"EV-CUST-{int(date.today().strftime('%Y%m%d'))}-{abs(hash(ev_name)) % 10000:04d}"
+    ev_type = str(payload.get("event_type") or "custom").strip() or "custom"
+    start_date = str(payload.get("start_date") or _as_of_date(conn).isoformat())[:10]
+    end_date = str(payload.get("end_date") or start_date)[:10]
+    uplift_pct = max(0.0, min(300.0, float(payload.get("uplift_pct") or 0.0)))
+    dip_pct = max(0.0, min(100.0, float(payload.get("dip_pct") or 0.0)))
+    lead_weeks = max(0, min(16, int(payload.get("lead_weeks") if payload.get("lead_weeks") is not None else 3)))
+    tail_weeks = max(0, min(12, int(payload.get("tail_weeks") if payload.get("tail_weeks") is not None else 1)))
+    cats_raw = payload.get("categories")
+    if isinstance(cats_raw, list):
+        cats = [str(x).strip() for x in cats_raw if str(x).strip()] or ["all"]
+    elif isinstance(cats_raw, str) and cats_raw.strip():
+        cats = [x.strip() for x in cats_raw.split(",") if x.strip()] or ["all"]
+    else:
+        cats = ["all"]
+    is_enabled = 1 if payload.get("is_enabled", True) else 0
+    notes = str(payload.get("notes") or "").strip()[:300]
+    ts = now_iso()
+
+    conn.execute(
+        """
+        INSERT INTO event_calendar
+        (event_id, event_name, event_type, start_date, end_date, uplift_pct, dip_pct,
+         lead_weeks, tail_weeks, categories_json, is_enabled, notes, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(event_id) DO UPDATE SET
+            event_name=excluded.event_name,
+            event_type=excluded.event_type,
+            start_date=excluded.start_date,
+            end_date=excluded.end_date,
+            uplift_pct=excluded.uplift_pct,
+            dip_pct=excluded.dip_pct,
+            lead_weeks=excluded.lead_weeks,
+            tail_weeks=excluded.tail_weeks,
+            categories_json=excluded.categories_json,
+            is_enabled=excluded.is_enabled,
+            notes=excluded.notes,
+            updated_at=excluded.updated_at
+        """,
+        (ev_id, ev_name, ev_type, start_date, end_date, uplift_pct, dip_pct, lead_weeks, tail_weeks, json.dumps(cats, ensure_ascii=False), is_enabled, notes, ts),
+    )
+    bump_write_version(conn)
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="维护事件日历",
+        target_obj=ev_id,
+        before_val="",
+        after_val=f"{ev_name} uplift={uplift_pct}% lead={lead_weeks}w",
+        approval_status="已生效",
+        notes=notes or "联动预测基线与模型安全库存 k_event",
+    )
+    row = conn.execute("SELECT * FROM event_calendar WHERE event_id = ?", (ev_id,)).fetchone()
+    d = dict(row)
+    d["categories"] = _safe_json(d.pop("categories_json", '["all"]'), ["all"])
+    d["is_enabled"] = bool(d.get("is_enabled"))
+    return d
+
+
+def delete_event_calendar(
+    conn: sqlite3.Connection,
+    event_id: str,
+    *,
+    actor: str = "计划员",
+) -> dict[str, Any]:
+    ensure_event_calendar_seeded(conn)
+    cur = conn.execute("DELETE FROM event_calendar WHERE event_id = ?", (event_id,))
+    if int(cur.rowcount or 0) == 0:
+        raise ValueError(f"未找到事件：{event_id}")
+    bump_write_version(conn)
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="删除事件日历",
+        target_obj=event_id,
+        before_val=event_id,
+        after_val="已删除",
+        approval_status="已生效",
+        notes="事件日历变更已失效缓存",
+    )
+    return {"deleted": True, "event_id": event_id}
+
+
 def _z_from_sl(sl_pct: float) -> float:
     p = max(0.50, min(0.999, float(sl_pct) / 100.0))
     return round(float(NormalDist().inv_cdf(p)), 4)
