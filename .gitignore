@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .pytest_tmp/
 var/
+backend/var/.pytest_golden_cache/
 .env
 frontend/node_modules/
 frontend/dist/

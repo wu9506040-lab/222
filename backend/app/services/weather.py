@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import time
 import urllib.parse
@@ -284,6 +285,8 @@ def _cache_put(
 
 
 def _http_json(url: str, timeout: float = HTTP_TIMEOUT_SEC) -> dict[str, Any]:
+    if os.environ.get("PLATFORM_DISABLE_EXTERNAL_NETWORK") == "1":
+        raise WeatherSourceError("离线测试模式：已跳过外部天气网络请求")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "MTS-Platform-v12/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -1351,8 +1354,10 @@ def get_business_context(conn: Any, *, factory: str = "all", force: bool = False
                 ver,
                 f"人工确认刷新并应用天气需求修正（version={ver}, factory={factory}）",
             )
-        except Exception:
-            pass
+        except Exception as _exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).debug("weather audit append skipped: %s", _exc)
     meta = dict((meta_row or {}).get("payload") or {})
     active_weeks = list(meta.get("weeks") or weeks)
 

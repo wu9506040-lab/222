@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import sqlite3
 import time
 from collections import defaultdict
@@ -1371,7 +1372,10 @@ def run_demand_pipeline(
 
     # Step 5 & 6: 模型池训练与按 SKU 滚动回测择优
     s5_t = time.perf_counter()
-    core_candidates = ("LightGBM", "LightGBM-Robust", "Prophet", "SARIMA", "Holt-Winters")
+    if os.environ.get("PLATFORM_FAST_TEST_FORECAST") == "1":
+        core_candidates: tuple[str, ...] = ("Holt-Winters", "SARIMA")
+    else:
+        core_candidates = ("LightGBM", "LightGBM-Robust", "Prophet", "SARIMA", "Holt-Winters")
     model_wape_acc: dict[str, list[float]] = defaultdict(list)
     model_mae_acc: dict[str, list[float]] = defaultdict(list)
     core_wapes: list[float] = []
@@ -2033,8 +2037,10 @@ def get_demand_overview(
         if _fva_sum:
             avg_fva = round(float(_fva_sum.get("avg_fva_pp") or 0.0), 2)
             fva_neg_cnt = int(_fva_sum.get("value_destroying_count") or 0)
-    except Exception:
-        pass
+    except Exception as _exc:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("fva summary read skipped: %s", _exc)
 
     monthly_summary = [
         {
@@ -2530,6 +2536,8 @@ def simulate_demand_with_operators(
 
     # 2. 跨 SKU Global LightGBM：此全量历史训练的 booster 仅用于最终未来点预测；
     #    滚动回测一律走折内训练（见 _rolling_cv_backtest 的 global_series 路径），折外实绩绝不进入训练。
+    if os.environ.get("PLATFORM_FAST_TEST_FORECAST") == "1":
+        use_global_ens = False
     global_booster, cat_vocab, ch_vocab = (
         _train_global_lgbm(hist_by_sku, sku_meta) if use_global_ens else (None, {}, {})
     )

@@ -128,6 +128,9 @@ def ensure_platform_ready() -> None:
                 from backend.app.services import medium_factory_scale
 
                 medium_factory_scale.ensure_v14_medium_factory_scale(conn)
+                from backend.app.services import aps_enterprise_constraints
+
+                aps_enterprise_constraints.ensure_v13_tables(conn)
                 from backend.app.services import v14_1_audit_fix
 
                 v14_1_audit_fix.ensure_v14_1_audit_recalibration(conn)
@@ -215,6 +218,9 @@ async def _external_refresh_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if os.environ.get("PYTEST_SKIP_LIFESPAN_BOOTSTRAP") == "1":
+        yield
+        return
     ensure_platform_ready()
     task = asyncio.create_task(_auto_plan_scheduler_loop())
     ext_task = asyncio.create_task(_external_refresh_loop())

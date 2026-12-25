@@ -118,6 +118,9 @@ class ApsUndoReq(BaseModel):
 
 class UnfreezeWoReq(BaseModel):
     reason: str
+    factory: str = "all"
+    horizon_days: int = Field(default=14, ge=3, le=60)
+    actor: str = ""
 
 
 class SmartBatchingApplyReq(BaseModel):
@@ -152,9 +155,6 @@ def aps_smart_batching_apply(
             return ok(res)
     except ValueError as exc:
         return err("SMART_BATCHING_ERROR", str(exc), 422)
-    factory: str = "all"
-    horizon_days: int = Field(default=14, ge=3, le=60)
-    actor: str = ""
 
 
 class WoOverlapReq(BaseModel):

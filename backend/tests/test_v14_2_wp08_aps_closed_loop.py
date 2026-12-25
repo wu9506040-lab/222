@@ -30,8 +30,10 @@ from backend.app.services import aps
 def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """在独立临时 SQLite 副本上运行测试，绝不污染 var/platform.db。"""
     from backend.app.main import ensure_platform_ready
+    import sys
 
-    src_db = Path(__file__).resolve().parents[2] / "var" / "platform.db"
+    src_db = sys.modules["conftest"]._GOLDEN_DB_PATH
+    assert src_db is not None and src_db.is_file()
     dst_db = tmp_path / "platform_wp08_test.db"
     shutil.copy2(src_db, dst_db)
     monkeypatch.setenv("PLATFORM_DB_PATH", str(dst_db))

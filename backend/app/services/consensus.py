@@ -2151,8 +2151,10 @@ def compute_net_requirements(
             _sr = str(_r_src["source"] or "model")
             if _sid_r not in sched_ss_source or _sr == "manual":
                 sched_ss_source[_sid_r] = "manual" if _sr == "manual" else "model"
-    except Exception:
-        pass
+    except Exception as _exc:
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("safety_stock_schedules source read skipped: %s", _exc)
 
     anchor_dt = _anchor_monday(conn)
     target_weeks = [anchor_dt.isoformat(), (anchor_dt + timedelta(days=7)).isoformat()]

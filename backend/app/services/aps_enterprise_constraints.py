@@ -29,8 +29,20 @@ def _safe_add_col(conn: Any, table: str, col: str, col_def: str) -> None:
         pass
 
 
+_V13_ENSURED_DBS: set[str] = set()
+
+
+def _v13_db_key(conn: Any) -> str:
+    import os
+
+    return os.environ.get("PLATFORM_DB_PATH") or os.environ.get("DATABASE_URL") or str(id(conn))
+
+
 def ensure_v13_tables(conn: Any) -> None:
-    """幂等建表与基础主数据/历史档案初始化（兼容 SQLite / PostgreSQL）。"""
+    """幂等建表与基础主数据/历史档案初始化（按库路径记忆，兼容 SQLite / PostgreSQL）。"""
+    db_key = _v13_db_key(conn)
+    if db_key in _V13_ENSURED_DBS:
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS equipment_mttr_history (
@@ -379,6 +391,7 @@ def ensure_v13_tables(conn: Any) -> None:
         """
     )
     conn.execute("INSERT OR IGNORE INTO aps_load_profile_state (id, mode) VALUES (1, 'normal')")
+    _V13_ENSURED_DBS.add(db_key)
 
 def _percentile(sorted_vals: list[float], p: float) -> float:
     if not sorted_vals:

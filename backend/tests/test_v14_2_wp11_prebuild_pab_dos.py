@@ -143,7 +143,7 @@ def test_wp11_cockpit_real_historical_output_aps_link_and_dos_trend(isolated_app
         assert mo_row is not None
         conn.execute(
             """
-            INSERT INTO mes_production_reports (report_id, mo_id, report_date, good_qty, scrap_qty, actual_hours, operator, notes, created_at)
+            INSERT OR REPLACE INTO mes_production_reports (report_id, mo_id, report_date, good_qty, scrap_qty, actual_hours, operator, notes, created_at)
             VALUES ('MES-WP11-TEST', ?, '2026-11-24', 88888.0, 100.0, 20.0, '测试员', 'wp11', '2026-11-24 18:00:00')
             """,
             (str(mo_row["mo_id"]),),

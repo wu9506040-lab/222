@@ -112,9 +112,11 @@ def test_wp13_activates_on_already_seeded_db_and_fixes_material_collisions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """DoD 2: 存量库激活 v14_2_wp13_master_data_v1 后，坚果/礼盒 0 关联 PET 瓶或碰撞料，且全 12 线节拍恢复差异化。"""
-    src_db = PROJECT_ROOT / "var" / "platform.db"
-    if not src_db.is_file():
-        pytest.skip("bundled var/platform.db not present")
+    import sys
+
+    src_db = sys.modules["conftest"]._GOLDEN_DB_PATH
+    if src_db is None or not src_db.is_file():
+        pytest.skip("golden db not present")
 
     seeded_copy = tmp_path / "already_seeded_wp13.db"
     shutil.copy2(src_db, seeded_copy)

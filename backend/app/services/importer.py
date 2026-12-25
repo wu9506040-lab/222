@@ -172,6 +172,13 @@ def _clear_domain_tables(conn: sqlite3.Connection) -> None:
         if tbl in existing_tables:
             conn.execute(f"DELETE FROM {tbl}")
     bump_write_version(conn)
+    from backend.app.db import migrations as _mig
+    from backend.app.services import aps_enterprise_constraints as _aec, inventory_truth as _it
+
+    _aec._V13_ENSURED_DBS.clear()
+    _it._LOTS_SEEDED_DBS.clear()
+    _mig._STAGE3_ENSURED_DBS.clear()
+    _mig._V15_2_ENSURED_DBS.clear()
 
 
 def import_seed_workbooks(

@@ -13,6 +13,10 @@ import shutil
 import sqlite3
 import time
 from datetime import date, timedelta
+
+import pytest
+
+pytestmark = pytest.mark.cpsat
 from pathlib import Path
 
 import pytest
@@ -24,8 +28,11 @@ from backend.app.services import alt_bom, aps, aps_calendar, aps_closed_loop, ap
 
 @pytest.fixture()
 def isolated_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """在独立临时 SQLite 副本上运行测试，绝不污染 var/platform.db。"""
-    src_db = Path(__file__).resolve().parents[2] / "var" / "platform.db"
+    """在独立临时 SQLite 副本上运行测试，复用黄金模板库。"""
+    import sys
+
+    src_db = sys.modules["conftest"]._GOLDEN_DB_PATH
+    assert src_db is not None and src_db.is_file()
     dst_db = tmp_path / "platform_wp12_test.db"
     shutil.copy2(src_db, dst_db)
     monkeypatch.setenv("PLATFORM_DB_PATH", str(dst_db))
@@ -394,9 +401,15 @@ def test_get_sku_line_rates_no_fake_cross_category_cartesian_product(isolated_db
         conn.execute(
             "CREATE TABLE IF NOT EXISTS process_line_compat (process_code TEXT, line_code TEXT, is_enabled INTEGER DEFAULT 1, PRIMARY KEY (process_code, line_code))"
         )
-        conn.execute("INSERT OR REPLACE INTO processes VALUES ('PROC-PASTRY', '烘焙糕点', '糕点')")
-        conn.execute("INSERT OR REPLACE INTO process_line_compat VALUES ('PROC-PASTRY', 'L2', 1)")
-        conn.execute("INSERT OR REPLACE INTO process_line_compat VALUES ('PROC-PASTRY', 'L7', 0)")
+        conn.execute(
+            "INSERT OR REPLACE INTO processes (process_code, process_name, category) VALUES ('PROC-PASTRY', '烘焙糕点', '糕点')"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO process_line_compat (process_code, line_code, is_enabled) VALUES ('PROC-PASTRY', 'L2', 1)"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO process_line_compat (process_code, line_code, is_enabled) VALUES ('PROC-PASTRY', 'L7', 0)"
+        )
         pastry_sku = next(sid for sid, (ml, cat) in skus.items() if cat == "糕点" and ml == "L2")
         # 清理显式 L7 行（若存在）后验证仅保留 L2、不生成已禁用的 L7
         conn.execute("DELETE FROM sku_line_rates WHERE sku_id = ? AND line_code = 'L7'", (pastry_sku,))

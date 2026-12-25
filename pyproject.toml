@@ -38,3 +38,10 @@ include = ["backend*"]
 testpaths = ["backend/tests"]
 python_files = ["test_*.py"]
 addopts = "-q"
+markers = [
+  "unit: fast pure logic tests without external solver overhead",
+  "integration: API and database end-to-end integration tests",
+  "cpsat: tests requiring real OR-Tools CP-SAT optimization",
+  "slow: heavy benchmark or large-scale simulation tests",
+  "ssot: single-source-of-truth cross-page reconciliation checks",
+]

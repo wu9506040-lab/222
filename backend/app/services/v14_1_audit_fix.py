@@ -666,11 +666,11 @@ def ensure_v14_1_audit_recalibration(conn: sqlite3.Connection) -> bool:
             (rep_scale, rep_scale),
         )
 
-    # Step 5: 扩容 6 仓健康库容
+    # Step 5: 扩容 6 仓健康库容（单调只扩不缩，避免覆盖 medium_factory_scale 已按 <80% 校准的库容）
     for wh_code, cap in TARGET_WAREHOUSE_CAPACITY.items():
         conn.execute(
-            "UPDATE warehouses SET capacity_cases = ? WHERE warehouse_code = ?",
-            (cap, wh_code),
+            "UPDATE warehouses SET capacity_cases = CASE WHEN capacity_cases > ? THEN capacity_cases ELSE ? END WHERE warehouse_code = ?",
+            (cap, cap, wh_code),
         )
 
     conn.execute(

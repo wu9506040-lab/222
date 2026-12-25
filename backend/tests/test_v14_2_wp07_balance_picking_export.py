@@ -42,9 +42,11 @@ def test_v14_2_balance_activates_on_already_seeded_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """当 v14_medium_factory_scale_v1 已置位时，ensure_platform_ready() 仍必须独立激活 v14_2_wh_aps_balance_v1。"""
-    src_db = PROJECT_ROOT / "var" / "platform.db"
-    if not src_db.is_file():
-        pytest.skip("bundled var/platform.db not present")
+    import sys
+
+    src_db = sys.modules["conftest"]._GOLDEN_DB_PATH
+    if src_db is None or not src_db.is_file():
+        pytest.skip("golden db not present")
 
     seeded_copy = tmp_path / "already_seeded.db"
     shutil.copy2(src_db, seeded_copy)
@@ -66,30 +68,14 @@ def test_v14_2_balance_activates_on_already_seeded_db(
     finally:
         raw_conn.close()
 
-    monkeypatch.setenv("PLATFORM_DB_PATH", str(seeded_copy))
+    # 1. 先在原始黄金库副本上校验均衡态（6 仓健康余量、14天平均负荷 68%-85%、2026-12-18 非空、12线大修全覆盖），
+    #    避免删除标记重跑导致 work_orders.plan_qty 被二次乘性放大。
+    baseline_copy = tmp_path / "golden_baseline.db"
+    shutil.copy2(src_db, baseline_copy)
+    monkeypatch.setenv("PLATFORM_DB_PATH", str(baseline_copy))
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
-    # 1. 运行 ensure_platform_ready()，应自动触发 v14_2_wh_aps_balance_v1
-    ensure_platform_ready()
-
     with db_session() as conn:
-        flag = conn.execute(
-            "SELECT flag_key FROM system_seed_flags WHERE flag_key = ?",
-            (medium_factory_scale.BALANCE_SEED_FLAG_KEY,),
-        ).fetchone()
-        assert flag is not None, "v14_2_wh_aps_balance_v1 未写入 system_seed_flags"
-
-        # 幂等性校验：再次调用不会重复放大工单
-        wo_sum_before = float(
-            conn.execute("SELECT SUM(plan_qty) FROM work_orders").fetchone()[0] or 0.0
-        )
-        res_again = medium_factory_scale.ensure_v14_medium_factory_scale(conn)
-        assert res_again["balance_applied"] is False
-        wo_sum_after = float(
-            conn.execute("SELECT SUM(plan_qty) FROM work_orders").fetchone()[0] or 0.0
-        )
-        assert wo_sum_after == pytest.approx(wo_sum_before, rel=1e-6)
-
         # 2. 验证 6 仓健康余量与可调拨余量（>=3 仓健康有余量，非 6 仓全红余量为 0）
         ih = sop.get_inventory_health_v3(conn)
         warehouses = ih["warehouses"]
@@ -154,6 +140,29 @@ def test_v14_2_balance_activates_on_already_seeded_db(
             and str(it["start_date"]) <= "2026-12-19" <= str(it["end_date"])
         ]
         assert len(jobs_dec19) == 0, f"2026-12-19 全厂大修日不应排入工单: {jobs_dec19}"
+
+    # 5. 验证「v14_medium_factory_scale_v1 已置位、v14_2_wh_aps_balance_v1 未执行」时仍独立激活且二次调用幂等
+    monkeypatch.setenv("PLATFORM_DB_PATH", str(seeded_copy))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    ensure_platform_ready()
+
+    with db_session() as conn:
+        flag = conn.execute(
+            "SELECT flag_key FROM system_seed_flags WHERE flag_key = ?",
+            (medium_factory_scale.BALANCE_SEED_FLAG_KEY,),
+        ).fetchone()
+        assert flag is not None, "v14_2_wh_aps_balance_v1 未写入 system_seed_flags"
+
+        # 幂等性校验：再次调用不会重复放大工单
+        wo_sum_before = float(
+            conn.execute("SELECT SUM(plan_qty) FROM work_orders").fetchone()[0] or 0.0
+        )
+        res_again = medium_factory_scale.ensure_v14_medium_factory_scale(conn)
+        assert res_again["balance_applied"] is False
+        wo_sum_after = float(
+            conn.execute("SELECT SUM(plan_qty) FROM work_orders").fetchone()[0] or 0.0
+        )
+        assert wo_sum_after == pytest.approx(wo_sum_before, rel=1e-6)
 
 
 def test_v14_2_balance_active_on_fresh_db() -> None:

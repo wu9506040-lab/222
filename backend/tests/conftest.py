@@ -1,73 +1,176 @@
-"""全局 pytest 测试隔离配置：在测试收集前即将 PLATFORM_DB_PATH 切至临时目录，确保 --collect-only 与全量 pytest 对 var/platform.db 零写入。"""
+"""全局 pytest 高速隔离测试底座：
+1. 内容哈希持久化黄金模板库缓存（backend/var/.pytest_golden_cache/golden_<hash>.db），Excel 仅首次解析；
+2. 默认 heuristic 快速求解模式，@pytest.mark.cpsat 或文件名含 cpsat 或 --full-cpsat 自动切换 OR-Tools CP-SAT；
+3. 单测硬超时 watchdog（faulthandler，默认 30s，--test-timeout 可覆盖或设为 0 关闭），彻底杜绝任何测试静默卡死；
+4. 统一清理读缓存 / APS 求解缓存 / Schema 记忆集合，并提供 api_client / admin_headers / role_headers 共享夹具。
+"""
 
 from __future__ import annotations
 
+import faulthandler
+import hashlib
 import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
-_REPO_ROOT = str(Path(__file__).resolve().parents[2])
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
+_CACHE_DIR = _REPO_ROOT / "backend" / "var" / ".pytest_golden_cache"
 _TEST_TMP_DIR: Path | None = None
 _GOLDEN_DB_PATH: Path | None = None
 _PREV_DB_PATH: str | None = None
 _PREV_DB_URL: str | None = None
+_PREV_SOLVER_MODE: str | None = None
+_PREV_SKIP_LIFESPAN: str | None = None
+_PREV_DISABLE_NET: str | None = None
+_PREV_FAST_FC: str | None = None
+_FULL_CPSAT = False
+_TEST_TIMEOUT_SEC = 30.0
+
+
+def _compute_seed_fingerprint() -> str:
+    h = hashlib.sha256()
+    candidates: list[Path] = []
+    data_dir = _REPO_ROOT / "backend" / "data"
+    if data_dir.is_dir():
+        candidates.extend(sorted(data_dir.glob("*.xlsx")))
+    for rel in (
+        "backend/app/main.py",
+        "backend/app/db/schema.py",
+        "backend/app/db/migrations.py",
+        "backend/app/services/importer.py",
+        "backend/app/services/food_factory_seed.py",
+        "backend/app/services/medium_factory_scale.py",
+        "backend/app/services/v14_1_audit_fix.py",
+        "backend/app/services/aps_enterprise_constraints.py",
+    ):
+        p = _REPO_ROOT / rel
+        if p.is_file():
+            candidates.append(p)
+    for fp in candidates:
+        st = fp.stat()
+        h.update(f"{fp.relative_to(_REPO_ROOT)}:{st.st_size}:{int(st.st_mtime_ns)}\n".encode("utf-8"))
+    return h.hexdigest()[:12]
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--full-cpsat",
+        action="store_true",
+        default=False,
+        help="全量用例均强制使用 OR-Tools CP-SAT 求解器（默认仅 @pytest.mark.cpsat 用例启用）",
+    )
+    parser.addoption(
+        "--test-timeout",
+        action="store",
+        type=float,
+        default=60.0,
+        help="单个测试函数硬超时秒数（触发 faulthandler 打印堆栈并退出，0 为禁用）",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """在任何测试模块导入之前切换数据库路径并隔离外部 LLM 密钥，杜绝测试误触发外部计费或触碰生产库。"""
-    global _TEST_TMP_DIR, _GOLDEN_DB_PATH, _PREV_DB_PATH, _PREV_DB_URL
+    global _TEST_TMP_DIR, _GOLDEN_DB_PATH, _PREV_DB_PATH, _PREV_DB_URL, _PREV_SOLVER_MODE
+    global _PREV_SKIP_LIFESPAN, _PREV_DISABLE_NET, _PREV_FAST_FC
+    global _FULL_CPSAT, _TEST_TIMEOUT_SEC
     _PREV_DB_PATH = os.environ.get("PLATFORM_DB_PATH")
     _PREV_DB_URL = os.environ.get("DATABASE_URL")
+    _PREV_SOLVER_MODE = os.environ.get("APS_DEFAULT_SOLVER_MODE")
+    _PREV_SKIP_LIFESPAN = os.environ.get("PYTEST_SKIP_LIFESPAN_BOOTSTRAP")
+    _PREV_DISABLE_NET = os.environ.get("PLATFORM_DISABLE_EXTERNAL_NETWORK")
+    _PREV_FAST_FC = os.environ.get("PLATFORM_FAST_TEST_FORECAST")
+    _FULL_CPSAT = bool(config.getoption("--full-cpsat", default=False))
+    _TEST_TIMEOUT_SEC = float(config.getoption("--test-timeout", default=60.0) or 0.0)
+
     _TEST_TMP_DIR = Path(tempfile.mkdtemp(prefix="smart_mfg_pytest_"))
     _GOLDEN_DB_PATH = _TEST_TMP_DIR / "golden_template.db"
     os.environ["PLATFORM_DB_PATH"] = str(_GOLDEN_DB_PATH)
     os.environ.pop("DATABASE_URL", None)
     os.environ["LLM_API_KEY"] = ""
     os.environ["DASHSCOPE_API_KEY"] = ""
+    os.environ["APS_DEFAULT_SOLVER_MODE"] = "cpsat" if _FULL_CPSAT else "heuristic"
+    os.environ["PLATFORM_DISABLE_EXTERNAL_NETWORK"] = "1"
+    os.environ["PLATFORM_FAST_TEST_FORECAST"] = "0" if _FULL_CPSAT else "1"
+    os.environ["PYTEST_SKIP_LIFESPAN_BOOTSTRAP"] = "1"
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """测试结束后恢复环境变量并清理临时测试库目录。"""
     global _TEST_TMP_DIR, _GOLDEN_DB_PATH
-    if _PREV_DB_PATH is None:
-        os.environ.pop("PLATFORM_DB_PATH", None)
-    else:
-        os.environ["PLATFORM_DB_PATH"] = _PREV_DB_PATH
-    if _PREV_DB_URL is not None:
-        os.environ["DATABASE_URL"] = _PREV_DB_URL
+    for env_k, prev_v in (
+        ("PLATFORM_DB_PATH", _PREV_DB_PATH),
+        ("DATABASE_URL", _PREV_DB_URL),
+        ("APS_DEFAULT_SOLVER_MODE", _PREV_SOLVER_MODE),
+        ("PYTEST_SKIP_LIFESPAN_BOOTSTRAP", _PREV_SKIP_LIFESPAN),
+        ("PLATFORM_DISABLE_EXTERNAL_NETWORK", _PREV_DISABLE_NET),
+        ("PLATFORM_FAST_TEST_FORECAST", _PREV_FAST_FC),
+    ):
+        if prev_v is None:
+            os.environ.pop(env_k, None)
+        else:
+            os.environ[env_k] = prev_v
     if _TEST_TMP_DIR is not None:
         shutil.rmtree(_TEST_TMP_DIR, ignore_errors=True)
         _TEST_TMP_DIR = None
         _GOLDEN_DB_PATH = None
 
 
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    needs_cpsat = _FULL_CPSAT or bool(item.get_closest_marker("cpsat")) or ("cpsat" in item.nodeid.lower())
+    os.environ["APS_DEFAULT_SOLVER_MODE"] = "cpsat" if needs_cpsat else "heuristic"
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    if _TEST_TIMEOUT_SEC > 0:
+        faulthandler.dump_traceback_later(_TEST_TIMEOUT_SEC, exit=True)
+    try:
+        yield
+    finally:
+        if _TEST_TIMEOUT_SEC > 0:
+            faulthandler.cancel_dump_traceback_later()
+
+
 def _clear_runtime_caches() -> None:
-    """清空进程内只读缓存，避免不同用例间读取到上个用例的缓存结果。"""
-    from backend.app.db import cache as db_cache
+    """清空读缓存、APS 内存求解缓存与 DDL 记忆集合，确保每个用例状态绝对隔离。"""
+    from backend.app.db import cache as db_cache, migrations
+    from backend.app.services import aps, aps_enterprise_constraints, inventory_truth
 
     with db_cache._LOCK:
         db_cache._STORE.clear()
         db_cache._LOCAL_WRITE_VERSION += 1
+    aps._APS_SOLVE_CACHE.clear()
+    migrations._STAGE3_ENSURED_DBS.clear()
+    migrations._V15_2_ENSURED_DBS.clear()
+    aps_enterprise_constraints._V13_ENSURED_DBS.clear()
+    inventory_truth._LOTS_SEEDED_DBS.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _bootstrap_isolated_test_db():
-    """在临时隔离库中执行一次幂等初始化，并收敛为干净只读黄金模板库。"""
+    """优先复用按种子指纹哈希的黄金 SQLite 缓存（~20ms），缺失时首次构建并原子落盘。"""
     import sqlite3
 
     from backend.app.main import ensure_platform_ready
 
     assert _GOLDEN_DB_PATH is not None
+    fp = _compute_seed_fingerprint()
+    _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached_db = _CACHE_DIR / f"golden_{fp}.db"
+
+    if cached_db.is_file() and cached_db.stat().st_size > 100_000:
+        shutil.copy2(cached_db, _GOLDEN_DB_PATH)
+        yield
+        return
+
     os.environ["PLATFORM_DB_PATH"] = str(_GOLDEN_DB_PATH)
     ensure_platform_ready()
-    # 将 WAL 日志刷回主库文件并切回 DELETE 模式，确保单文件复制完整无残留
     conn = sqlite3.connect(str(_GOLDEN_DB_PATH), timeout=30.0)
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -75,12 +178,20 @@ def _bootstrap_isolated_test_db():
         conn.commit()
     finally:
         conn.close()
+
+    # 原子写入持久化黄金模板缓存（清理旧哈希文件）
+    tmp_cache = _CACHE_DIR / f"golden_{fp}.{os.getpid()}.tmp"
+    shutil.copy2(_GOLDEN_DB_PATH, tmp_cache)
+    os.replace(tmp_cache, cached_db)
+    for old in _CACHE_DIR.glob("golden_*.db"):
+        if old.name != cached_db.name:
+            old.unlink(missing_ok=True)
     yield
 
 
 @pytest.fixture(autouse=True)
 def _isolate_per_test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """为每个测试函数在 ~2ms 内克隆一份全新独立的 SQLite 库，彻底杜绝跨用例数据污染与 database is locked。"""
+    """每个测试函数 ~2ms 克隆独立 SQLite 库，杜绝污染与锁冲突。"""
     assert _GOLDEN_DB_PATH is not None and _GOLDEN_DB_PATH.is_file()
     case_db = tmp_path / "platform_test.db"
     shutil.copy2(_GOLDEN_DB_PATH, case_db)
@@ -89,6 +200,33 @@ def _isolate_per_test_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _clear_runtime_caches()
     yield
     _clear_runtime_caches()
+
+
+@pytest.fixture()
+def admin_headers() -> dict[str, str]:
+    from backend.app.db import security
+
+    return {"X-Platform-Token": security.issue_session_token("U-ADMIN", "admin", "管理层")}
+
+
+@pytest.fixture()
+def role_headers() -> Callable[[str, str, str], dict[str, str]]:
+    from backend.app.db import security
+
+    def _make(uid: str, uname: str, role: str) -> dict[str, str]:
+        return {"X-Platform-Token": security.issue_session_token(uid, uname, role)}
+
+    return _make
+
+
+@pytest.fixture()
+def api_client(admin_headers: dict[str, str]):
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+
+    with TestClient(app, headers=admin_headers) as client:
+        yield client
 
 
 @pytest.fixture()

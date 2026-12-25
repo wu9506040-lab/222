@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -2445,7 +2446,12 @@ def get_aps_overview(
     shared_pol = planning_policy.get_shared_policy(conn)["policy"]
     allow_implicit_ot = bool(shared_pol.get("allow_implicit_baseline_overtime", False))
     grace_days = max(0, int(shared_pol.get("schedule_grace_days", 0) or 0))
-    eff_solver_mode = str(solver_mode or shared_pol.get("aps_solver_mode") or "cpsat").strip().lower()
+    eff_solver_mode = str(
+        solver_mode
+        or os.getenv("APS_DEFAULT_SOLVER_MODE")
+        or shared_pol.get("aps_solver_mode")
+        or "cpsat"
+    ).strip().lower()
     if eff_solver_mode not in ("cpsat", "heuristic"):
         eff_solver_mode = "cpsat"
     req_plan_id = plan_id

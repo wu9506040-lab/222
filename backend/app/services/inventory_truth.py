@@ -65,14 +65,27 @@ def _get_channel_min_ratio(conn: sqlite3.Connection, channel: str | None) -> flo
     return 0.5
 
 
+_LOTS_SEEDED_DBS: set[str] = set()
+
+
+def _truth_db_key(conn: Any) -> str:
+    import os
+
+    return os.environ.get("PLATFORM_DB_PATH") or os.environ.get("DATABASE_URL") or str(id(conn))
+
+
 def ensure_material_lots_seeded(conn: sqlite3.Connection, *, as_of: str | None = None) -> int:
-    """幂等初始化原料 FEFO 批次台账（含 QMS 隔离批次精确对齐）。"""
+    """幂等初始化原料 FEFO 批次台账（含 QMS 隔离批次精确对齐，按库路径记忆跳过重复 DDL）。"""
     from backend.app.services import aps_enterprise_constraints
 
+    db_key = _truth_db_key(conn)
+    if db_key in _LOTS_SEEDED_DBS:
+        return 0
     ensure_v15_stage3_schema(conn)
     aps_enterprise_constraints.ensure_v13_tables(conn)
     existing = int(conn.execute("SELECT COUNT(*) AS c FROM material_lots").fetchone()["c"])
     if existing > 0:
+        _LOTS_SEEDED_DBS.add(db_key)
         return 0
 
     base_dt = _as_of_date(conn, as_of)

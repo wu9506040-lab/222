@@ -374,8 +374,21 @@ def ensure_v15_stage1_schema(conn: Any) -> None:
             _LOG.warning("ensure_v15_stage1_schema skip %s.%s: %s", tbl, col, exc)
 
 
+_STAGE3_ENSURED_DBS: set[str] = set()
+_V15_2_ENSURED_DBS: set[str] = set()
+
+
+def _mig_db_key(conn: Any) -> str:
+    import os
+
+    return os.environ.get("PLATFORM_DB_PATH") or os.environ.get("DATABASE_URL") or str(id(conn))
+
+
 def ensure_v15_stage3_schema(conn: Any) -> None:
-    """v15.1 Stage 3 幂等建表与列补齐（event_calendar / material_lots / safety_stock_schedules 溯源列）。"""
+    """v15.1 Stage 3 幂等建表与列补齐（按库路径记忆，兼容测试克隆库）。"""
+    db_key = _mig_db_key(conn)
+    if db_key in _STAGE3_ENSURED_DBS:
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS event_calendar (
@@ -425,11 +438,15 @@ def ensure_v15_stage3_schema(conn: Any) -> None:
                     conn.execute(f"ALTER TABLE safety_stock_schedules ADD COLUMN {col} {col_def}")
                 except Exception as exc:
                     _LOG.warning("ensure_v15_stage3_schema skip safety_stock_schedules.%s: %s", col, exc)
+    _STAGE3_ENSURED_DBS.add(db_key)
     ensure_v15_2_industrial_schema(conn)
 
 
 def ensure_v15_2_industrial_schema(conn: Any) -> None:
     """v15.2 工业级升级幂等迁移：三层节拍联动 + DDMRP 三色带 + 绿区静默微调日志。"""
+    db_key = _mig_db_key(conn)
+    if db_key in _V15_2_ENSURED_DBS:
+        return
     # 1. processes: 工艺综合效率系数与更新时间
     proc_cols = _table_columns(conn, "processes")
     if proc_cols:
@@ -528,6 +545,7 @@ def ensure_v15_2_industrial_schema(conn: Any) -> None:
         )
     except Exception as exc:
         _LOG.warning("ensure_v15_2 create autonomy_green_digest skipped: %s", exc)
+    _V15_2_ENSURED_DBS.add(db_key)
 
 
 def _ensure_v3_phase3_schema(conn: Any) -> None:
@@ -914,12 +932,13 @@ def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
             "SELECT 1 FROM system_seed_flags WHERE flag_key = 'v32_unit_normalized_v1'"
         ).fetchone()
         if not unit_done:
-            conn.execute("UPDATE skus SET unit = '箱' WHERE unit IS NULL OR unit != '箱'")
+            conn.execute("UPDATE skus SET unit = '箱' WHERE unit IS NULL OR TRIM(unit) IN ('', '件')")
             conn.execute("UPDATE aps_constraints SET unit = '元/箱' WHERE unit = '元/件'")
             conn.execute("UPDATE review_todos SET title = REPLACE(title, ' 件', ' 箱'), ai_advice = REPLACE(ai_advice, ' 件', ' 箱')")
+            ts = now_iso()
             conn.execute(
-                "INSERT INTO system_seed_flags (flag_key, applied_at) VALUES ('v32_unit_normalized_v1', ?) ON CONFLICT(flag_key) DO NOTHING",
-                (now_iso(),),
+                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_unit_normalized_v1', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
+                (ts, ts),
             )
     except Exception as exc:
         _LOG.warning("_ensure_v32_ssot_and_kb_seeds unit normalize skipped: %s", exc)
@@ -964,9 +983,10 @@ def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
                     """,
                     (sid, ml, rate, eff),
                 )
+            ts = now_iso()
             conn.execute(
-                "INSERT INTO system_seed_flags (flag_key, applied_at) VALUES ('v32_sku_rates_seeded', ?) ON CONFLICT(flag_key) DO NOTHING",
-                (now_iso(),),
+                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_sku_rates_seeded', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
+                (ts, ts),
             )
     except Exception as exc:
         _LOG.warning("_ensure_v32_ssot_and_kb_seeds sku_line_rates skipped: %s", exc)

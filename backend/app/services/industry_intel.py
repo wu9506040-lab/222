@@ -1237,9 +1237,11 @@ def _ensure_tables_once(conn: Any) -> None:
     try:
         ensure_tables(conn)
         _ENSURED_INTEL_TABLES = True
-    except Exception:
+    except Exception as _exc:
         # Never crash read path if another writer holds SQLite lock
-        pass
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("ensure_tables skipped: %s", _exc)
 
 
 def get_feed(

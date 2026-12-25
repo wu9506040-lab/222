@@ -2000,7 +2000,27 @@ def get_inventory_health_v3(
     sku_info = {str(r["sku_id"]): dict(r) for r in sku_rows}
 
     stock_rows = conn.execute("SELECT * FROM warehouse_sku_stock ORDER BY sku_id, warehouse_code").fetchall()
-    active_schedules = active_safety_schedules(conn, as_of_day=range_start.isoformat())
+    _ensure_safety_schedule(conn)
+    _all_ss_rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM safety_stock_schedules ORDER BY id ASC"
+        ).fetchall()
+    ]
+    _range_start_str = range_start.isoformat()
+    active_schedules: dict[tuple[str, str], dict[str, Any]] = {
+        (str(r["sku_id"]), str(r["warehouse_code"])): r
+        for r in _all_ss_rows
+        if str(r.get("effective_from") or "") <= _range_start_str <= str(r.get("effective_to") or "")
+    }
+    sched_by_week_idx: dict[int, dict[tuple[str, str], dict[str, Any]]] = {}
+    for _wi in range(1, eff_weeks + 1):
+        _wday = (range_start + timedelta(days=(_wi - 1) * 7)).isoformat()
+        sched_by_week_idx[_wi] = {
+            (str(r["sku_id"]), str(r["warehouse_code"])): r
+            for r in _all_ss_rows
+            if str(r.get("effective_from") or "") <= _wday <= str(r.get("effective_to") or "")
+        }
     sku_params_map = {
         str(r["sku_id"]): dict(r)
         for r in conn.execute("SELECT * FROM sku_inventory_params").fetchall()
@@ -2488,7 +2508,7 @@ def get_inventory_health_v3(
             mps_budget = max(0.0, rem_dem_sum * 0.76 - known_inflow_after_w1)
             for w_idx in range(1, eff_weeks + 1):
                 wk_dt = range_start + timedelta(days=(w_idx - 1) * 7)
-                wk_sched = active_safety_schedules(conn, as_of_day=wk_dt.isoformat()).get((sid, target_wh["warehouse_code"]))
+                wk_sched = sched_by_week_idx.get(w_idx, {}).get((sid, target_wh["warehouse_code"]))
                 wk_ss_line = round(float(wk_sched["safety_stock_qty"]) if wk_sched else float(target_wh["base_safety_stock"]), 0)
                 w_dem = round(float(real_wk_dems[w_idx - 1] if len(real_wk_dems) >= w_idx else wk_dem), 0)
 
