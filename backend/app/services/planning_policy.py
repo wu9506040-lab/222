@@ -138,6 +138,13 @@ DEFAULT_POLICY: dict[str, Any] = {
     "role_mask_financial_for_scheduler": False,
     "ai_allow_draft_branch": True,
     "default_display_unit": "万箱",
+    # --- v15.2 工业级升级：DDMRP 三色安全带、动态拆批、绿区缓冲吸收与跨线同工艺拼单 ---
+    "ddmrp_red_zone_ratio": 0.55,
+    "ddmrp_green_cycle_days": 5.0,
+    "enable_dynamic_lot_split": True,
+    "min_split_qty_cases": 200,
+    "enable_green_buffer_absorption": True,
+    "enable_cross_line_campaign": True,
 }
 
 # 全站唯一行业默认预设：仅作为「一键帮填默认规则值」的快捷助手，所有字段仍写入同一份 planning_policies 单一权威存储
@@ -516,6 +523,7 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "aps_shelf_life_soft_penalty": (100, 50000),
         "work_days_per_week": (5, 7),
         "factor_backtest_window_weeks": (4, 26),
+        "min_split_qty_cases": (20, 2000),
     }
     float_bounds = {
         "default_safety_stock_days": (0.0, 60.0),
@@ -555,6 +563,8 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "factor_backtest_min_wape_gain_pct": (0.0, 10.0),
         "changeover_light_min": (0.0, 120.0),
         "cip_deep_clean_min": (0.0, 240.0),
+        "ddmrp_red_zone_ratio": (0.25, 0.85),
+        "ddmrp_green_cycle_days": (1.0, 21.0),
     }
     bool_keys = {
         "prefer_drp_transfer",
@@ -577,6 +587,9 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
         "allow_weekend_overtime",
         "role_mask_financial_for_scheduler",
         "ai_allow_draft_branch",
+        "enable_dynamic_lot_split",
+        "enable_green_buffer_absorption",
+        "enable_cross_line_campaign",
     }
 
     for k, v in norm_patch.items():

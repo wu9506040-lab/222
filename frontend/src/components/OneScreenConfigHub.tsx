@@ -88,6 +88,12 @@ const NODE_CN: Record<string, string> = {
   wo_schedule: '工单排程',
 };
 
+const SCOPE_CN: Record<string, string> = {
+  L1_platform: '平台红线',
+  L2_industry: '行业规则',
+  L3_tenant: '企业可调',
+};
+
 export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: (tab: string) => void }) {
   const { currentUser, pushToast, refreshAll } = useAppContext();
   const [data, setData] = useState<OneScreenConfigPayload | null>(null);
@@ -98,6 +104,7 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
   const [draftValues, setDraftValues] = useState<Record<string, string | number | boolean>>({});
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [ssRecomputing, setSsRecomputing] = useState(false);
   const [previewBranch, setPreviewBranch] = useState<PlanBranchDiffRecord | null>(null);
 
   // 事件日历编辑态
@@ -189,6 +196,23 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
       refreshAll();
     } catch (err) {
       pushToast('err', err instanceof Error ? err.message : '切换失败');
+    }
+  };
+
+  const handleRecomputeDdmrp = async () => {
+    setSsRecomputing(true);
+    try {
+      const res = await apiPost<{ summary?: { model_rows_computed?: number; shelf_capped_count?: number } }>(
+        '/safety-stock/recompute',
+        { factory: 'all', horizon_weeks: 8, via_branch: false, actor: currentUser.display_name },
+      );
+      const s = res.summary || {};
+      pushToast('ok', `已重算 DDMRP 红/黄/绿三色安全带：生成 ${s.model_rows_computed ?? 0} 条周计划（效期封顶 ${s.shelf_capped_count ?? 0} 条）`);
+      refreshAll();
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '重算 DDMRP 安全带失败');
+    } finally {
+      setSsRecomputing(false);
     }
   };
 
@@ -405,7 +429,15 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
           );
         })}
         {onOpenDeepTab && (
-          <div style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--line-soft)' }}>
+          <div style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid var(--line-soft)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ width: '100%' }}
+              onClick={() => onOpenDeepTab('lines')}
+            >
+              工艺与三层节拍管理 →
+            </button>
             <button
               type="button"
               className="btn btn-sm"
@@ -514,7 +546,7 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
                     <span>{card.quick_toggle.value ? '已启用' : '已关闭'}</span>
                   </label>
                 ) : (
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>{card.scope}</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>{SCOPE_CN[card.scope] || card.scope}</span>
                 )}
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => openCardDrawer(card)}>
                   精调 →
@@ -712,13 +744,27 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
             )}
 
             {selectedCard.fields.length > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 8 }}>
-                <button type="button" className="btn" disabled={saving} onClick={() => void handleSaveCard(true)}>
-                  试算分支影响
-                </button>
-                <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void handleSaveCard(false)}>
-                  {saving ? '保存中…' : '保存生效'}
-                </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 8, flexWrap: 'wrap' }}>
+                <div>
+                  {selectedCard.card_id === 'safety_stock_sl' && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={ssRecomputing}
+                      onClick={() => void handleRecomputeDdmrp()}
+                    >
+                      {ssRecomputing ? '重算中…' : '⚡ 立即重算 DDMRP 三色安全带'}
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn" disabled={saving} onClick={() => void handleSaveCard(true)}>
+                    试算分支影响
+                  </button>
+                  <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void handleSaveCard(false)}>
+                    {saving ? '保存中…' : '保存生效'}
+                  </button>
+                </div>
               </div>
             )}
           </div>

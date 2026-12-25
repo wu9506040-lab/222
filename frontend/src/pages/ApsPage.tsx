@@ -39,6 +39,8 @@ import {
   LANE_ROW_STRIDE,
   QUICK_HORIZONS,
   compareLineCode,
+  computeLiveRipple,
+  computeVisualSegments,
   formatLineDisplay,
   formatShiftClock,
   getJobTone,
@@ -53,6 +55,7 @@ import type {
   AiRecommendation,
   ApsOverviewV3,
   ImpactNotice,
+  LiveRippleResult,
   MesSyncResult,
   PeggingTraceData,
   PlacedBlock,
@@ -98,6 +101,13 @@ export default function ApsPage() {
   const [regenMode, setRegenMode] = useState<'keep_locked' | 'clear_manual' | 'sync_demand_full'>('keep_locked');
   const [optimizingSeq, setOptimizingSeq] = useState<boolean>(false);
   const [rippleMoIds, setRippleMoIds] = useState<Set<string>>(() => new Set());
+  const [smartBatchBusy, setSmartBatchBusy] = useState<boolean>(false);
+  const [smartBatchOpen, setSmartBatchOpen] = useState<boolean>(false);
+  const [autonomyZones, setAutonomyZones] = useState<{
+    green: { today_count: number; headline: string };
+    yellow: { pending_count: number };
+    red: { alert_count: number };
+  } | null>(null);
 
   const [data, setData] = useState<ApsOverviewV3 | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -115,19 +125,20 @@ export default function ApsPage() {
   const draggingMoRef = useRef<string | null>(null);
   const dragGrabOffsetPxRef = useRef<number>(0);
   const dragJobDurationHRef = useRef<number>(4);
-  const [dragSnapStep, setDragSnapStep] = useState<'free' | '30m' | '1h' | 'snap_prev'>('free');
-  const [dragPreview, setDragPreview] = useState<{
-    lineCode: string;
-    leftPct: number;
-    widthPct: number;
-    date: string;
-    dayIdx: number;
-    startHour: number;
-    clockStart: string;
-    clockEnd: string;
-    gapHours: number | null;
-    isForbidden: boolean;
+  const pointerDragRef = useRef<{
+    moId: string;
+    job: ApsJob;
+    originLine: string;
+    startX: number;
+    startY: number;
+    grabOffsetPx: number;
+    started: boolean;
   } | null>(null);
+  const suppressClickMoRef = useRef<string | null>(null);
+  const rafMoveRef = useRef<number | null>(null);
+  const liveRippleRef = useRef<LiveRippleResult | null>(null);
+  const [liveRipple, setLiveRipple] = useState<LiveRippleResult | null>(null);
+  const [dragSnapStep, setDragSnapStep] = useState<'free' | '30m' | '1h' | 'snap_prev'>('free');
 
   const [selectedMoId, setSelectedMoId] = useState<string | null>(null);
   const [woTab, setWoTab] = useState<'overview' | 'material' | 'process' | 'adjust'>('overview');
@@ -2215,66 +2226,131 @@ export default function ApsPage() {
   const freezePct = (freezeDays / horizonDays) * 100;
   const overloadedDays = plan?.overloaded_days_count ?? 0;
 
-  function computeContinuousDrop(
-    clientX: number,
-    rect: DOMRect,
-    lineCode: string,
-    hpd: number,
-    totalAxisH: number,
-    trackJobs: ApsJob[],
-    activeMoId: string | null,
-  ) {
-    const safeHpd = Math.max(8, hpd || 12);
-    const safeTotalH = Math.max(safeHpd, totalAxisH || horizonDays * safeHpd);
-    const rawLeftPx = clientX - rect.left - dragGrabOffsetPxRef.current;
-    const relX = rect.width > 0 ? Math.max(0, Math.min(0.999, rawLeftPx / rect.width)) : 0;
-    let axisHour = relX * safeTotalH;
-
-    const otherEnds = trackJobs
-      .filter((j) => j.mo_id !== activeMoId && j.axis_end_hour !== null && j.axis_end_hour !== undefined)
-      .map((j) => Number(j.axis_end_hour))
-      .sort((a, b) => a - b);
-
-    if (dragSnapStep === 'snap_prev') {
-      const prevEnd = [...otherEnds].reverse().find((eh) => eh <= axisHour + 0.5);
-      if (prevEnd !== undefined) {
-        axisHour = prevEnd;
-      } else {
-        const dIdx0 = Math.min(dayLabels.length - 1, Math.max(0, Math.floor(axisHour / safeHpd)));
-        axisHour = dIdx0 * safeHpd;
-      }
-    }
-
-    const dayIdx = Math.min(dayLabels.length - 1, Math.max(0, Math.floor(axisHour / safeHpd)));
-    const rawHourInDay = Math.max(0, axisHour - dayIdx * safeHpd);
-    const stepH = dragSnapStep === '1h' ? 1.0 : dragSnapStep === '30m' ? 0.5 : 0.25;
-    const snappedHour = Math.min(
-      Math.max(0, safeHpd - 0.25),
-      Math.max(0, Math.round(rawHourInDay / stepH) * stepH),
-    );
-    const snappedAxisH = dayIdx * safeHpd + snappedHour;
-    const prevEndBefore = [...otherEnds].reverse().find((eh) => eh <= snappedAxisH + 0.01);
-    const gapHours =
-      prevEndBefore !== undefined && snappedAxisH - prevEndBefore >= 0.05 && snappedAxisH - prevEndBefore <= safeHpd
-        ? Number((snappedAxisH - prevEndBefore).toFixed(2))
-        : null;
-    const d = dayLabels[dayIdx];
-    const isForbidden = dayIdx < freezeDays && (freezeMode === 'fixed_days' || (freezeMode === 'hybrid' && !allowFreezeGapInsert));
-    const durH = Math.max(1, dragJobDurationHRef.current || 4);
-    const leftPct = Math.max(0, Math.min(99, (snappedAxisH / safeTotalH) * 100));
-    const widthPct = Math.max(2.2, Math.min(100 - leftPct, (durH / safeTotalH) * 100));
-    return {
-      lineCode,
-      leftPct,
-      widthPct,
-      date: d?.date || '',
-      dayIdx,
-      startHour: Number(snappedHour.toFixed(2)),
-      clockStart: formatShiftClock(snappedHour),
-      clockEnd: formatShiftClock(Math.min(safeHpd, snappedHour + durH)),
-      gapHours,
-      isForbidden,
+  function startPointerJobDrag(e: React.PointerEvent<HTMLDivElement>, job: ApsJob, frozen: boolean) {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    const barRect = e.currentTarget.getBoundingClientRect();
+    const grabOffsetPx = Math.max(0, Math.min(barRect.width, e.clientX - barRect.left));
+    pointerDragRef.current = {
+      moId: job.mo_id,
+      job,
+      originLine: job.line_code,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabOffsetPx,
+      started: false,
     };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      if (rafMoveRef.current !== null) {
+        cancelAnimationFrame(rafMoveRef.current);
+        rafMoveRef.current = null;
+      }
+    };
+    const onMove = (ev: PointerEvent) => {
+      const pd = pointerDragRef.current;
+      if (!pd) return;
+      const dist = Math.hypot(ev.clientX - pd.startX, ev.clientY - pd.startY);
+      if (!pd.started) {
+        if (dist < 5) return;
+        if (frozen) {
+          pointerDragRef.current = null;
+          cleanup();
+          pushToast('warn', `🔒 ${job.mo_id} 位于前 ${freezeDays} 天冻结区，禁止拖拽`);
+          return;
+        }
+        if (!canEditGantt) {
+          pointerDragRef.current = null;
+          cleanup();
+          pushToast('info', '🔒 正式排产已开启防误触保护：请点击顶栏「进入沙箱调产」自由拖拽（改乱可一键放弃）');
+          return;
+        }
+        pd.started = true;
+        draggingMoRef.current = pd.moId;
+        dragGrabOffsetPxRef.current = pd.grabOffsetPx;
+        dragJobDurationHRef.current = Math.max(0.75, pd.job.duration_hours || pd.job.plan_hours || 4);
+        setDraggingMoId(pd.moId);
+      }
+      const cx = ev.clientX;
+      const cy = ev.clientY;
+      if (rafMoveRef.current !== null) return;
+      rafMoveRef.current = requestAnimationFrame(() => {
+        rafMoveRef.current = null;
+        const active = pointerDragRef.current;
+        if (!active || !active.started) return;
+        const els = document.elementsFromPoint(cx, cy);
+        const trackEl = els.find((el) => el instanceof HTMLElement && el.dataset.trackLine) as HTMLElement | undefined;
+        if (!trackEl) return;
+        const targetLine = trackEl.dataset.trackLine || '';
+        const rect = trackEl.getBoundingClientRect();
+        if (!targetLine || rect.width <= 0) return;
+        const trackJobs = visibleJobs.filter(
+          (j) => j.line_code === targetLine && j.axis_start_hour !== null && j.status !== '缺料待排' && j.status !== '排不下',
+        );
+        const trackHpd = trackJobs[0]?.axis_hours_per_day || 12;
+        const trackTotalH = horizonDays * trackHpd;
+        const trackMaints = maintBlocks.filter((m) => m.line_code === targetLine);
+        const rawLeftPx = cx - rect.left - active.grabOffsetPx;
+        const relX = Math.max(0, Math.min(0.999, rawLeftPx / rect.width));
+        const res = computeLiveRipple({
+          draggedJob: active.job,
+          targetLineCode: targetLine,
+          rawAxisHour: relX * trackTotalH,
+          lineJobs: trackJobs,
+          maintBlocks: trackMaints,
+          dayLabels,
+          hoursPerDay: trackHpd,
+          totalAxisH: trackTotalH,
+          freezeDays,
+          freezeMode,
+          allowFreezeGapInsert,
+          dragSnapStep,
+          changeoverMode,
+        });
+        liveRippleRef.current = res;
+        setLiveRipple((cur) =>
+          cur &&
+          cur.lineCode === res.lineCode &&
+          cur.date === res.date &&
+          cur.startHour === res.startHour &&
+          cur.rippleCount === res.rippleCount &&
+          cur.isForbidden === res.isForbidden
+            ? cur
+            : res,
+        );
+      });
+    };
+    const finishDrag = (commit: boolean) => {
+      const pd = pointerDragRef.current;
+      const lr = liveRippleRef.current;
+      pointerDragRef.current = null;
+      draggingMoRef.current = null;
+      dragGrabOffsetPxRef.current = 0;
+      liveRippleRef.current = null;
+      setDraggingMoId(null);
+      setLiveRipple(null);
+      cleanup();
+      if (pd?.started) {
+        suppressClickMoRef.current = pd.moId;
+        window.setTimeout(() => {
+          if (suppressClickMoRef.current === pd.moId) suppressClickMoRef.current = null;
+        }, 120);
+        if (commit && lr && lr.date) {
+          if (lr.isForbidden) {
+            pushToast('warn', `🔒 ${lr.forbiddenReason || '冻结区禁落，已自动回弹'}`);
+          } else {
+            void handleDragMove(pd.moId, lr.lineCode, lr.date, lr.dayIdx, lr.startHour);
+          }
+        }
+      }
+    };
+    const onUp = () => finishDrag(true);
+    const onCancel = () => finishDrag(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
   }
 
   function renderTrackBlocks(
@@ -2283,46 +2359,15 @@ export default function ApsPage() {
     trackHeight: number,
     hpd = 12,
     totalAxisH = horizonDays * 12,
-    trackJobs: ApsJob[] = [],
+    _trackJobs: ApsJob[] = [],
+    lineMaints: TimelineBlock[] = [],
   ) {
-    const activePreview = dragPreview && dragPreview.lineCode === lineCode ? dragPreview : null;
+    const activePreview = liveRipple && liveRipple.lineCode === lineCode ? liveRipple : null;
     return (
       <div
         className={`v3-gantt-track ${draggingMoId ? 'is-drag-active' : ''}`}
         data-track-line={lineCode}
         style={{ height: `${trackHeight}px` }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          const rect = e.currentTarget.getBoundingClientRect();
-          const moId = draggingMoRef.current || draggingMoId;
-          const prev = computeContinuousDrop(e.clientX, rect, lineCode, hpd, totalAxisH, trackJobs, moId);
-          if (!prev.date) return;
-          e.dataTransfer.dropEffect = prev.isForbidden ? 'none' : 'move';
-          setDragPreview((cur) =>
-            cur &&
-            cur.lineCode === prev.lineCode &&
-            cur.date === prev.date &&
-            cur.startHour === prev.startHour
-              ? cur
-              : prev,
-          );
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setDragPreview((cur) => (cur?.lineCode === lineCode ? null : cur));
-          }
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const moId = e.dataTransfer.getData('text/plain') || draggingMoRef.current || draggingMoId;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const drop = computeContinuousDrop(e.clientX, rect, lineCode, hpd, totalAxisH, trackJobs, moId);
-          draggingMoRef.current = null;
-          dragGrabOffsetPxRef.current = 0;
-          setDraggingMoId(null);
-          setDragPreview(null);
-          if (moId && drop.date) void handleDragMove(moId, lineCode, drop.date, drop.dayIdx, drop.startHour);
-        }}
       >
         <div className="v3-track-freeze-bg" style={{ width: `${freezePct}%` }} />
         <div className="v3-track-freeze-line" style={{ left: `${freezePct}%` }} />
@@ -2342,7 +2387,20 @@ export default function ApsPage() {
           })}
         </div>
 
-        {/* v14.9 连续时间轴实时落点虚影与空档提示 */}
+        {/* v15.2 弹性换线/CIP 前缀实时指示 + 连续时间轴实时落点虚影与推挤计数 */}
+        {activePreview && activePreview.elasticCip.widthPct > 0 && !activePreview.isForbidden && (
+          <div
+            className={`v152-elastic-cip is-${activePreview.elasticCip.kind}`}
+            data-gantt-elastic-cip="1"
+            style={{
+              left: `${activePreview.elasticCip.leftPct}%`,
+              width: `${activePreview.elasticCip.widthPct}%`,
+            }}
+            title={activePreview.elasticCip.label}
+          >
+            {activePreview.elasticCip.kind === 'cip' ? 'CIP' : '换'}
+          </div>
+        )}
         {activePreview && (
           <div
             className={`v149-drop-preview ${activePreview.isForbidden ? 'is-forbidden' : ''}`}
@@ -2354,9 +2412,11 @@ export default function ApsPage() {
           >
             <span className="v149-drop-badge tnum">
               {activePreview.isForbidden
-                ? `🔒 冻结区禁落 (${activePreview.date.slice(5)})`
-                : `${activePreview.date.slice(5)} ${activePreview.clockStart}→${activePreview.clockEnd}${
-                    activePreview.gapHours !== null ? ` · 距前单空档 +${activePreview.gapHours}h` : ''
+                ? `🔒 ${activePreview.forbiddenReason || `冻结区禁落 (${activePreview.date.slice(5)})`}`
+                : `${activePreview.date.slice(5)} ${activePreview.clockStart}→${activePreview.clockEnd} · ${activePreview.elasticCip.label}${
+                    activePreview.rippleCount > 0 ? ` · 推挤 ${activePreview.rippleCount} 单` : ''
+                  }${
+                    activePreview.gapHours !== null ? ` · 空档 +${activePreview.gapHours}h` : ''
                   }`}
             </span>
           </div>
@@ -2557,6 +2617,20 @@ export default function ApsPage() {
                   ? '沙箱/编辑已解锁 · 支持直接拖拽改日/换线 · 点击打开详情与分批微调'
                   : '🔒 正式发布防误触只读态 · 点顶栏「进入沙箱调产」即可拖拽改日/跨线 · 点击查看工单详情',
             };
+            const rippled = activePreview ? activePreview.rippledJobs[job.mo_id] : undefined;
+            const effLeftPct = rippled ? rippled.leftPct : blk.leftPct;
+            const effWidthPct = rippled ? rippled.widthPct : blk.widthPct;
+            const visualSegs = rippled
+              ? rippled.segments
+              : computeVisualSegments(
+                  Number(job.axis_start_hour ?? 0),
+                  Math.max(0.75, Number(job.duration_hours || job.plan_hours || 4)),
+                  dayLabels,
+                  hpd,
+                  lineMaints,
+                  totalAxisH,
+                );
+            const isSplitBar = visualSegs.length > 1;
             return (
               <RichHoverCard
                 key={blk.key}
@@ -2568,58 +2642,61 @@ export default function ApsPage() {
                 <div
                   role="button"
                   tabIndex={0}
-                  draggable={!frozen}
                   data-mo-id={job.mo_id}
                   data-sku-id={job.sku_id}
                   data-line-code={job.line_code}
                   data-frozen={frozen ? '1' : '0'}
                   data-freeze-broken={job.freeze_broken_by_downtime ? '1' : '0'}
                   data-editable={canEditGantt && !frozen ? '1' : '0'}
-                  className={`v3-gantt-job is-${tone} ${isNarrow ? 'is-narrow' : ''} ${isUltraNarrow ? 'is-ultra-narrow' : ''} ${!canEditGantt && !frozen ? 'is-readonly' : ''} ${rippleMoIds.has(job.mo_id) ? 'is-ripple' : ''} ${isSel ? 'is-selected' : ''} ${highlightMoId === job.mo_id ? 'v3-deep-highlight' : ''} ${draggingMoId === job.mo_id ? 'is-dragging' : ''}`}
+                  data-split-segments={isSplitBar ? String(visualSegs.length) : '1'}
+                  className={`v3-gantt-job is-${tone} ${isNarrow ? 'is-narrow' : ''} ${isUltraNarrow ? 'is-ultra-narrow' : ''} ${!canEditGantt && !frozen ? 'is-readonly' : ''} ${rippleMoIds.has(job.mo_id) ? 'is-ripple' : ''} ${rippled ? 'is-live-rippled' : ''} ${isSplitBar ? 'is-split-bar' : ''} ${isSel ? 'is-selected' : ''} ${highlightMoId === job.mo_id ? 'v3-deep-highlight' : ''} ${draggingMoId === job.mo_id ? 'is-dragging' : ''}`}
                   style={{
-                    left: `${blk.leftPct}%`,
-                    width: `${blk.widthPct}%`,
+                    left: `${effLeftPct}%`,
+                    width: `${effWidthPct}%`,
                     top: `${topPx}px`,
                     height: `${LANE_ITEM_H}px`,
                   }}
-                  onDragStart={(e) => {
-                    if (frozen) {
-                      e.preventDefault();
-                      pushToast('warn', `🔒 ${job.mo_id} 位于前 ${freezeDays} 天冻结区，禁止拖拽`);
-                      return;
-                    }
-                    if (!canEditGantt) {
-                      e.preventDefault();
-                      pushToast('info', '🔒 正式排产已开启防误触保护：请点击顶栏「进入沙箱调产」自由拖拽（改乱可一键放弃）');
-                      return;
-                    }
-                    const barRect = e.currentTarget.getBoundingClientRect();
-                    dragGrabOffsetPxRef.current = Math.max(0, Math.min(barRect.width, e.clientX - barRect.left));
-                    dragJobDurationHRef.current = Math.max(0.5, job.duration_hours || job.plan_hours || 4);
-                    e.dataTransfer.setData('text/plain', job.mo_id);
-                    e.dataTransfer.effectAllowed = 'move';
-                    draggingMoRef.current = job.mo_id;
-                    requestAnimationFrame(() => {
-                      if (draggingMoRef.current === job.mo_id) {
-                        setDraggingMoId(job.mo_id);
-                      }
-                    });
-                  }}
-                  onDragEnd={() => {
-                    draggingMoRef.current = null;
-                    dragGrabOffsetPxRef.current = 0;
-                    setDraggingMoId(null);
-                    setDragPreview(null);
-                  }}
+                  onPointerDown={(e) => startPointerJobDrag(e, job, frozen)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       handleSelectJob(job);
                     }
                   }}
-                  onClick={() => handleSelectJob(job)}
+                  onClick={() => {
+                    if (suppressClickMoRef.current === job.mo_id) {
+                      suppressClickMoRef.current = null;
+                      return;
+                    }
+                    handleSelectJob(job);
+                  }}
                 >
+                  {isSplitBar && (
+                    <>
+                      <span className="v152-split-bridge" style={{ left: 0, right: 0 }} aria-hidden="true" />
+                      {visualSegs.map((seg, si) => {
+                        const relLeft = ((seg.leftPct - effLeftPct) / Math.max(0.5, effWidthPct)) * 100;
+                        const relW = (seg.widthPct / Math.max(0.5, effWidthPct)) * 100;
+                        return (
+                          <span
+                            key={`seg-${si}`}
+                            className="v152-split-seg"
+                            aria-hidden="true"
+                            style={{
+                              left: `${Math.max(0, Math.min(99, relLeft))}%`,
+                              width: `${Math.max(2, Math.min(100 - Math.max(0, relLeft), relW))}%`,
+                            }}
+                          />
+                        );
+                      })}
+                    </>
+                  )}
                   <i className={`v3-tl-dot is-${tlStatus}`} aria-label={`状态灯:${tlStatus}`} />
+                  {rippled && (
+                    <span className="v152-ripple-delta tnum" title={`实时推挤预览：松手后预计顺延 +${rippled.deltaHours}h`}>
+                      +{rippled.deltaHours}h
+                    </span>
+                  )}
                   {tone === 'locked' && <LockIcon size={10} />}
                   {tone === 'sim' && <span className="v3-sim-badge">沙箱</span>}
                   {(() => {
@@ -2719,6 +2796,45 @@ export default function ApsPage() {
         })}
       </div>
     );
+  }
+
+  useEffect(() => {
+    let active = true;
+    apiGet<{
+      green: { today_count: number; headline: string };
+      yellow: { pending_count: number };
+      red: { alert_count: number };
+    }>('/autonomy/zone-summary', { factory })
+      .then((res) => {
+        if (active) setAutonomyZones(res);
+      })
+      .catch(() => {
+        if (active) setAutonomyZones(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [factory, refreshTick]);
+
+  async function handleApplySmartBatching() {
+    setSmartBatchBusy(true);
+    try {
+      const res = await apiPost<{ message: string; overview?: ApsOverviewV3 }>('/aps/smart-batching/apply', {
+        factory,
+        horizon_days: horizonDaysState,
+        apply_absorptions: true,
+        apply_splits: true,
+        apply_campaigns: true,
+        actor: currentUser.display_name,
+      });
+      if (res.overview) setData(res.overview);
+      refreshAll();
+      pushToast('ok', res.message || '已完成智能拆批、绿区吸收与跨线同工艺拼单');
+    } catch (e: unknown) {
+      pushToast('err', `智能拆批执行失败：${e instanceof Error ? e.message : '未知错误'}`);
+    } finally {
+      setSmartBatchBusy(false);
+    }
   }
 
   const wb = effectiveData?.kpi_whitebox;
@@ -3113,6 +3229,65 @@ export default function ApsPage() {
       {!ganttFocusMode && (
       <>
       <ActiveFeaturesStrip domain="aps_constraint" onUpdated={() => void loadOverview()} />
+      {(() => {
+        const sb = effectiveData?.smart_batching_summary;
+        const sbCounts = sb?.counts;
+        const hasSb = Boolean(sbCounts && (sbCounts.absorbed_count > 0 || sbCounts.split_count > 0 || sbCounts.campaign_count > 0));
+        if (!hasSb && !autonomyZones) return null;
+        return (
+          <div className="v152-smart-batch-strip" data-testid="v152-smart-batch-strip">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              {hasSb && sbCounts && (
+                <>
+                  <strong>智能合批与拆批建议</strong>
+                  <span className="pill pill-ok tnum">🟢 绿区可吸收 {sbCounts.absorbed_count} 笔（{fmtNum(sbCounts.absorbed_qty_total, 0)} {_uom}）</span>
+                  <span className="pill pill-info tnum">✂️ 产线上限拆批 {sbCounts.split_count} 单</span>
+                  <span className="pill pill-warn tnum">🔗 跨线同工艺拼单 {sbCounts.campaign_count} 组（省 {fmtNum(sbCounts.saved_setup_hours, 1)}h）</span>
+                </>
+              )}
+              {autonomyZones && (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-soft"
+                  style={{ borderColor: '#cbd5e1', color: '#0f172a' }}
+                  onClick={() => navigate('/decisions')}
+                  title={autonomyZones.green.headline}
+                >
+                  分级自治：🟢 静默 {autonomyZones.green.today_count} · 🟡 待批 {autonomyZones.yellow.pending_count} · 🔴 预警 {autonomyZones.red.alert_count} →
+                </button>
+              )}
+            </div>
+            {hasSb && sb && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button type="button" className="btn btn-xs" onClick={() => setSmartBatchOpen((v) => !v)}>
+                  {smartBatchOpen ? '收起明细 ▲' : '查看明细 ▼'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  disabled={smartBatchBusy}
+                  onClick={() => void ensureEditableAndRun('智能拆批与同工艺拼单', () => void handleApplySmartBatching())}
+                >
+                  {smartBatchBusy ? '执行中…' : '⚡ 执行智能拆批与同工艺拼单'}
+                </button>
+              </div>
+            )}
+            {smartBatchOpen && sb && (
+              <div style={{ width: '100%', paddingTop: 6, borderTop: '1px dashed #bae6fd', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5 }}>
+                {sb.buffer_absorptions.slice(0, 5).map((a) => (
+                  <div key={`ab-${a.mo_id}`}>🟢 <strong>{a.mo_id}</strong> {a.sku_name}：{a.original_qty} → {a.scheduled_qty} {_uom}（吸收 {a.absorbed_qty} {_uom}）· {a.reason}</div>
+                ))}
+                {sb.lot_splits.slice(0, 5).map((sp) => (
+                  <div key={`sp-${sp.mo_id}`}>✂️ <strong>{sp.mo_id}</strong> {sp.sku_name}：{sp.primary_qty} + {sp.split_qty} {_uom} · {sp.reason}</div>
+                ))}
+                {sb.cross_line_campaigns.slice(0, 5).map((c) => (
+                  <div key={`cmp-${c.campaign_id}`}>🔗 {c.summary}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
       <ApsKpiCards
         plan={plan}
         wb={wb}
@@ -3311,7 +3486,7 @@ export default function ApsPage() {
         </div>
 
         <div
-          className={`v3-gantt-wrap zoom-${ganttZoom} ${horizonDays > 21 ? 'is-wide-horizon' : ''} ${draggingMoId ? 'is-dragging-active' : ''}`}
+          className={`v3-gantt-wrap zoom-${ganttZoom} ${horizonDays > 21 ? 'is-wide-horizon' : ''} ${draggingMoId ? 'is-dragging-active is-pointer-dragging' : ''}`}
           data-gantt-zoom-level={ganttZoom}
           style={{ '--gantt-canvas-w': ganttZoom === 'hour' ? `${Math.max(1200, horizonDays * 210)}px` : ganttZoom === 'shift' ? `${Math.max(1080, horizonDays * 130)}px` : '100%' } as CSSProperties}
         >
@@ -3518,7 +3693,7 @@ export default function ApsPage() {
                       })}
                     </div>
 
-                    {renderTrackBlocks(layout.blocks, line.line_code, layout.trackHeight, hpd, totalAxisH, lineJobs)}
+                    {renderTrackBlocks(layout.blocks, line.line_code, layout.trackHeight, hpd, totalAxisH, lineJobs, lineMaints)}
                   </div>
                 </div>
 
@@ -3563,7 +3738,7 @@ export default function ApsPage() {
                             </small>
                           </div>
                           <div className="v3-gantt-track-col">
-                            {renderTrackBlocks(skuLayout.blocks, line.line_code, skuLayout.trackHeight, hpd, totalAxisH, lineJobs)}
+                            {renderTrackBlocks(skuLayout.blocks, line.line_code, skuLayout.trackHeight, hpd, totalAxisH, lineJobs, lineMaints)}
                             {skuJobs.length > 0 && (
                               <div className="v3-sku-continuity-bar" data-sku-continuity="1">
                                 {skuJobs.slice(0, 3).map((sj) => {
@@ -3613,7 +3788,7 @@ export default function ApsPage() {
                         <small>└ 该产线当前暂无工单，可将其他产线工单直接拖拽至此分流</small>
                       </div>
                       <div className="v3-gantt-track-col">
-                        {renderTrackBlocks([], line.line_code, 38, hpd, totalAxisH, lineJobs)}
+                        {renderTrackBlocks([], line.line_code, 38, hpd, totalAxisH, lineJobs, lineMaints)}
                       </div>
                     </div>
                   )

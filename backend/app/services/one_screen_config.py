@@ -98,6 +98,25 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
 
     eff_c = feature_registry.get_effective_constraints(conn)
 
+    cadence_cn = {"daily": "每日", "weekdays": "仅工作日", "weekly": "每周", "interval_hours": "按小时间隔"}
+    autonomy_mode_cn = {
+        "strict": "严格逐项确认",
+        "branch_confirm": "L1 分支待确认",
+        "timeout_auto_merge": "L1.5 超时自动合并",
+        "exception_auto": "L2 例外自动合并",
+        "high_auto": "L3 高度自治",
+    }
+    rev_cap_cn = {"overtime": "加班", "subcontract": "外协", "transfer": "调拨", "delay": "延期"}
+    rev_cap_summary = " → ".join(
+        rev_cap_cn.get(tok.strip(), tok.strip())
+        for tok in str(pol.get("reverse_cap_options_order") or "overtime,subcontract,transfer,delay").split(",")
+        if tok.strip()
+    )
+    sched_cadence = str(sched.get("cadence") or "daily")
+    auto_mode = str(apol.get("autonomy_mode") or "branch_confirm")
+    clock_mode = str(apol.get("auto_merge_clock_mode") or "work_hours_only")
+    risk_ceiling = str(apol.get("auto_merge_risk_ceiling") or "low_only")
+
     domains: list[dict[str, Any]] = [
         {
             "domain_id": "autonomy_schedule",
@@ -108,7 +127,7 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                 {
                     "card_id": "auto_run_schedule",
                     "title": "自动运行时间与频次",
-                    "summary": f"{'已启用' if sched.get('is_enabled') else '已暂停'} · 每日 {sched.get('run_time', '06:30')} · {sched.get('frequency', 'daily')}",
+                    "summary": f"{'已启用' if sched.get('is_enabled') else '已暂停'} · {cadence_cn.get(sched_cadence, sched_cadence)} {sched.get('run_time', '06:30')}",
                     "scope": "L3_tenant",
                     "badge": "常用",
                     "quick_toggle": {"key": "is_enabled", "target": "schedule", "value": bool(sched.get("is_enabled", True))},
@@ -117,66 +136,87 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                         _field("is_enabled", "启用自动滚动计划", bool(sched.get("is_enabled", True)), "bool", target="schedule"),
                         _field("run_time", "每日自动运行时间", str(sched.get("run_time") or "06:30"), "text", target="schedule", help_text="格式 HH:MM"),
                         _field(
-                            "frequency", "运行频次", str(sched.get("frequency") or "daily"), "select", target="schedule",
-                            options=[{"value": "daily", "label": "每日"}, {"value": "weekdays", "label": "工作日"}, {"value": "weekly", "label": "每周"}],
+                            "cadence", "运行频次", sched_cadence, "select", target="schedule",
+                            options=[
+                                {"value": "daily", "label": "每日"},
+                                {"value": "weekdays", "label": "仅工作日"},
+                                {"value": "weekly", "label": "每周"},
+                                {"value": "interval_hours", "label": "按小时间隔"},
+                            ],
                         ),
                     ],
                 },
                 {
                     "card_id": "notify_quiet_hours",
                     "title": "通知窗口与免打扰",
-                    "summary": f"推送 {sched.get('notify_start', '08:00')}–{sched.get('notify_end', '20:00')} · 合并前预警 {sched.get('warn_before_merge_min', 60)}m",
+                    "summary": f"每日通知 {sched.get('notify_time', '08:30')} · 免打扰 {sched.get('quiet_hours_start', '22:00')}–{sched.get('quiet_hours_end', '08:00')} · 合并前提醒 {sched.get('remind_before_auto_merge_minutes', 30)}m",
                     "scope": "L3_tenant",
                     "badge": "常用",
                     "applies_to_nodes": [],
                     "fields": [
-                        _field("notify_start", "通知开始时间", str(sched.get("notify_start") or "08:00"), "text", target="schedule"),
-                        _field("notify_end", "通知结束时间", str(sched.get("notify_end") or "20:00"), "text", target="schedule"),
-                        _field("warn_before_merge_min", "超时合并前预警", int(sched.get("warn_before_merge_min") or 60), "int", unit="分钟", visibility="advanced", target="schedule", min_v=10, max_v=480),
+                        _field("notify_time", "每日汇总通知时间", str(sched.get("notify_time") or "08:30"), "text", target="schedule", help_text="格式 HH:MM"),
+                        _field("quiet_hours_start", "免打扰开始时间", str(sched.get("quiet_hours_start") or "22:00"), "text", target="schedule"),
+                        _field("quiet_hours_end", "免打扰结束时间", str(sched.get("quiet_hours_end") or "08:00"), "text", target="schedule"),
+                        _field("remind_before_auto_merge_minutes", "超时合并前提醒", int(sched.get("remind_before_auto_merge_minutes") or 30), "int", unit="分钟", visibility="advanced", target="schedule", min_v=5, max_v=480),
                     ],
                 },
                 {
                     "card_id": "timeout_auto_merge",
                     "title": "超时自动合并宽限期",
-                    "summary": f"宽限 {sched.get('timeout_merge_hours', 24)}h · {'仅工作时间计时' if sched.get('work_hours_only', 1) else '自然小时计时'}",
+                    "summary": f"宽限 {apol.get('auto_merge_delay_minutes', 120)} 分钟 · {'仅工作时段计时' if clock_mode == 'work_hours_only' else '自然小时计时'}",
                     "scope": "L3_tenant",
                     "badge": "常用",
                     "applies_to_nodes": ["demand_week", "wo_schedule"],
                     "fields": [
-                        _field("timeout_auto_merge", "允许低风险超时自动合并", bool(sched.get("timeout_auto_merge", 0)), "bool", target="schedule"),
-                        _field("timeout_merge_hours", "超时宽限时长", float(sched.get("timeout_merge_hours") or 24), "number", unit="小时", target="schedule", min_v=1, max_v=168),
-                        _field("work_hours_only", "仅工作时段累计计时", bool(sched.get("work_hours_only", 1)), "bool", visibility="advanced", target="schedule"),
+                        _field("auto_merge_delay_minutes", "超时宽限时长", int(apol.get("auto_merge_delay_minutes") or 120), "int", unit="分钟", target="autonomy", min_v=10, max_v=10080),
+                        _field(
+                            "auto_merge_clock_mode", "计时方式", clock_mode, "select", target="autonomy",
+                            options=[
+                                {"value": "work_hours_only", "label": "仅工作时段累计计时"},
+                                {"value": "calendar_hours", "label": "自然小时连续计时"},
+                            ],
+                        ),
+                        _field("auto_merge_work_start", "工作时段开始", str(apol.get("auto_merge_work_start") or "08:30"), "text", visibility="advanced", target="autonomy"),
+                        _field("auto_merge_work_end", "工作时段结束", str(apol.get("auto_merge_work_end") or "18:00"), "text", visibility="advanced", target="autonomy"),
                     ],
                 },
                 {
                     "card_id": "autonomy_mode_breaker",
                     "title": "自治等级与单日熔断",
-                    "summary": f"当前模式 {apol.get('mode', 'branch_confirm')} · 日上限 {apol.get('daily_auto_merge_limit', 10)} 笔",
+                    "summary": f"当前模式：{autonomy_mode_cn.get(auto_mode, auto_mode)} · 日上限 {apol.get('max_auto_merges_per_day', 3)} 笔",
                     "scope": "L1_platform",
                     "badge": "安全红线",
                     "applies_to_nodes": ["net_gap", "wo_schedule"],
                     "fields": [
                         _field(
-                            "mode", "自治等级", str(apol.get("mode") or "branch_confirm"), "select", target="autonomy",
+                            "autonomy_mode", "自治等级", auto_mode, "select", target="autonomy",
                             options=[
+                                {"value": "strict", "label": "严格逐项人工确认"},
                                 {"value": "branch_confirm", "label": "L1 分支待确认（默认）"},
+                                {"value": "timeout_auto_merge", "label": "L1.5 超时自动合并"},
                                 {"value": "exception_auto", "label": "L2 例外自动合并"},
-                                {"value": "full_auto", "label": "L3 托管自动合并"},
+                                {"value": "high_auto", "label": "L3 高度自治托管"},
                             ],
                         ),
-                        _field("daily_auto_merge_limit", "单日自动合并熔断上限", int(apol.get("daily_auto_merge_limit") or 10), "int", unit="笔/日", visibility="advanced", target="autonomy", min_v=1, max_v=200),
+                        _field("max_auto_merges_per_day", "单日自动合并熔断上限", int(apol.get("max_auto_merges_per_day") or 3), "int", unit="笔/日", visibility="advanced", target="autonomy", min_v=1, max_v=200),
                         _field("revert_window_hours", "合并后可撤销窗口", int(apol.get("revert_window_hours") or 48), "int", unit="小时", visibility="advanced", target="autonomy", min_v=4, max_v=168),
                     ],
                 },
                 {
                     "card_id": "l3_delegation_matrix",
                     "title": "L3 品类托管规则矩阵",
-                    "summary": f"已配置 {rule_cnt} 条分品类/分风险托管规则",
+                    "summary": f"已配置 {rule_cnt} 条规则 · 最高自动合并：{'仅低风险' if risk_ceiling == 'low_only' else '低/中风险'}",
                     "scope": "L3_tenant",
                     "badge": "高级",
                     "applies_to_nodes": ["demand_week", "safety_stock"],
                     "fields": [
-                        _field("auto_approve_risk_level", "允许自动合并最高风险", str(apol.get("auto_approve_risk_level") or "low"), "select", target="autonomy", options=[{"value": "low", "label": "仅低风险"}, {"value": "medium", "label": "低/中风险（高风险硬锁）"}]),
+                        _field(
+                            "auto_merge_risk_ceiling", "允许自动合并最高风险", risk_ceiling, "select", target="autonomy",
+                            options=[
+                                {"value": "low_only", "label": "仅低风险"},
+                                {"value": "medium_and_below", "label": "低/中风险（高风险硬锁）"},
+                            ],
+                        ),
                         _field("branch_archive_days", "分支归档保留天数", int(pol.get("branch_archive_days", 90)), "int", unit="天", visibility="advanced", target="policy", min_v=7, max_v=365),
                     ],
                 },
@@ -216,8 +256,8 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                 },
                 {
                     "card_id": "safety_stock_sl",
-                    "title": "ABC 服务水平与模型安全线",
-                    "summary": f"A:{pol.get('ss_sl_a_pct', 95)}% / B:{pol.get('ss_sl_b_pct', 90)}% / C:{pol.get('ss_sl_c_pct', 85)}%",
+                    "title": "ABC 服务水平与 DDMRP 三色带",
+                    "summary": f"A:{pol.get('ss_sl_a_pct', 95)}% / B:{pol.get('ss_sl_b_pct', 90)}% / C:{pol.get('ss_sl_c_pct', 85)}% · 红线比 {float(pol.get('ddmrp_red_zone_ratio', 0.55)):.2f}",
                     "scope": "L2_industry",
                     "badge": "常用",
                     "applies_to_nodes": ["safety_stock", "net_requirement"],
@@ -225,6 +265,8 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                         _field("ss_sl_a_pct", "A 类品目标服务水平 SL", float(pol.get("ss_sl_a_pct", 95.0)), "number", unit="%", min_v=50, max_v=99.9),
                         _field("ss_sl_b_pct", "B 类品目标服务水平 SL", float(pol.get("ss_sl_b_pct", 90.0)), "number", unit="%", min_v=50, max_v=99.9),
                         _field("ss_sl_c_pct", "C 类品目标服务水平 SL", float(pol.get("ss_sl_c_pct", 85.0)), "number", unit="%", min_v=50, max_v=99.9),
+                        _field("ddmrp_red_zone_ratio", "DDMRP 红区底线比例", float(pol.get("ddmrp_red_zone_ratio", 0.55)), "number", unit="倍黄线", min_v=0.25, max_v=0.85, help_text="红区底线 = 安全线 × 该比例"),
+                        _field("ddmrp_green_cycle_days", "DDMRP 绿区周期缓冲", float(pol.get("ddmrp_green_cycle_days", 5.0)), "number", unit="天", min_v=1, max_v=21),
                         _field("ss_error_lookback_weeks", "预测误差回溯窗口", int(pol.get("ss_error_lookback_weeks", 12)), "int", unit="周", visibility="advanced", min_v=4, max_v=52),
                         _field("ss_manual_default_ttl_days", "手工覆盖默认有效期", int(pol.get("ss_manual_default_ttl_days", 30)), "int", unit="天", visibility="advanced", min_v=1, max_v=365),
                     ],
@@ -245,7 +287,7 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                 {
                     "card_id": "reverse_capacity",
                     "title": "反向产能干预选项",
-                    "summary": f"触发门槛 ≥ {pol.get('reverse_gap_min_trigger_cases', 50)} 箱 · 顺序: {pol.get('reverse_cap_options_order', 'overtime,subcontract,transfer,delay')}",
+                    "summary": f"触发门槛 ≥ {pol.get('reverse_gap_min_trigger_cases', 50)} 箱 · 顺序：{rev_cap_summary}",
                     "scope": "L2_industry",
                     "badge": "常用",
                     "applies_to_nodes": ["net_gap", "capacity_bottleneck"],
@@ -447,14 +489,18 @@ def get_one_screen_config(conn: sqlite3.Connection) -> dict[str, Any]:
                 },
                 {
                     "card_id": "moq_lot_tou",
-                    "title": "MOQ 合批与加班费率",
-                    "summary": f"MOQ {pol.get('moq_cases', 200)}箱 · 倍数 {pol.get('lot_multiple_cases', 50)}箱 · 加班 ¥{pol.get('overtime_cost_per_hour', 1240)}/h",
+                    "title": "MOQ 合批、动态拆批与跨线拼单",
+                    "summary": f"MOQ {pol.get('moq_cases', 200)}箱 · 最小拆批 {pol.get('min_split_qty_cases', 200)}箱 · 加班 ¥{pol.get('overtime_cost_per_hour', 1240)}/h",
                     "scope": "L1_platform",
                     "badge": "常用",
                     "applies_to_nodes": ["net_requirement", "wo_schedule"],
                     "fields": [
                         _field("moq_cases", "最小起产量 (MOQ)", int(pol.get("moq_cases", 200)), "int", unit="箱", min_v=10, max_v=5000),
                         _field("lot_multiple_cases", "整批倍数 (MPQ)", int(pol.get("lot_multiple_cases", 50)), "int", unit="箱", min_v=1, max_v=1000),
+                        _field("min_split_qty_cases", "最小拆批防碎单阈值", int(pol.get("min_split_qty_cases", 200)), "int", unit="箱", min_v=20, max_v=2000),
+                        _field("enable_dynamic_lot_split", "启用产线上限动态拆批", bool(pol.get("enable_dynamic_lot_split", True)), "bool"),
+                        _field("enable_green_buffer_absorption", "启用 DDMRP 绿区余量吸收免补", bool(pol.get("enable_green_buffer_absorption", True)), "bool"),
+                        _field("enable_cross_line_campaign", "启用跨线同工艺拼单", bool(pol.get("enable_cross_line_campaign", True)), "bool"),
                         _field("overtime_cost_per_hour", "加班综合费率", float(pol.get("overtime_cost_per_hour", 1240.0)), "number", unit="元/h", visibility="advanced", min_v=200, max_v=5000),
                         _field("process_scrap_pct", "工艺损耗率", float(pol.get("process_scrap_pct", 2.0)), "number", unit="%", visibility="advanced", min_v=0, max_v=20),
                     ],
@@ -595,8 +641,19 @@ def save_one_screen_card(
         )
         return {"saved": False, "preview_branch": True, "branch": br, "config": get_one_screen_config(conn)}
 
-    schedule_keys = {"is_enabled", "run_time", "frequency", "notify_start", "notify_end", "warn_before_merge_min", "timeout_auto_merge", "timeout_merge_hours", "work_hours_only"}
-    autonomy_keys = {"mode", "daily_auto_merge_limit", "revert_window_hours", "auto_approve_risk_level"}
+    schedule_keys = {
+        "is_enabled", "run_time", "cadence", "run_weekday", "interval_hours",
+        "notify_mode", "notify_time", "quiet_hours_start", "quiet_hours_end",
+        "remind_before_auto_merge_minutes", "escalate_after_minutes", "escalate_target_role",
+    }
+    autonomy_keys = {
+        "autonomy_mode", "auto_clean_low_risk", "max_demand_total_delta_pct",
+        "max_aps_ot_cost_increase", "auto_adopt_clean_factors",
+        "auto_merge_delay_minutes", "auto_merge_clock_mode",
+        "auto_merge_work_start", "auto_merge_work_end", "auto_merge_risk_ceiling",
+        "revert_window_hours", "max_auto_merges_per_day",
+        "trust_window_days", "trust_min_samples", "trust_adoption_threshold",
+    }
     feature_keys = {f["feature_key"] for f in feature_registry.DEFAULT_FEATURES}
 
     pol_patch: dict[str, Any] = {}
@@ -626,27 +683,28 @@ def save_one_screen_card(
         for sk, sv in sched_patch.items():
             sets.append(f"{sk} = ?")
             vals.append(1 if isinstance(sv, bool) and sv else (0 if isinstance(sv, bool) else sv))
+        if "cadence" in sched_patch or "run_time" in sched_patch:
+            cur_s = conn.execute("SELECT cadence, run_weekday, run_time, interval_hours FROM auto_plan_schedule WHERE id = 1").fetchone()
+            eff_cad = str(sched_patch.get("cadence") or (cur_s["cadence"] if cur_s else "daily"))
+            eff_wd = int(sched_patch.get("run_weekday") if sched_patch.get("run_weekday") is not None else (cur_s["run_weekday"] if cur_s else 0))
+            eff_rt = str(sched_patch.get("run_time") or (cur_s["run_time"] if cur_s else "06:30"))
+            eff_ih = int(sched_patch.get("interval_hours") or (cur_s["interval_hours"] if cur_s else 24))
+            nxt_run = autonomy_and_docs._compute_next_run(eff_cad, eff_wd, eff_rt, eff_ih)
+            sets.append("next_run_at = ?")
+            vals.append(nxt_run)
         if sets:
             vals.append(now_iso())
-            try:
-                conn.execute(f"UPDATE auto_plan_schedule SET {', '.join(sets)}, updated_at = ? WHERE id = 1", tuple(vals))
-            except Exception:
-                # 忽略数据库版本中不存在的可选列
-                for sk, sv in sched_patch.items():
-                    try:
-                        conn.execute(
-                            f"UPDATE auto_plan_schedule SET {sk} = ?, updated_at = ? WHERE id = 1",
-                            (1 if isinstance(sv, bool) and sv else (0 if isinstance(sv, bool) else sv), now_iso()),
-                        )
-                    except Exception:
-                        pass
+            conn.execute(f"UPDATE auto_plan_schedule SET {', '.join(sets)}, updated_at = ? WHERE id = 1", tuple(vals))
     if auto_patch:
         autonomy_and_docs.ensure_autonomy_and_schedule_seeded(conn)
+        sets = []
+        vals = []
         for ak, av in auto_patch.items():
-            try:
-                conn.execute(f"UPDATE autonomy_policy SET {ak} = ?, updated_at = ? WHERE id = 1", (av, now_iso()))
-            except Exception:
-                pass
+            sets.append(f"{ak} = ?")
+            vals.append(1 if isinstance(av, bool) and av else (0 if isinstance(av, bool) else av))
+        if sets:
+            vals.append(now_iso())
+            conn.execute(f"UPDATE autonomy_policy SET {', '.join(sets)}, updated_at = ? WHERE id = 1", tuple(vals))
 
     bump_write_version(conn)
     append_audit(

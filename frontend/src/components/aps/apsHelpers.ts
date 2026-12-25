@@ -1,5 +1,5 @@
-import type { ApsJob, DailyCalendarCell, TimelineBlock } from '../ApsInterventionModals';
-import type { JobTone, LaneLayoutResult, PlacedBlock } from './apsTypes';
+import type { ApsJob, DailyCalendarCell, DayLabel, TimelineBlock } from '../ApsInterventionModals';
+import type { ElasticCipPreview, JobTone, LaneLayoutResult, LiveRippleResult, PlacedBlock, RippledJobPreview, VisualSegment } from './apsTypes';
 
 export const DEFAULT_HORIZON_DAYS = 14;
 export const QUICK_HORIZONS = [3, 7, 14, 21, 30] as const;
@@ -275,4 +275,294 @@ export function formatShiftClock(offsetHours: number, shiftStartHour = 8): strin
   const hh = Math.floor(totalMin / 60) % 24;
   const mm = totalMin % 60;
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+interface AxisInterval {
+  start: number;
+  end: number;
+}
+
+const ALLERGEN_RE = /(坚果|核桃|杏仁|腰果|开心果|花生|乳|奶|芝士|蛋)/;
+
+function subtractIntervals(start: number, end: number, cutouts: AxisInterval[]): AxisInterval[] {
+  if (end <= start) return [];
+  const merged: AxisInterval[] = [];
+  const sorted = cutouts
+    .map((c) => ({ start: Math.max(start, c.start), end: Math.min(end, c.end) }))
+    .filter((c) => c.end - c.start > 0.02)
+    .sort((a, b) => a.start - b.start);
+  for (const c of sorted) {
+    if (merged.length === 0 || c.start > merged[merged.length - 1].end + 0.01) {
+      merged.push(c);
+    } else {
+      merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, c.end);
+    }
+  }
+  const out: AxisInterval[] = [];
+  let cursor = start;
+  for (const c of merged) {
+    if (c.start - cursor > 0.02) {
+      out.push({ start: cursor, end: c.start });
+    }
+    cursor = Math.max(cursor, c.end);
+  }
+  if (end - cursor > 0.02) {
+    out.push({ start: cursor, end });
+  }
+  return out;
+}
+
+function buildBlockedWindows(
+  dayLabels: DayLabel[],
+  hoursPerDay: number,
+  maintBlocks: TimelineBlock[],
+): AxisInterval[] {
+  const safeHpd = Math.max(8, hoursPerDay || 12);
+  const blocked: AxisInterval[] = [];
+  dayLabels.forEach((d, idx) => {
+    if (d.is_weekend) {
+      blocked.push({ start: idx * safeHpd, end: (idx + 1) * safeHpd });
+    }
+  });
+  for (const mb of maintBlocks) {
+    const evCat = mb.event_category || (mb.down_type?.includes('预警') ? 'PdM' : mb.down_type?.includes('故障') ? 'BD' : 'PM');
+    const evStatus = mb.status || 'active';
+    if (evCat === 'PdM' || evStatus === 'degraded') continue;
+    const dur = Math.max(0.5, Number(mb.impact_h ?? mb.hours ?? 0));
+    blocked.push({ start: mb.start_hour, end: mb.start_hour + dur });
+  }
+  return blocked;
+}
+
+export function advancePastBlocked(
+  startHour: number,
+  durationHours: number,
+  blocked: AxisInterval[],
+  totalAxisH: number,
+): number {
+  let s = Math.max(0, Math.min(Math.max(0, totalAxisH - 0.25), startHour));
+  const dur = Math.max(0.25, durationHours);
+  const sorted = [...blocked].sort((a, b) => a.start - b.start);
+  for (let pass = 0; pass < 8; pass += 1) {
+    let shifted = false;
+    for (const b of sorted) {
+      if (s >= b.start - 0.01 && s < b.end - 0.01) {
+        s = b.end;
+        shifted = true;
+      }
+    }
+    if (!shifted) break;
+  }
+  if (s + dur > totalAxisH) return Math.max(0, totalAxisH - dur);
+  return s;
+}
+
+export function computeVisualSegments(
+  startHour: number,
+  durationHours: number,
+  dayLabels: DayLabel[],
+  hoursPerDay: number,
+  maintBlocks: TimelineBlock[],
+  totalAxisH: number,
+): VisualSegment[] {
+  const safeTotal = Math.max(1, totalAxisH);
+  const safeDur = Math.max(0.5, durationHours);
+  const clampedStart = Math.max(0, Math.min(safeTotal - 0.25, startHour));
+  const clampedEnd = Math.min(safeTotal, clampedStart + safeDur);
+  const blocked = buildBlockedWindows(dayLabels, hoursPerDay, maintBlocks);
+  const parts = subtractIntervals(clampedStart, clampedEnd, blocked);
+  if (parts.length <= 1) {
+    return [
+      {
+        leftPct: (clampedStart / safeTotal) * 100,
+        widthPct: Math.max(1.4, ((clampedEnd - clampedStart) / safeTotal) * 100),
+      },
+    ];
+  }
+  return parts.map((p) => ({
+    leftPct: (p.start / safeTotal) * 100,
+    widthPct: Math.max(0.8, ((p.end - p.start) / safeTotal) * 100),
+  }));
+}
+
+export function estimateElasticChangeover(
+  prevJob: ApsJob | null,
+  nextJob: ApsJob,
+  changeoverMode = 'allergen_cip',
+): { hours: number; label: string; kind: 'zero' | 'light' | 'cip' } {
+  if (!prevJob) {
+    return { hours: 0, label: '首单免洗', kind: 'zero' };
+  }
+  if (prevJob.sku_id === nextJob.sku_id) {
+    return { hours: 0, label: '同品续产 0h', kind: 'zero' };
+  }
+  const prevCat = String((prevJob as unknown as Record<string, unknown>).category || '');
+  const nextCat = String((nextJob as unknown as Record<string, unknown>).category || '');
+  const prevHasAllergen = ALLERGEN_RE.test(`${prevJob.sku_name} ${prevCat}`);
+  const nextHasAllergen = ALLERGEN_RE.test(`${nextJob.sku_name} ${nextCat}`);
+  const crossCategory = Boolean(prevCat && nextCat && prevCat !== nextCat);
+  if (prevHasAllergen !== nextHasAllergen || crossCategory) {
+    return {
+      hours: 0.75,
+      label: changeoverMode === 'mold_tooling' ? '换模 45m' : changeoverMode === 'color_scent_clean' ? '清罐 45m' : '深度CIP 45m',
+      kind: 'cip',
+    };
+  }
+  return { hours: 0.25, label: '轻换线 15m', kind: 'light' };
+}
+
+export interface LiveRippleInput {
+  draggedJob: ApsJob;
+  targetLineCode: string;
+  rawAxisHour: number;
+  lineJobs: ApsJob[];
+  maintBlocks: TimelineBlock[];
+  dayLabels: DayLabel[];
+  hoursPerDay: number;
+  totalAxisH: number;
+  freezeDays: number;
+  freezeMode: string;
+  allowFreezeGapInsert: boolean;
+  dragSnapStep: 'free' | '30m' | '1h' | 'snap_prev';
+  changeoverMode: string;
+}
+
+export function computeLiveRipple(input: LiveRippleInput): LiveRippleResult {
+  const {
+    draggedJob,
+    targetLineCode,
+    rawAxisHour,
+    lineJobs,
+    maintBlocks,
+    dayLabels,
+    hoursPerDay,
+    totalAxisH,
+    freezeDays,
+    freezeMode,
+    allowFreezeGapInsert,
+    dragSnapStep,
+    changeoverMode,
+  } = input;
+
+  const safeHpd = Math.max(8, hoursPerDay || 12);
+  const safeTotalH = Math.max(safeHpd, totalAxisH || Math.max(1, dayLabels.length) * safeHpd);
+  const durH = Math.max(0.75, Number(draggedJob.duration_hours || draggedJob.plan_hours || 4));
+  const blocked = buildBlockedWindows(dayLabels, safeHpd, maintBlocks);
+
+  const others = lineJobs
+    .filter((j) => j.mo_id !== draggedJob.mo_id)
+    .map((j) => {
+      const s = Number(j.axis_start_hour ?? 0);
+      const jDur = Math.max(0.75, Number(j.duration_hours || j.plan_hours || 4));
+      const e = j.axis_end_hour !== null && j.axis_end_hour !== undefined && j.axis_end_hour > s ? Number(j.axis_end_hour) : s + jDur;
+      return { job: j, start: s, end: e, dur: e - s };
+    })
+    .sort((a, b) => a.start - b.start);
+
+  let axisHour = Math.max(0, Math.min(safeTotalH - 0.5, rawAxisHour));
+  if (dragSnapStep === 'snap_prev') {
+    const prevEnd = [...others].map((o) => o.end).reverse().find((eh) => eh <= axisHour + 0.5);
+    axisHour = prevEnd !== undefined ? prevEnd : Math.floor(axisHour / safeHpd) * safeHpd;
+  } else {
+    // 轻度磁吸：距离前单尾部 ≤ 0.3h 自动贴齐
+    const nearPrev = others.find((o) => Math.abs(axisHour - o.end) <= 0.3);
+    if (nearPrev) {
+      axisHour = nearPrev.end;
+    }
+  }
+
+  const dayIdx = Math.min(Math.max(0, dayLabels.length - 1), Math.max(0, Math.floor(axisHour / safeHpd)));
+  const rawHourInDay = Math.max(0, axisHour - dayIdx * safeHpd);
+  const stepH = dragSnapStep === '1h' ? 1.0 : dragSnapStep === '30m' ? 0.5 : 0.25;
+  const snappedHour = Math.min(
+    Math.max(0, safeHpd - 0.25),
+    Math.max(0, Math.round(rawHourInDay / stepH) * stepH),
+  );
+  const snappedAxisH = Math.min(safeTotalH - 0.5, dayIdx * safeHpd + snappedHour);
+  const prevItem = [...others].reverse().find((o) => o.end <= snappedAxisH + 0.35) || null;
+  const gapHours =
+    prevItem && snappedAxisH - prevItem.end >= 0.05 && snappedAxisH - prevItem.end <= safeHpd
+      ? Number((snappedAxisH - prevItem.end).toFixed(2))
+      : null;
+
+  const cipEst = estimateElasticChangeover(prevItem ? prevItem.job : null, draggedJob, changeoverMode);
+  const cipWidthPct = cipEst.hours > 0 ? Math.max(1.2, (cipEst.hours / safeTotalH) * 100) : 0;
+  const leftPct = Math.max(0, Math.min(99, (snappedAxisH / safeTotalH) * 100));
+  const widthPct = Math.max(2.2, Math.min(100 - leftPct, (durH / safeTotalH) * 100));
+  const elasticCip: ElasticCipPreview = {
+    leftPct: Math.max(0, leftPct - cipWidthPct),
+    widthPct: cipWidthPct,
+    hours: cipEst.hours,
+    label: cipEst.label,
+    kind: cipEst.kind,
+  };
+
+  const d = dayLabels[dayIdx];
+  const isFreezeBlocked =
+    dayIdx < freezeDays && (freezeMode === 'fixed_days' || (freezeMode === 'hybrid' && !allowFreezeGapInsert));
+  const frozenCollision = others.find(
+    (o) =>
+      isJobInFreezeZone(o.job, freezeDays, freezeMode) &&
+      snappedAxisH < o.end - 0.05 &&
+      snappedAxisH + durH > o.start + 0.05,
+  );
+  const isForbidden = Boolean(isFreezeBlocked || frozenCollision);
+  const forbiddenReason = isFreezeBlocked
+    ? `冻结区 D1–D${freezeDays} 禁落（${d?.date?.slice(5) || ''}）`
+    : frozenCollision
+      ? `与冻结工单 ${frozenCollision.job.mo_id} 冲突`
+      : '';
+
+  // 同线向右实时推挤（Live Ripple）
+  const rippledJobs: Record<string, RippledJobPreview> = {};
+  if (!isForbidden) {
+    let cursor = snappedAxisH + durH;
+    let prevForNext: ApsJob = draggedJob;
+    for (const o of others) {
+      if (isJobInFreezeZone(o.job, freezeDays, freezeMode)) continue;
+      if (o.end <= snappedAxisH + 0.05) continue;
+      if (o.start < cursor - 0.05) {
+        const nextCip = estimateElasticChangeover(prevForNext, o.job, changeoverMode);
+        const rawTarget = cursor + nextCip.hours;
+        const targetStart = advancePastBlocked(rawTarget, o.dur, blocked, safeTotalH);
+        const deltaH = Number((targetStart - o.start).toFixed(2));
+        if (deltaH > 0.08) {
+          const segs = computeVisualSegments(targetStart, o.dur, dayLabels, safeHpd, maintBlocks, safeTotalH);
+          rippledJobs[o.job.mo_id] = {
+            moId: o.job.mo_id,
+            leftPct: Math.max(0, Math.min(98, (targetStart / safeTotalH) * 100)),
+            widthPct: Math.max(2.0, Math.min(100 - (targetStart / safeTotalH) * 100, (o.dur / safeTotalH) * 100)),
+            startHour: targetStart,
+            deltaHours: deltaH,
+            segments: segs,
+          };
+        }
+        cursor = Math.max(cursor, targetStart + o.dur);
+        prevForNext = o.job;
+      } else {
+        cursor = o.end;
+        prevForNext = o.job;
+      }
+    }
+  }
+
+  const dragSegments = computeVisualSegments(snappedAxisH, durH, dayLabels, safeHpd, maintBlocks, safeTotalH);
+
+  return {
+    lineCode: targetLineCode,
+    date: d?.date || '',
+    dayIdx,
+    startHour: Number(snappedHour.toFixed(2)),
+    clockStart: formatShiftClock(snappedHour),
+    clockEnd: formatShiftClock(Math.min(safeHpd, snappedHour + durH)),
+    gapHours,
+    leftPct,
+    widthPct,
+    dragSegments,
+    elasticCip,
+    isForbidden,
+    forbiddenReason,
+    rippledJobs,
+    rippleCount: Object.keys(rippledJobs).length,
+  };
 }

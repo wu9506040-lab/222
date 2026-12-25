@@ -274,6 +274,7 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     _ensure_v32_ssot_and_kb_seeds(conn)
     ensure_v15_stage1_schema(conn)
     ensure_v15_stage3_schema(conn)
+    ensure_v15_2_industrial_schema(conn)
     try:
         from backend.app.services import consensus, planning_policy
 
@@ -424,6 +425,109 @@ def ensure_v15_stage3_schema(conn: Any) -> None:
                     conn.execute(f"ALTER TABLE safety_stock_schedules ADD COLUMN {col} {col_def}")
                 except Exception as exc:
                     _LOG.warning("ensure_v15_stage3_schema skip safety_stock_schedules.%s: %s", col, exc)
+    ensure_v15_2_industrial_schema(conn)
+
+
+def ensure_v15_2_industrial_schema(conn: Any) -> None:
+    """v15.2 工业级升级幂等迁移：三层节拍联动 + DDMRP 三色带 + 绿区静默微调日志。"""
+    # 1. processes: 工艺综合效率系数与更新时间
+    proc_cols = _table_columns(conn, "processes")
+    if proc_cols:
+        for col, col_def in (
+            ("process_eff_factor", "REAL NOT NULL DEFAULT 1.0"),
+            ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col not in proc_cols:
+                try:
+                    conn.execute(f"ALTER TABLE processes ADD COLUMN {col} {col_def}")
+                except Exception as exc:
+                    _LOG.warning("ensure_v15_2 add processes.%s skipped: %s", col, exc)
+
+    # 2. sku_line_rates: 关联工艺编码、SKU 成熟度系数、手工覆写开关
+    slr_cols = _table_columns(conn, "sku_line_rates")
+    if slr_cols:
+        for col, col_def in (
+            ("process_code", "TEXT NOT NULL DEFAULT ''"),
+            ("sku_maturity_factor", "REAL NOT NULL DEFAULT 1.0"),
+            ("manual_rate_override", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in slr_cols:
+                try:
+                    conn.execute(f"ALTER TABLE sku_line_rates ADD COLUMN {col} {col_def}")
+                except Exception as exc:
+                    _LOG.warning("ensure_v15_2 add sku_line_rates.%s skipped: %s", col, exc)
+
+        # 回填 process_code 并反推初始 sku_maturity_factor，保持基准 net_rate 100% 不漂移
+        if proc_cols:
+            try:
+                proc_rows = conn.execute(
+                    "SELECT process_code, category, default_rate, COALESCE(process_eff_factor, 1.0) AS process_eff_factor FROM processes"
+                ).fetchall()
+                proc_by_cat = {str(r["category"]): dict(r) for r in proc_rows if r["category"]}
+                need_fill = conn.execute(
+                    """
+                    SELECT r.sku_id, r.line_code, r.net_rate, r.eff_factor, COALESCE(s.category, '') AS category
+                    FROM sku_line_rates r
+                    LEFT JOIN skus s ON s.sku_id = r.sku_id
+                    WHERE COALESCE(r.process_code, '') = ''
+                    """
+                ).fetchall()
+                for row in need_fill:
+                    cat = str(row["category"] or "")
+                    proc = proc_by_cat.get(cat)
+                    if not proc:
+                        continue
+                    pcode = str(proc["process_code"])
+                    base_r = max(1.0, float(proc["default_rate"] or 100.0))
+                    peff = max(0.1, float(proc["process_eff_factor"] or 1.0))
+                    leff = max(0.1, float(row["eff_factor"] or 1.0))
+                    cur_net = max(1.0, float(row["net_rate"] or base_r))
+                    mat_f = round(min(3.0, max(0.25, cur_net / (base_r * peff * leff))), 4)
+                    conn.execute(
+                        "UPDATE sku_line_rates SET process_code = ?, sku_maturity_factor = ? WHERE sku_id = ? AND line_code = ?",
+                        (pcode, mat_f, str(row["sku_id"]), str(row["line_code"])),
+                    )
+            except Exception as exc:
+                _LOG.warning("ensure_v15_2 backfill sku_line_rates skipped: %s", exc)
+
+    # 3. safety_stock_schedules: DDMRP 红/黄/绿三色浮动缓冲带列
+    ss_cols = _table_columns(conn, "safety_stock_schedules")
+    if ss_cols:
+        for col, col_def in (
+            ("red_min_qty", "REAL NOT NULL DEFAULT 0"),
+            ("yellow_reorder_qty", "REAL NOT NULL DEFAULT 0"),
+            ("green_max_qty", "REAL NOT NULL DEFAULT 0"),
+        ):
+            if col not in ss_cols:
+                try:
+                    conn.execute(f"ALTER TABLE safety_stock_schedules ADD COLUMN {col} {col_def}")
+                except Exception as exc:
+                    _LOG.warning("ensure_v15_2 add safety_stock_schedules.%s skipped: %s", col, exc)
+
+    # 4. autonomy_green_digest: 绿区全自动静默微调日志
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS autonomy_green_digest (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                digest_date TEXT NOT NULL,
+                zone        TEXT NOT NULL DEFAULT 'green',
+                action_type TEXT NOT NULL,
+                sku_id      TEXT NOT NULL DEFAULT '',
+                mo_id       TEXT NOT NULL DEFAULT '',
+                line_code   TEXT NOT NULL DEFAULT '',
+                qty_delta   REAL NOT NULL DEFAULT 0,
+                summary     TEXT NOT NULL,
+                detail_json TEXT NOT NULL DEFAULT '{}',
+                created_at  TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_autonomy_green_digest_date ON autonomy_green_digest(digest_date DESC, id DESC)"
+        )
+    except Exception as exc:
+        _LOG.warning("ensure_v15_2 create autonomy_green_digest skipped: %s", exc)
 
 
 def _ensure_v3_phase3_schema(conn: Any) -> None:

@@ -1010,6 +1010,8 @@ def _compute_cockpit_overview(
     from backend.app.services import planning_policy as _pp_cockpit
     _shared_pol = _pp_cockpit.get_shared_policy(conn)["policy"]
     ss_days = max(0.0, float(_shared_pol.get("default_safety_stock_days", 7.0)))
+    ddmrp_red_ratio = max(0.25, min(0.85, float(_shared_pol.get("ddmrp_red_zone_ratio", 0.55))))
+    ddmrp_green_days = max(1.0, min(21.0, float(_shared_pol.get("ddmrp_green_cycle_days", 5.0))))
     if future_weeks and future8_qty > 0:
         avg_week_need = future8_qty / max(len(future_weeks), 1)
     else:
@@ -1143,6 +1145,14 @@ def _compute_cockpit_overview(
         bn_daily_i = max(0.1, daily_dem_i * bn_wh_share)
         row["network_dos_days"] = round(inv_i / max(0.1, daily_dem_i), 1)
         row["bottleneck_wh_dos_days"] = round(bn_inv_i / bn_daily_i, 1)
+        # v15.2 DDMRP 动态红/黄/绿三色浮动安全库存带（随未来 4 周预测需求起伏）
+        dyn_yellow = round(daily_dem_i * ss_days, 1) if ss_days > 0 else safety_stock
+        dyn_red = round(dyn_yellow * ddmrp_red_ratio, 1)
+        dyn_green = round(dyn_yellow + daily_dem_i * ddmrp_green_days, 1)
+        row["ss_red_min"] = dyn_red
+        row["ss_yellow_trigger"] = dyn_yellow
+        row["ss_green_max"] = dyn_green
+        row["ddmrp_zone"] = "red" if inv_i < dyn_red else ("yellow" if inv_i < dyn_yellow else "green")
 
     events: list[dict[str, Any]] = []
     forecast_points = [x for x in balance_trend if x["phase"] == "forecast"]

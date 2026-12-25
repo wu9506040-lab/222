@@ -194,6 +194,10 @@ interface CockpitV3 {
     phase: string;
     inventory: number | null;
     safety_stock: number | null;
+    ss_red_min?: number | null;
+    ss_yellow_trigger?: number | null;
+    ss_green_max?: number | null;
+    ddmrp_zone?: 'red' | 'yellow' | 'green';
     network_dos_days?: number | null;
     bottleneck_wh_dos_days?: number | null;
     bottleneck_wh_code?: string;
@@ -574,6 +578,10 @@ export default function CockpitPage() {
         axis: p.week,
         inventory: p.inventory == null ? null : Number((p.inventory * chartFactor).toFixed(dec)),
         safety_stock: p.safety_stock == null ? null : Number((p.safety_stock * chartFactor).toFixed(dec)),
+        ss_red_min: p.ss_red_min == null ? null : Number((p.ss_red_min * chartFactor).toFixed(dec)),
+        ss_yellow_trigger: p.ss_yellow_trigger == null ? null : Number((p.ss_yellow_trigger * chartFactor).toFixed(dec)),
+        ss_green_max: p.ss_green_max == null ? null : Number((p.ss_green_max * chartFactor).toFixed(dec)),
+        ddmrp_zone: p.ddmrp_zone,
         prebuild_in_qty: p.prebuild_in_qty == null ? null : Number((p.prebuild_in_qty * chartFactor).toFixed(dec)),
         prebuild_use_qty: p.prebuild_use_qty == null ? null : Number((p.prebuild_use_qty * chartFactor).toFixed(dec)),
         prebuild_buffer_qty: p.prebuild_buffer_qty == null ? null : Number((p.prebuild_buffer_qty * chartFactor).toFixed(dec)),
@@ -599,6 +607,10 @@ export default function CockpitPage() {
         phase: rows.every((x) => x.phase === 'history') ? 'history' : 'forecast',
         inventory: endRow.inventory == null ? null : Number((endRow.inventory * chartFactor).toFixed(dec)),
         safety_stock: endRow.safety_stock == null ? null : Number((endRow.safety_stock * chartFactor).toFixed(dec)),
+        ss_red_min: endRow.ss_red_min == null ? null : Number((endRow.ss_red_min * chartFactor).toFixed(dec)),
+        ss_yellow_trigger: endRow.ss_yellow_trigger == null ? null : Number((endRow.ss_yellow_trigger * chartFactor).toFixed(dec)),
+        ss_green_max: endRow.ss_green_max == null ? null : Number((endRow.ss_green_max * chartFactor).toFixed(dec)),
+        ddmrp_zone: endRow.ddmrp_zone,
         prebuild_in_qty: sumFlow((x) => x.prebuild_in_qty),
         prebuild_use_qty: sumFlow((x) => x.prebuild_use_qty),
         prebuild_buffer_qty: sumFlow((x) => x.prebuild_buffer_qty),
@@ -1433,7 +1445,15 @@ export default function CockpitPage() {
           ) : (
             <>
               <span><i className="is-inventory" />预计在库（起点 {fmtNum(kpis.inventory_on_hand_qty, 0)} {_uom} · 在途 {fmtNum(kpis.inventory_transit_qty, 0)}）</span>
-              <span><i className="is-safety" />安全库存线</span>
+              <span><i className="is-safety" />安全库存黄线</span>
+              <span title="DDMRP 红/黄/绿三色浮动缓冲带：绿区免补、黄区触发补货、红区告急">
+                <i style={{ display: 'inline-block', width: 10, height: 8, background: 'rgba(16,185,129,0.28)', border: '1px solid #10b981', borderRadius: 2, marginRight: 4, verticalAlign: 'middle' }} />
+                绿区上限
+              </span>
+              <span>
+                <i style={{ display: 'inline-block', width: 10, height: 8, background: 'rgba(239,68,68,0.22)', border: '1px solid #ef4444', borderRadius: 2, marginRight: 4, verticalAlign: 'middle' }} />
+                红区底线
+              </span>
               <span>
                 <i style={{ display: 'inline-block', width: 12, height: 2.5, background: '#059669', borderRadius: 2, marginRight: 5, verticalAlign: 'middle' }} />
                 全网<TermTip term="DOS" label="可售天数" />（天）
@@ -1812,6 +1832,10 @@ export default function CockpitPage() {
                       axis?: string;
                       inventory?: number | null;
                       safety_stock?: number | null;
+                      ss_red_min?: number | null;
+                      ss_yellow_trigger?: number | null;
+                      ss_green_max?: number | null;
+                      ddmrp_zone?: 'red' | 'yellow' | 'green';
                       network_dos_days?: number | null;
                       bottleneck_wh_dos_days?: number | null;
                       bottleneck_wh_name?: string;
@@ -1830,7 +1854,21 @@ export default function CockpitPage() {
                           ...(row.week === anchorWeek
                             ? [{ label: '当前在途库存', value: `${fmtNum(kpis.inventory_transit_qty * chartFactor, tooltipDecimals)} ${chartUnit}`, color: '#0ea5e9' }]
                             : []),
-                          { label: '安全库存线', value: `${fmtNum(row.safety_stock, tooltipDecimals)} ${chartUnit}`, color: '#f59e0b' },
+                          { label: '安全库存线（黄区触发）', value: `${fmtNum(row.ss_yellow_trigger ?? row.safety_stock, tooltipDecimals)} ${chartUnit}`, color: '#f59e0b' },
+                          ...(row.ss_green_max != null
+                            ? [{ label: '绿区缓冲上限', value: `${fmtNum(row.ss_green_max, tooltipDecimals)} ${chartUnit}`, color: '#10b981' }]
+                            : []),
+                          ...(row.ss_red_min != null
+                            ? [{ label: '红区预警底线', value: `${fmtNum(row.ss_red_min, tooltipDecimals)} ${chartUnit}`, color: '#ef4444' }]
+                            : []),
+                          ...(row.ddmrp_zone
+                            ? [{
+                                label: '当前 DDMRP 区间',
+                                value: row.ddmrp_zone === 'red' ? '🔴 红区告急' : row.ddmrp_zone === 'yellow' ? '🟡 黄区触发' : '🟢 绿区健康（免碎单补货）',
+                                color: row.ddmrp_zone === 'red' ? '#dc2626' : row.ddmrp_zone === 'yellow' ? '#d97706' : '#059669',
+                                bold: true,
+                              }]
+                            : []),
                           ...(row.network_dos_days != null
                             ? [{ label: '全网可售天数', value: `${fmtNum(row.network_dos_days, 1)} 天`, color: '#059669', bold: true }]
                             : []),
@@ -1851,8 +1889,11 @@ export default function CockpitPage() {
                     );
                   }}
                 />
-                <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="inventory" name="预计库存" stroke="#2563eb" strokeWidth={2.4} fill="#dbeafe" fillOpacity={0.7} activeDot={{ r: 4, fill: '#2563eb', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
-                <Line yAxisId="left" isAnimationActive={false} type="monotone" dataKey="safety_stock" name="安全库存线" stroke="#f59e0b" strokeWidth={1.8} strokeDasharray="6 4" dot={false} activeDot={false} connectNulls />
+                <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="ss_green_max" name="绿区缓冲上限" stroke="#10b981" strokeWidth={1.1} strokeDasharray="3 3" fill="#d1fae5" fillOpacity={0.32} dot={false} activeDot={false} connectNulls />
+                <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="ss_yellow_trigger" name="黄区触发带" stroke="#f59e0b" strokeWidth={1.6} strokeDasharray="5 4" fill="#fef3c7" fillOpacity={0.28} dot={false} activeDot={false} connectNulls />
+                <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="ss_red_min" name="红区底线" stroke="#ef4444" strokeWidth={1.2} strokeDasharray="3 3" fill="#fee2e2" fillOpacity={0.35} dot={false} activeDot={false} connectNulls />
+                <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="inventory" name="预计库存" stroke="#2563eb" strokeWidth={2.4} fill="#dbeafe" fillOpacity={0.55} activeDot={{ r: 4, fill: '#2563eb', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
+                <Line yAxisId="left" isAnimationActive={false} type="monotone" dataKey="safety_stock" name="静态安全参考" stroke="#d97706" strokeWidth={1.1} strokeDasharray="6 4" dot={false} activeDot={false} connectNulls />
                 <Line yAxisId="right" isAnimationActive={false} type="monotone" dataKey="network_dos_days" name="全网 DOS (天)" stroke="#059669" strokeWidth={2.0} dot={false} activeDot={{ r: 3.5, fill: '#059669', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
                 <Line yAxisId="right" isAnimationActive={false} type="monotone" dataKey="bottleneck_wh_dos_days" name="瓶颈仓 DOS (天)" stroke="#e11d48" strokeWidth={1.8} strokeDasharray="4 3" dot={false} activeDot={{ r: 3.5, fill: '#e11d48', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
                 {firstInvForecast && lastInvForecast && (

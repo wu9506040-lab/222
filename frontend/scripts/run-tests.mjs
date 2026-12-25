@@ -35,6 +35,26 @@ try {
     { cwd: rootDir, stdio: 'inherit' },
   );
 
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      'src/components/aps/apsHelpers.ts',
+      '--outDir',
+      path.join(outDir, 'aps_mod'),
+      '--module',
+      'es2022',
+      '--target',
+      'es2022',
+      '--moduleResolution',
+      'bundler',
+      '--jsx',
+      'react-jsx',
+      '--skipLibCheck',
+    ],
+    { cwd: rootDir, stdio: 'inherit' },
+  );
+
   // Mark compiled temp folder as ESM so Node imports .js files natively
   fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({ type: 'module' }));
 

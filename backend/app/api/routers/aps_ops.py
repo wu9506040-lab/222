@@ -118,6 +118,40 @@ class ApsUndoReq(BaseModel):
 
 class UnfreezeWoReq(BaseModel):
     reason: str
+
+
+class SmartBatchingApplyReq(BaseModel):
+    factory: str = "all"
+    horizon_days: int = 14
+    apply_absorptions: bool = True
+    apply_splits: bool = True
+    apply_campaigns: bool = True
+    actor: str = "智能排程引擎"
+
+
+@router.post("/aps/smart-batching/apply")
+def aps_smart_batching_apply(
+    body: SmartBatchingApplyReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_APS_WRITE)),
+) -> Any:
+    from backend.app.services import aps_smart_batching
+
+    try:
+        with db_session() as conn:
+            _ensure_plan_version_writable(conn)
+            res = aps_smart_batching.apply_smart_batching(
+                conn,
+                factory=body.factory,
+                horizon_days=body.horizon_days,
+                apply_absorptions=body.apply_absorptions,
+                apply_splits=body.apply_splits,
+                apply_campaigns=body.apply_campaigns,
+                actor=body.actor or str(_user.get("display_name") or "排程主管"),
+            )
+            res["overview"] = aps.get_aps_overview(conn, factory=body.factory, horizon_days=body.horizon_days)
+            return ok(res)
+    except ValueError as exc:
+        return err("SMART_BATCHING_ERROR", str(exc), 422)
     factory: str = "all"
     horizon_days: int = Field(default=14, ge=3, le=60)
     actor: str = ""

@@ -3092,6 +3092,7 @@ def get_aps_overview(
         "kpi_whitebox": v3_meta.get("kpi_whitebox"),
         "cost_breakdown": v3_meta.get("cost_breakdown"),
         "line_risk_summary": v3_meta.get("line_risk_summary"),
+        "smart_batching_summary": _safe_smart_batching_summary(conn, factory or "all", eff_horizon, work_orders, lines),
         "bom_eta_map": v3_meta["bom_eta_map"],
         "traffic_meta": v3_meta["traffic_meta"],
         "line_capacities": v3_meta["line_capacities"],
@@ -3121,6 +3122,28 @@ def get_aps_overview(
         "factories": factories_list,
         "categories": categories_list,
     }
+
+
+def _safe_smart_batching_summary(
+    conn: sqlite3.Connection,
+    factory: str,
+    horizon_days: int,
+    work_orders: list[dict[str, Any]],
+    lines: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    try:
+        from backend.app.services import aps_smart_batching
+
+        return aps_smart_batching.evaluate_smart_batching(
+            conn, factory=factory, horizon_days=horizon_days, work_orders=work_orders, lines=lines
+        )
+    except Exception:
+        return {
+            "buffer_absorptions": [],
+            "lot_splits": [],
+            "cross_line_campaigns": [],
+            "counts": {"absorbed_count": 0, "absorbed_qty_total": 0.0, "split_count": 0, "campaign_count": 0, "saved_setup_hours": 0.0},
+        }
 
 
 def select_aps_plan(conn: sqlite3.Connection, plan_id: str, *, actor: str = "排程员") -> dict[str, Any]:

@@ -248,17 +248,26 @@ def calculate_ss_point(
     shelf_life_days: float,
     buffer_days: float,
     daily_demand: float,
+    red_zone_ratio: float = 0.55,
+    green_cycle_days: float = 5.0,
+    moq_cases: float = 200.0,
 ) -> dict[str, Any]:
-    """核心确定性公式（支持 calc_json 精确重算误差 <= 0.1 箱）。"""
+    """核心确定性公式 + DDMRP 红/黄/绿三色浮动缓冲带（支持 calc_json 精确重算误差 <= 0.1 箱）。"""
     z = _z_from_sl(sl_pct)
     lt_d = max(1.0, float(lt_days))
     lt_weeks = round(max(1.0 / 7.0, lt_d / 7.0), 4)
     sig = max(0.0, float(sigma_err))
     ke = max(0.5, float(k_event))
     raw_ss = round(max(0.0, z * sig * math.sqrt(lt_weeks) * ke), 2)
+    dd = max(0.0, float(daily_demand))
     sellable_days = max(0.0, float(shelf_life_days) - lt_d - max(0.0, float(buffer_days)))
-    shelf_cap = round(max(0.0, sellable_days * max(0.0, float(daily_demand))), 2)
+    shelf_cap = round(max(0.0, sellable_days * dd), 2)
     final_ss = round(min(raw_ss, shelf_cap), 1)
+    r_ratio = max(0.25, min(0.85, float(red_zone_ratio)))
+    red_min_qty = round(final_ss * r_ratio, 1)
+    yellow_reorder_qty = final_ss
+    green_cycle_add = max(dd * max(1.0, float(green_cycle_days)), max(0.0, float(moq_cases)) * 0.5)
+    green_max_qty = round(min(final_ss + green_cycle_add, max(final_ss, shelf_cap)), 1)
     return {
         "sl_pct": round(float(sl_pct), 2),
         "z": z,
@@ -269,10 +278,13 @@ def calculate_ss_point(
         "raw_ss": raw_ss,
         "shelf_life_days": round(float(shelf_life_days), 1),
         "buffer_days": round(float(buffer_days), 1),
-        "daily_demand": round(max(0.0, float(daily_demand)), 2),
+        "daily_demand": round(dd, 2),
         "shelf_cap": shelf_cap,
         "capped_by_shelf_life": raw_ss > shelf_cap,
         "final_ss": final_ss,
+        "red_min_qty": red_min_qty,
+        "yellow_reorder_qty": yellow_reorder_qty,
+        "green_max_qty": green_max_qty,
     }
 
 
@@ -323,6 +335,9 @@ def recompute_all(
     sl_c = float(pol.get("ss_sl_c_pct", 85.0))
     buf_days = float(pol.get("ss_shelf_buffer_days", 2.0))
     default_lt_days = float(pol.get("default_transit_lead_days", 2.0))
+    red_ratio = float(pol.get("ddmrp_red_zone_ratio", 0.55))
+    green_days = float(pol.get("ddmrp_green_cycle_days", 5.0))
+    moq_val = float(pol.get("moq_cases", 200.0))
     base_dt = _as_of_date(conn, as_of)
     hw = max(4, min(24, int(horizon_weeks or 8)))
     fac = (factory or "all").strip() or "all"
@@ -408,6 +423,9 @@ def recompute_all(
                 shelf_life_days=shelf_days,
                 buffer_days=buf_days,
                 daily_demand=daily_dem,
+                red_zone_ratio=red_ratio,
+                green_cycle_days=green_days,
+                moq_cases=moq_val,
             )
             calc["abc_tier"] = tier
             calc["events"] = ev_names
@@ -416,8 +434,8 @@ def recompute_all(
                 capped_cnt += 1
             reason = f"模型推导(ABC={tier}, SL={sl_pct:.0f}%" + (f", 事件={','.join(ev_names)}" if ev_names else "") + ")"
             computed_rows.append((
-                sid, wh, calc["final_ss"], ws, we, "model",
-                json.dumps(calc, ensure_ascii=False), "", reason, actor, ts,
+                sid, wh, calc["final_ss"], calc["red_min_qty"], calc["yellow_reorder_qty"], calc["green_max_qty"],
+                ws, we, "model", json.dumps(calc, ensure_ascii=False), "", reason, actor, ts,
             ))
             if w_idx == 0:
                 new_total += calc["final_ss"]
@@ -476,9 +494,9 @@ def recompute_all(
         conn.executemany(
             """
             INSERT INTO safety_stock_schedules
-            (sku_id, warehouse_code, safety_stock_qty, effective_from, effective_to,
-             source, calc_json, expires_at, reason, actor, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            (sku_id, warehouse_code, safety_stock_qty, red_min_qty, yellow_reorder_qty, green_max_qty,
+             effective_from, effective_to, source, calc_json, expires_at, reason, actor, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             computed_rows,
         )
@@ -514,10 +532,15 @@ def set_manual_override(
     actor: str = "计划员",
 ) -> dict[str, Any]:
     ensure_v15_stage3_schema(conn)
+    pol = _load_policy(conn)
+    red_ratio = float(pol.get("ddmrp_red_zone_ratio", 0.55))
+    moq_val = float(pol.get("moq_cases", 200.0))
     base_dt = _as_of_date(conn)
     ef = effective_from or base_dt.isoformat()
     et = effective_to or (base_dt + timedelta(days=30)).isoformat()
     qty = max(0.0, round(float(safety_stock_qty), 1))
+    red_q = round(qty * max(0.25, min(0.85, red_ratio)), 1)
+    green_q = round(qty + max(qty * 0.35, moq_val * 0.5), 1)
     ts = now_iso()
 
     conn.execute(
@@ -527,13 +550,13 @@ def set_manual_override(
     conn.execute(
         """
         INSERT INTO safety_stock_schedules
-        (sku_id, warehouse_code, safety_stock_qty, effective_from, effective_to,
-         source, calc_json, expires_at, reason, actor, created_at)
-        VALUES (?,?,?,?,?, 'manual', ?, ?, ?, ?, ?)
+        (sku_id, warehouse_code, safety_stock_qty, red_min_qty, yellow_reorder_qty, green_max_qty,
+         effective_from, effective_to, source, calc_json, expires_at, reason, actor, created_at)
+        VALUES (?,?,?,?,?,?,?,?, 'manual', ?, ?, ?, ?, ?)
         """,
         (
-            sku_id, warehouse_code, qty, ef, et,
-            json.dumps({"manual_override": True, "final_ss": qty, "expires_at": expires_at}, ensure_ascii=False),
+            sku_id, warehouse_code, qty, red_q, qty, green_q, ef, et,
+            json.dumps({"manual_override": True, "final_ss": qty, "red_min_qty": red_q, "yellow_reorder_qty": qty, "green_max_qty": green_q, "expires_at": expires_at}, ensure_ascii=False),
             expires_at, reason, actor, ts,
         ),
     )
@@ -582,3 +605,112 @@ def get_model_overview(conn: sqlite3.Connection, *, factory: str = "all", limit:
         "events": list_event_calendar(conn),
         "items": items,
     }
+
+
+def ensure_safety_stock_seeded(conn: sqlite3.Connection) -> None:
+    """若 safety_stock_schedules 为空，自动预计算一版 DDMRP 红/黄/绿三色安全库存周计划。"""
+    ensure_v15_stage3_schema(conn)
+    try:
+        cnt = int(conn.execute("SELECT COUNT(*) FROM safety_stock_schedules").fetchone()[0] or 0)
+        if cnt == 0:
+            recompute_all(conn, factory="all", horizon_weeks=8, via_branch=False, actor="系统初始化")
+    except Exception:
+        pass
+
+
+def get_sku_ddmrp_bands(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    auto_seed: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """返回每个 SKU 的当前 DDMRP 三色缓冲带（red_min / yellow_reorder / green_max）与实时库存所在区间。
+
+    默认纯只读（auto_seed=False），不在 GET/排程读取路径执行 DDL 或写库，避免污染事务与失效只读缓存。
+    """
+    if auto_seed:
+        ensure_safety_stock_seeded(conn)
+    pol = _load_policy(conn)
+    red_ratio = float(pol.get("ddmrp_red_zone_ratio", 0.55))
+    green_days = float(pol.get("ddmrp_green_cycle_days", 5.0))
+    moq_val = float(pol.get("moq_cases", 200.0))
+    fac = (factory or "all").strip() or "all"
+
+    # 当前周分仓汇总（若旧库尚未迁移新列或表为空，纯内存兜底，不写库）
+    as_of_str = _as_of_date(conn).isoformat()
+    sched_map: dict[str, dict[str, Any]] = {}
+    try:
+        sched_rows = conn.execute(
+            """
+            SELECT sku_id,
+                   SUM(safety_stock_qty) AS ss_sum,
+                   SUM(COALESCE(red_min_qty, 0)) AS red_sum,
+                   SUM(COALESCE(yellow_reorder_qty, 0)) AS yellow_sum,
+                   SUM(COALESCE(green_max_qty, 0)) AS green_sum
+            FROM safety_stock_schedules
+            WHERE effective_from <= ? AND effective_to >= ?
+            GROUP BY sku_id
+            """,
+            (as_of_str, as_of_str),
+        ).fetchall()
+        sched_map = {str(r["sku_id"]): dict(r) for r in sched_rows}
+    except Exception:
+        sched_map = {}
+
+    stock_rows = conn.execute(
+        """
+        SELECT w.sku_id,
+               COALESCE(s.sku_name, w.sku_id) AS sku_name,
+               COALESCE(s.factory_code, '') AS factory_code,
+               COALESCE(s.shelf_life_days, 180) AS shelf_life_days,
+               COALESCE(s.pallet_qty, 50) AS pallet_qty,
+               SUM(w.on_hand) AS on_hand,
+               SUM(w.in_transit) AS in_transit,
+               SUM(w.safety_stock) AS fallback_ss,
+               SUM(w.avg_wk_demand) AS weekly_demand
+        FROM warehouse_sku_stock w
+        JOIN skus s ON s.sku_id = w.sku_id
+        WHERE (? = 'all' OR s.factory_code = ?)
+        GROUP BY w.sku_id, s.sku_name, s.factory_code, s.shelf_life_days, s.pallet_qty
+        """,
+        (fac, fac),
+    ).fetchall()
+
+    out: dict[str, dict[str, Any]] = {}
+    for r in stock_rows:
+        sid = str(r["sku_id"])
+        on_hand = round(float(r["on_hand"] or 0.0), 1)
+        wk_dem = max(0.0, float(r["weekly_demand"] or 0.0))
+        daily_dem = wk_dem / 7.0
+        shelf_days = float(r["shelf_life_days"] or 180.0)
+        sc = sched_map.get(sid)
+        if sc and float(sc.get("yellow_sum") or 0.0) > 0:
+            yellow_q = round(float(sc["yellow_sum"]), 1)
+            red_q = round(float(sc["red_sum"]), 1) if float(sc.get("red_sum") or 0.0) > 0 else round(yellow_q * red_ratio, 1)
+            green_q = round(float(sc["green_sum"]), 1) if float(sc.get("green_sum") or 0.0) > 0 else round(yellow_q + max(daily_dem * green_days, moq_val * 0.5), 1)
+        else:
+            yellow_q = round(max(0.0, float(r["fallback_ss"] or daily_dem * 7.0)), 1)
+            red_q = round(yellow_q * red_ratio, 1)
+            shelf_cap = max(yellow_q, max(0.0, shelf_days - 4.0) * daily_dem)
+            green_q = round(min(yellow_q + max(daily_dem * green_days, moq_val * 0.5), shelf_cap), 1)
+        if on_hand < red_q:
+            zone = "red"
+        elif on_hand < yellow_q:
+            zone = "yellow"
+        else:
+            zone = "green"
+        out[sid] = {
+            "sku_id": sid,
+            "sku_name": str(r["sku_name"]),
+            "factory_code": str(r["factory_code"]),
+            "pallet_qty": float(r["pallet_qty"] or 50.0),
+            "on_hand": on_hand,
+            "in_transit": round(float(r["in_transit"] or 0.0), 1),
+            "weekly_demand": round(wk_dem, 1),
+            "daily_demand": round(daily_dem, 2),
+            "red_min_qty": red_q,
+            "yellow_reorder_qty": yellow_q,
+            "green_max_qty": green_q,
+            "zone": zone,
+        }
+    return out

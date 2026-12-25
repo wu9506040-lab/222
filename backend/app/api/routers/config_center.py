@@ -70,10 +70,19 @@ class ConfigSnapshotReq(BaseModel):
 class ConfigSkuLineRateReq(BaseModel):
     sku_id: str
     line_code: str
-    net_rate: float
+    net_rate: float | None = None
     eff_factor: float | None = None
+    sku_maturity_factor: float | None = None
+    manual_rate_override: bool | None = None
     is_primary: bool | None = None
     is_enabled: bool = True
+    actor: str = "工艺工程师"
+
+
+class ConfigProcessUpdateReq(BaseModel):
+    default_rate: float | None = None
+    process_eff_factor: float | None = None
+    notes: str | None = None
     actor: str = "工艺工程师"
 
 
@@ -82,6 +91,28 @@ def config_center_processes() -> dict[str, Any]:
     with db_session() as conn:
         mat = config_center.get_sku_line_rate_matrix(conn)
         return ok({"processes": mat["processes"], "process_line_compat": mat["process_line_compat"]})
+
+
+@router.put("/config-center/processes/{process_code}")
+def config_center_update_process(
+    process_code: str,
+    body: ConfigProcessUpdateReq,
+    _user: dict[str, Any] = Depends(require_roles("管理层", "排程主管", "数据管理员")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                config_center.update_process_efficiency(
+                    conn,
+                    process_code=process_code,
+                    default_rate=body.default_rate,
+                    process_eff_factor=body.process_eff_factor,
+                    notes=body.notes,
+                    actor=body.actor or str(_user.get("display_name") or "工艺工程师"),
+                )
+            )
+    except ValueError as exc:
+        return err("CONFIG_PROCESS_ERROR", str(exc), 422)
 
 
 @router.get("/config-center/sku-line-rates")
@@ -107,6 +138,8 @@ def config_center_upsert_sku_line_rate(
                     line_code=body.line_code,
                     net_rate=body.net_rate,
                     eff_factor=body.eff_factor,
+                    sku_maturity_factor=body.sku_maturity_factor,
+                    manual_rate_override=body.manual_rate_override,
                     is_primary=body.is_primary,
                     is_enabled=body.is_enabled,
                     actor=body.actor or str(_user.get("display_name") or "工艺工程师"),

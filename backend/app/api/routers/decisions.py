@@ -400,6 +400,35 @@ def get_autonomy_trust_api() -> dict[str, Any]:
         return ok(plan_branch.get_trust_summary(conn))
 
 
+@router.get("/autonomy/zone-summary")
+def get_autonomy_zone_summary_api(
+    factory: str = Query(default="all"),
+    days: int = Query(default=7, ge=1, le=30),
+) -> dict[str, Any]:
+    from backend.app.services import autonomy_and_docs
+
+    with db_session() as conn:
+        return ok(autonomy_and_docs.get_autonomy_zone_summary(conn, factory=factory, days=days))
+
+
+@router.post("/autonomy/run-green-sweep")
+def run_green_zone_sweep_api(
+    body: dict[str, Any] | None = None,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import autonomy_and_docs
+
+    p = body or {}
+    with db_session() as conn:
+        return ok(
+            autonomy_and_docs.run_green_zone_auto_sweep(
+                conn,
+                factory=str(p.get("factory") or "all"),
+                actor=str(p.get("actor") or _user.get("display_name") or "分级自治引擎"),
+            )
+        )
+
+
 @router.post("/autonomy/outcomes/{outcome_id}/rate")
 def rate_outcome_api(
     outcome_id: str,

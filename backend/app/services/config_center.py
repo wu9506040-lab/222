@@ -747,11 +747,23 @@ def get_sku_line_rate_matrix(
     line_code: str | None = None,
     sku_id: str | None = None,
 ) -> dict[str, Any]:
-    """WP-13: 读取 (工艺 → 产线 → SKU) 工艺节拍矩阵，产线严格按 L1..L12 自然排序。"""
+    """WP-13 + v15.2: 读取三层节拍联动矩阵（工艺基准 × 工艺系数 × 线效 × SKU成熟度 = 有效节拍）。"""
+    from backend.app.db.migrations import ensure_v15_2_industrial_schema
+
     ensure_config_center_schema(conn)
+    ensure_v15_2_industrial_schema(conn)
     processes = [
         dict(r)
-        for r in conn.execute("SELECT * FROM processes ORDER BY process_code").fetchall()
+        for r in conn.execute(
+            """
+            SELECT p.*,
+                   COALESCE(p.process_eff_factor, 1.0) AS process_eff_factor,
+                   (SELECT COUNT(*) FROM sku_line_rates r WHERE r.process_code = p.process_code AND COALESCE(r.is_enabled, 1) = 1) AS linked_pair_count,
+                   (SELECT COUNT(DISTINCT r.sku_id) FROM sku_line_rates r WHERE r.process_code = p.process_code AND COALESCE(r.is_enabled, 1) = 1) AS linked_sku_count
+            FROM processes p
+            ORDER BY p.process_code
+            """
+        ).fetchall()
     ]
     compat = [
         dict(r)
@@ -793,16 +805,31 @@ def get_sku_line_rate_matrix(
                    r.line_code, COALESCE(l.line_name, r.line_code) AS line_name,
                    COALESCE(l.factory_code, '') AS factory_code,
                    COALESCE(l.net_rate, 100.0) AS line_std_net_rate,
+                   COALESCE(r.process_code, '') AS process_code,
+                   COALESCE(p.process_name, '') AS process_name,
+                   COALESCE(p.default_rate, l.net_rate, 100.0) AS process_base_rate,
+                   COALESCE(p.process_eff_factor, 1.0) AS process_eff_factor,
+                   COALESCE(r.sku_maturity_factor, 1.0) AS sku_maturity_factor,
+                   COALESCE(r.manual_rate_override, 0) AS manual_rate_override,
                    r.net_rate, r.eff_factor, r.is_primary,
                    COALESCE(r.is_enabled, 1) AS is_enabled, r.updated_at
             FROM sku_line_rates r
             LEFT JOIN skus s ON s.sku_id = r.sku_id
             LEFT JOIN production_lines l ON l.line_code = r.line_code
+            LEFT JOIN processes p ON p.process_code = r.process_code
             {where_sql}
             """,
             params,
         ).fetchall()
     ]
+    for item in rows:
+        item["formula_rate"] = round(
+            float(item.get("process_base_rate") or 100.0)
+            * float(item.get("process_eff_factor") or 1.0)
+            * float(item.get("eff_factor") or 1.0)
+            * float(item.get("sku_maturity_factor") or 1.0),
+            2,
+        )
     rows.sort(
         key=lambda r: (
             _natural_line_key(r.get("line_code")),
@@ -831,45 +858,204 @@ def get_sku_line_rate_matrix(
     }
 
 
+def update_process_efficiency(
+    conn: sqlite3.Connection,
+    *,
+    process_code: str,
+    default_rate: float | None = None,
+    process_eff_factor: float | None = None,
+    notes: str | None = None,
+    actor: str = "工艺工程师",
+) -> dict[str, Any]:
+    """v15.2 三层节拍联动：更新工艺基准节拍或工艺效率系数，自动级联重算全部非手工覆写 SKU×产线节拍与对应产线产能。"""
+    from backend.app.db.migrations import ensure_v15_2_industrial_schema
+
+    ensure_config_center_schema(conn)
+    ensure_v15_2_industrial_schema(conn)
+    pcode = str(process_code or "").strip().upper()
+    proc_row = conn.execute("SELECT * FROM processes WHERE process_code = ?", (pcode,)).fetchone()
+    if proc_row is None:
+        raise ValueError(f"未找到工艺编码：{pcode}")
+    proc = dict(proc_row)
+    old_base = max(1.0, float(proc.get("default_rate") or 100.0))
+    old_peff = max(0.1, float(proc.get("process_eff_factor") or 1.0))
+
+    new_base = round(float(default_rate), 2) if default_rate is not None else old_base
+    new_peff = round(float(process_eff_factor), 4) if process_eff_factor is not None else old_peff
+    if not (10.0 <= new_base <= 50000.0):
+        raise ValueError("工艺基准节拍须在 10~50000 箱/h 之间")
+    if not (0.2 <= new_peff <= 3.0):
+        raise ValueError("工艺效率系数须在 0.2~3.0 之间")
+    new_notes = str(notes).strip()[:300] if notes is not None else str(proc.get("notes") or "")
+    ts = now_iso()
+
+    conn.execute(
+        "UPDATE processes SET default_rate = ?, process_eff_factor = ?, notes = ?, updated_at = ? WHERE process_code = ?",
+        (new_base, new_peff, new_notes, ts, pcode),
+    )
+
+    ratio = (new_base * new_peff) / (old_base * old_peff)
+    linked = conn.execute(
+        """
+        SELECT sku_id, line_code, net_rate, eff_factor,
+               COALESCE(sku_maturity_factor, 1.0) AS sku_maturity_factor,
+               COALESCE(manual_rate_override, 0) AS manual_rate_override
+        FROM sku_line_rates
+        WHERE process_code = ?
+        """,
+        (pcode,),
+    ).fetchall()
+
+    updated_cnt = 0
+    old_sum = 0.0
+    new_sum = 0.0
+    for r in linked:
+        old_r = float(r["net_rate"] or 0.0)
+        old_sum += old_r
+        if int(r["manual_rate_override"] or 0) == 1:
+            new_sum += old_r
+            continue
+        leff = max(0.1, float(r["eff_factor"] or 1.0))
+        mat_f = max(0.25, float(r["sku_maturity_factor"] or 1.0))
+        calc_net = round(new_base * new_peff * leff * mat_f, 2)
+        new_sum += calc_net
+        conn.execute(
+            "UPDATE sku_line_rates SET net_rate = ?, updated_at = ? WHERE sku_id = ? AND line_code = ?",
+            (calc_net, ts, str(r["sku_id"]), str(r["line_code"])),
+        )
+        if table_exists(conn, "routing_operations"):
+            conn.execute(
+                "UPDATE routing_operations SET std_rate = ? WHERE sku_id = ? AND line_code = ?",
+                (round(calc_net / 0.95, 1), str(r["sku_id"]), str(r["line_code"])),
+            )
+        updated_cnt += 1
+
+    # 同步等比更新同品类产线的 net_rate，使产线级与工序级有效产能保持一致
+    pcat = str(proc.get("category") or "").strip()
+    updated_lines: list[str] = []
+    if pcat and abs(ratio - 1.0) > 1e-4:
+        line_rows = conn.execute(
+            "SELECT line_code, net_rate, std_rate FROM production_lines WHERE category = ?",
+            (pcat,),
+        ).fetchall()
+        for lr in line_rows:
+            n_net = round(max(10.0, float(lr["net_rate"] or 100.0) * ratio), 2)
+            n_std = round(max(10.0, float(lr["std_rate"] or 100.0) * ratio), 2)
+            conn.execute(
+                "UPDATE production_lines SET net_rate = ?, std_rate = ? WHERE line_code = ?",
+                (n_net, n_std, str(lr["line_code"])),
+            )
+            updated_lines.append(str(lr["line_code"]))
+
+    old_avg = round(old_sum / len(linked), 2) if linked else round(old_base * old_peff, 2)
+    new_avg = round(new_sum / len(linked), 2) if linked else round(new_base * new_peff, 2)
+    delta_pct = round((ratio - 1.0) * 100.0, 2)
+
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="更新工艺基准与三层节拍联动",
+        target_obj=f"{pcode} ({proc.get('process_name', pcode)})",
+        before_val=f"base={old_base}, eff={old_peff}",
+        after_val=f"base={new_base}, eff={new_peff}, linked={updated_cnt}, lines={','.join(updated_lines)}, Δ={delta_pct:+.1f}%",
+        approval_status="已生效",
+        notes="三层公式：有效节拍 = 工艺基准 × 工艺系数 × 线效 × SKU成熟度",
+    )
+    _invalidate_plan(conn)
+    updated_proc = dict(conn.execute("SELECT * FROM processes WHERE process_code = ?", (pcode,)).fetchone())
+    return {
+        "process": updated_proc,
+        "updated_sku_line_count": updated_cnt,
+        "updated_lines": updated_lines,
+        "old_avg_rate": old_avg,
+        "new_avg_rate": new_avg,
+        "rate_delta_pct": delta_pct,
+    }
+
+
 def upsert_sku_line_rate(
     conn: sqlite3.Connection,
     *,
     sku_id: str,
     line_code: str,
-    net_rate: float,
+    net_rate: float | None = None,
     eff_factor: float | None = None,
+    sku_maturity_factor: float | None = None,
+    manual_rate_override: bool | None = None,
     is_primary: bool | None = None,
     is_enabled: bool = True,
     actor: str = "工艺工程师",
 ) -> dict[str, Any]:
-    """WP-13: 维护单个 (产线 × SKU) 工艺节拍、效率系数、主/备线标记与启用开关。"""
+    """WP-13 + v15.2: 维护单个 (产线 × SKU) 三层节拍字段，支持成熟度联动与手工覆写开关。"""
+    from backend.app.db.migrations import ensure_v15_2_industrial_schema
+
     ensure_config_center_schema(conn)
+    ensure_v15_2_industrial_schema(conn)
     sid = str(sku_id or "").strip().upper()
     lc = str(line_code or "").strip().upper()
     if not sid or not lc:
         raise ValueError("sku_id 与 line_code 不能为空")
-    sku_row = conn.execute("SELECT sku_id, sku_name, main_line FROM skus WHERE sku_id = ?", (sid,)).fetchone()
+    sku_row = conn.execute("SELECT sku_id, sku_name, main_line, category FROM skus WHERE sku_id = ?", (sid,)).fetchone()
     if sku_row is None:
         raise ValueError(f"未找到 SKU：{sid}")
     line_row = conn.execute("SELECT line_code, line_name, net_rate, eff_ratio FROM production_lines WHERE line_code = ?", (lc,)).fetchone()
     if line_row is None:
         raise ValueError(f"未找到产线：{lc}")
-    try:
-        rate_val = round(float(net_rate), 2)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("节拍 net_rate 必须为有效数值") from exc
-    if not (1.0 <= rate_val <= 100000.0):
-        raise ValueError("独立节拍须在 1~100000 箱/h 之间")
+
+    existing = conn.execute(
+        """
+        SELECT net_rate, eff_factor, is_primary, COALESCE(is_enabled, 1) AS is_enabled,
+               COALESCE(process_code, '') AS process_code,
+               COALESCE(sku_maturity_factor, 1.0) AS sku_maturity_factor,
+               COALESCE(manual_rate_override, 0) AS manual_rate_override
+        FROM sku_line_rates WHERE sku_id = ? AND line_code = ?
+        """,
+        (sid, lc),
+    ).fetchone()
+
+    pcode = str(existing["process_code"] or "") if existing else ""
+    if not pcode and sku_row["category"]:
+        prow = conn.execute("SELECT process_code FROM processes WHERE category = ? LIMIT 1", (str(sku_row["category"]),)).fetchone()
+        if prow:
+            pcode = str(prow["process_code"])
+    proc_info = conn.execute("SELECT default_rate, COALESCE(process_eff_factor, 1.0) AS process_eff_factor FROM processes WHERE process_code = ?", (pcode,)).fetchone() if pcode else None
+    proc_base = max(1.0, float(proc_info["default_rate"] or line_row["net_rate"] or 100.0)) if proc_info else max(1.0, float(line_row["net_rate"] or 100.0))
+    proc_eff = max(0.1, float(proc_info["process_eff_factor"] or 1.0)) if proc_info else 1.0
+
+    mat_val = round(float(sku_maturity_factor), 4) if sku_maturity_factor is not None else (float(existing["sku_maturity_factor"] or 1.0) if existing else 1.0)
+    if not (0.25 <= mat_val <= 3.0):
+        raise ValueError("SKU 成熟度系数须在 0.25~3.0 之间")
+    override_int = int(bool(manual_rate_override)) if manual_rate_override is not None else (int(existing["manual_rate_override"] or 0) if existing else 0)
 
     line_base = max(1.0, float(line_row["net_rate"] or 100.0))
-    eff_val = round(float(eff_factor), 3) if eff_factor is not None else round(rate_val / line_base, 3)
+    if eff_factor is not None:
+        eff_val = round(float(eff_factor), 3)
+    elif existing is not None:
+        eff_val = round(float(existing["eff_factor"] or 1.0), 3)
+    elif net_rate is not None:
+        eff_val = round(float(net_rate) / line_base, 3)
+    else:
+        eff_val = 1.0
     if not (0.1 <= eff_val <= 5.0):
         raise ValueError("效率系数 eff_factor 须在 0.1~5.0 之间")
 
-    existing = conn.execute(
-        "SELECT net_rate, eff_factor, is_primary, COALESCE(is_enabled, 1) AS is_enabled FROM sku_line_rates WHERE sku_id = ? AND line_code = ?",
-        (sid, lc),
-    ).fetchone()
+    if sku_maturity_factor is not None and override_int == 0 and net_rate is None:
+        rate_val = round(proc_base * proc_eff * eff_val * mat_val, 2)
+    elif net_rate is not None:
+        try:
+            rate_val = round(float(net_rate), 2)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("节拍 net_rate 必须为有效数值") from exc
+    elif override_int == 0:
+        rate_val = round(proc_base * proc_eff * eff_val * mat_val, 2)
+    elif existing is not None:
+        rate_val = round(float(existing["net_rate"]), 2)
+    else:
+        rate_val = round(proc_base * proc_eff * eff_val * mat_val, 2)
+
+    if not (1.0 <= rate_val <= 100000.0):
+        raise ValueError("独立节拍须在 1~100000 箱/h 之间")
+
     if is_primary is None:
         primary_int = int(existing["is_primary"]) if existing is not None else (1 if str(sku_row["main_line"] or "") == lc else 0)
     else:
@@ -882,16 +1068,20 @@ def upsert_sku_line_rate(
 
     conn.execute(
         """
-        INSERT INTO sku_line_rates (sku_id, line_code, net_rate, eff_factor, is_primary, is_enabled, updated_at)
-        VALUES (?,?,?,?,?,?,?)
+        INSERT INTO sku_line_rates
+        (sku_id, line_code, net_rate, eff_factor, is_primary, is_enabled, process_code, sku_maturity_factor, manual_rate_override, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(sku_id, line_code) DO UPDATE SET
             net_rate=excluded.net_rate,
             eff_factor=excluded.eff_factor,
             is_primary=excluded.is_primary,
             is_enabled=excluded.is_enabled,
+            process_code=excluded.process_code,
+            sku_maturity_factor=excluded.sku_maturity_factor,
+            manual_rate_override=excluded.manual_rate_override,
             updated_at=excluded.updated_at
         """,
-        (sid, lc, rate_val, eff_val, primary_int, enabled_int, ts),
+        (sid, lc, rate_val, eff_val, primary_int, enabled_int, pcode, mat_val, override_int, ts),
     )
     if primary_int == 1 and table_exists(conn, "routing_operations"):
         std_r = round(rate_val / max(0.5, float(line_row["eff_ratio"] or 0.95)), 1)
@@ -925,6 +1115,10 @@ def upsert_sku_line_rate(
         "eff_factor": eff_val,
         "is_primary": primary_int,
         "is_enabled": enabled_int,
+        "process_code": pcode,
+        "sku_maturity_factor": mat_val,
+        "manual_rate_override": override_int,
+        "formula_rate": round(proc_base * proc_eff * eff_val * mat_val, 2),
         "updated_at": ts,
     }
 

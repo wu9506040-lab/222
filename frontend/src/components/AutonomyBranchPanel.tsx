@@ -164,26 +164,78 @@ export default function AutonomyBranchPanel() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [diffBranch, setDiffBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [greenSweepBusy, setGreenSweepBusy] = useState(false);
+  const [greenDigestOpen, setGreenDigestOpen] = useState(false);
+  const [zoneSummary, setZoneSummary] = useState<{
+    green: {
+      today_count: number;
+      recent_count: number;
+      headline: string;
+      items: Array<{ id: number; digest_date: string; action_type: string; summary: string; created_at: string }>;
+    };
+    yellow: { pending_count: number; auto_merge_eligible_count: number };
+    red: {
+      alert_count: number;
+      bd_downtime_count: number;
+      qms_hold_count: number;
+      red_ddmrp_sku_count: number;
+      items: Array<{ kind: string; label: string; detail: string }>;
+    };
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     try {
       const roleFilter = currentUser.role === '管理层' ? 'all' : currentUser.role;
-      const [pendingRes, allRes, trustRes, polRes, schedRes] = await Promise.all([
+      const [pendingRes, allRes, trustRes, polRes, schedRes, zoneRes] = await Promise.all([
         apiGet<{ items: PlanBranchItem[] }>('/plan-branches', { status: 'awaiting_confirm', owner_role: roleFilter, limit: 20 }),
         apiGet<{ items: PlanBranchItem[] }>('/plan-branches', { status: 'all', limit: 12 }),
         apiGet<TrustSummary>('/autonomy/trust'),
         apiGet<AutonomyPolicyState>('/autonomy/policy'),
         apiGet<AutoPlanScheduleState>('/auto-plan/schedule'),
+        apiGet<{
+          green: {
+            today_count: number;
+            recent_count: number;
+            headline: string;
+            items: Array<{ id: number; digest_date: string; action_type: string; summary: string; created_at: string }>;
+          };
+          yellow: { pending_count: number; auto_merge_eligible_count: number };
+          red: {
+            alert_count: number;
+            bd_downtime_count: number;
+            qms_hold_count: number;
+            red_ddmrp_sku_count: number;
+            items: Array<{ kind: string; label: string; detail: string }>;
+          };
+        }>('/autonomy/zone-summary', { factory: factory || 'all' }),
       ]);
       setBranches(pendingRes.items || []);
       setRecentBranches((allRes.items || []).filter((b) => b.status === 'merged' || b.status === 'auto_merged').slice(0, 5));
       setTrust(trustRes);
       setPolicy(polRes);
       setSchedule(schedRes);
+      setZoneSummary(zoneRes);
     } catch {
       // 非阻断式加载，避免影响下方异常表渲染
     }
-  }, [currentUser.role]);
+  }, [currentUser.role, factory]);
+
+  const handleGreenSweep = async () => {
+    setGreenSweepBusy(true);
+    try {
+      const res = await apiPost<{ message: string; executed_count: number }>('/autonomy/run-green-sweep', {
+        factory: factory || 'all',
+        actor: currentUser.display_name,
+      });
+      pushToast('ok', res.message || '绿区自愈扫描已完成');
+      await loadData();
+      refreshAll();
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : '绿区扫描失败');
+    } finally {
+      setGreenSweepBusy(false);
+    }
+  };
 
   useEffect(() => {
     void loadData();
@@ -357,6 +409,93 @@ export default function AutonomyBranchPanel() {
           </button>
         </div>
       </div>
+
+      {/* v15.2 分级自治红/黄/绿三区运行态势（Management by Exception） */}
+      {zoneSummary && (
+        <div
+          data-testid="v152-autonomy-zones"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <strong style={{ fontSize: 12.5, color: '#065f46' }}>🟢 绿区 · 全自动静默执行</strong>
+              <span className="pill pill-ok tnum">{zoneSummary.green.today_count} 笔</span>
+            </div>
+            <div style={{ fontSize: 11.5, color: '#047857', marginTop: 4 }}>{zoneSummary.green.headline}</div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                style={{ borderColor: '#6ee7b7', color: '#065f46', background: '#fff' }}
+                disabled={greenSweepBusy}
+                onClick={() => void handleGreenSweep()}
+              >
+                {greenSweepBusy ? '扫描中…' : '⚡ 绿区自愈扫描'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs"
+                style={{ borderColor: '#a7f3d0', color: '#047857', background: 'transparent' }}
+                onClick={() => setGreenDigestOpen((v) => !v)}
+              >
+                {greenDigestOpen ? '收起日报 ▲' : `静默日报 (${zoneSummary.green.recent_count}) ▼`}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <strong style={{ fontSize: 12.5, color: '#92400e' }}>🟡 黄区 · 沙箱算账待拍板</strong>
+              <span className="pill pill-warn tnum">{zoneSummary.yellow.pending_count} 个分支</span>
+            </div>
+            <div style={{ fontSize: 11.5, color: '#b45309', marginTop: 4 }}>
+              越界护栏/需加班或动冻结区，已算清成本影响待人工批复（低风险可自动合并 {zoneSummary.yellow.auto_merge_eligible_count} 个）。
+            </div>
+          </div>
+
+          <div style={{ padding: '10px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <strong style={{ fontSize: 12.5, color: '#991b1b' }}>🔴 红区 · 突发事故强预警</strong>
+              <span className="pill pill-err tnum">{zoneSummary.red.alert_count} 项</span>
+            </div>
+            <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 4 }}>
+              突发故障 {zoneSummary.red.bd_downtime_count} · QMS 隔离 {zoneSummary.red.qms_hold_count} · DDMRP 红区缺口 {zoneSummary.red.red_ddmrp_sku_count} SKU
+            </div>
+          </div>
+        </div>
+      )}
+      {greenDigestOpen && zoneSummary && (
+        <div
+          style={{
+            marginBottom: 10,
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: '#f8fafc',
+            border: '1px solid #cbd5e1',
+            fontSize: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <strong>近 7 天绿区全自动静默处理记录</strong>
+          {zoneSummary.green.items.length === 0 ? (
+            <span className="sub-text">暂无记录，点击「绿区自愈扫描」即可巡检低风险可吸收余量。</span>
+          ) : (
+            zoneSummary.green.items.slice(0, 8).map((it) => (
+              <div key={it.id} style={{ color: '#334155' }}>
+                <span className="tnum" style={{ color: '#64748b', marginRight: 6 }}>{it.digest_date}</span>
+                {it.summary}
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {/* Block 1: 待确认分支白盒卡 */}
       {branches.length === 0 ? (

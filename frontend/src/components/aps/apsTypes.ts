@@ -158,6 +158,7 @@ export interface ApsOverviewV3 {
   daily_calendar_matrix?: Record<string, DailyCalendarCell[]>;
   undo_stack?: UndoStackItem[];
   available_skus?: AvailableSkuItem[];
+  smart_batching_summary?: SmartBatchingSummary;
   regenerate_summary?: {
     mode: string;
     mode_label: string;
@@ -232,4 +233,103 @@ export interface PeggingTraceData {
   demand_pegging?: Record<string, unknown>;
   constraint_causes?: Array<{ category: string; severity: string; title: string; detail: string }>;
   rescue_options?: RescueOption[];
+}
+
+export interface VisualSegment {
+  leftPct: number;
+  widthPct: number;
+}
+
+export interface ElasticCipPreview {
+  leftPct: number;
+  widthPct: number;
+  hours: number;
+  label: string;
+  kind: 'zero' | 'light' | 'cip';
+}
+
+export interface RippledJobPreview {
+  moId: string;
+  leftPct: number;
+  widthPct: number;
+  startHour: number;
+  deltaHours: number;
+  segments: VisualSegment[];
+}
+
+export interface LiveRippleResult {
+  lineCode: string;
+  date: string;
+  dayIdx: number;
+  startHour: number;
+  clockStart: string;
+  clockEnd: string;
+  gapHours: number | null;
+  leftPct: number;
+  widthPct: number;
+  dragSegments: VisualSegment[];
+  elasticCip: ElasticCipPreview;
+  isForbidden: boolean;
+  forbiddenReason: string;
+  rippledJobs: Record<string, RippledJobPreview>;
+  rippleCount: number;
+}
+
+export interface SmartBatchingAbsorption {
+  mo_id: string;
+  sku_id: string;
+  sku_name: string;
+  line_code: string;
+  original_qty: number;
+  scheduled_qty: number;
+  absorbed_qty: number;
+  ddmrp_zone: string;
+  reason: string;
+}
+
+export interface SmartBatchingSplit {
+  mo_id: string;
+  sku_id: string;
+  sku_name: string;
+  line_code: string;
+  original_qty: number;
+  primary_qty: number;
+  split_qty: number;
+  min_split_guard: number;
+  merge_into_next_campaign?: boolean;
+  reason: string;
+}
+
+export interface SmartBatchingCampaign {
+  campaign_id: string;
+  process_code: string;
+  process_name: string;
+  target_line_code: string;
+  target_line_name: string;
+  mo_ids: string[];
+  sku_names: string[];
+  combined_qty: number;
+  line_daily_cap: number;
+  saved_setup_hours: number;
+  net_gain_hours: number;
+  summary: string;
+}
+
+export interface SmartBatchingSummary {
+  enabled_flags?: {
+    enable_dynamic_lot_split: boolean;
+    enable_green_buffer_absorption: boolean;
+    enable_cross_line_campaign: boolean;
+    min_split_qty_cases: number;
+  };
+  buffer_absorptions: SmartBatchingAbsorption[];
+  lot_splits: SmartBatchingSplit[];
+  cross_line_campaigns: SmartBatchingCampaign[];
+  counts: {
+    absorbed_count: number;
+    absorbed_qty_total: number;
+    split_count: number;
+    campaign_count: number;
+    saved_setup_hours: number;
+  };
 }

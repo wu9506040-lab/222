@@ -314,7 +314,8 @@ export default function ConfigCenterPage() {
   const [matrixLineFilter, setMatrixLineFilter] = useState('ALL');
   const [matrixSkuQuery, setMatrixSkuQuery] = useState('');
   const [matrixRoleFilter, setMatrixRoleFilter] = useState<'all' | 'primary' | 'alt'>('all');
-  const [matrixDrafts, setMatrixDrafts] = useState<Record<string, { net_rate: string; is_enabled: boolean }>>({});
+  const [matrixDrafts, setMatrixDrafts] = useState<Record<string, { net_rate: string; maturity: string; is_enabled: boolean }>>({});
+  const [processDrafts, setProcessDrafts] = useState<Record<string, { default_rate: string; process_eff_factor: string }>>({});
   const [matrixAddForm, setMatrixAddForm] = useState({ sku_id: '', line_code: 'L1', net_rate: '120', is_primary: false, is_enabled: true });
   const [bomSku, setBomSku] = useState('');
   const [bomRows, setBomRows] = useState<Dict[]>([]);
@@ -497,10 +498,49 @@ export default function ConfigCenterPage() {
       );
   }, [boot, matrixLineFilter, matrixSkuQuery, matrixRoleFilter]);
 
+  const saveProcessEfficiency = async (p: Dict) => {
+    const pcode = txt(p.process_code);
+    const draft = processDrafts[pcode];
+    const nextBase = Number(draft ? draft.default_rate : p.default_rate);
+    const nextEff = Number(draft ? draft.process_eff_factor : (p.process_eff_factor ?? 1.0));
+    if (!Number.isFinite(nextBase) || nextBase < 10 || !Number.isFinite(nextEff) || nextEff < 0.2) {
+      pushToast('err', '请输入有效的工艺基准节拍（≥10）与效率系数（≥0.2）');
+      return;
+    }
+    setBusy(`proc-${pcode}`);
+    try {
+      const res = await apiPut<{ updated_sku_line_count: number; rate_delta_pct: number }>(
+        `/config-center/processes/${encodeURIComponent(pcode)}`,
+        {
+          default_rate: nextBase,
+          process_eff_factor: nextEff,
+          actor: currentUser.display_name,
+        },
+      );
+      pushToast(
+        'ok',
+        `已更新工艺「${txt(p.process_name)}」：联动重算 ${res.updated_sku_line_count} 条 SKU×产线节拍（变化 ${res.rate_delta_pct >= 0 ? '+' : ''}${res.rate_delta_pct}%）`,
+      );
+      setProcessDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[pcode];
+        return copy;
+      });
+      load();
+      refreshAll();
+    } catch (e) {
+      pushToast('err', e instanceof Error ? e.message : '工艺联动保存失败');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const saveSkuLineRateRow = async (row: Dict) => {
     const key = `${txt(row.line_code)}@${txt(row.sku_id)}`;
     const draft = matrixDrafts[key];
     const nextRate = Number(draft ? draft.net_rate : row.net_rate);
+    const nextMat = Number(draft ? draft.maturity : (row.sku_maturity_factor ?? 1.0));
+    const matChanged = Boolean(draft && Number(draft.maturity) !== num(row.sku_maturity_factor, 1.0) && draft.net_rate === txt(row.net_rate));
     const nextEnabled = draft ? draft.is_enabled : Boolean(num(row.is_enabled, 1));
     if (!Number.isFinite(nextRate) || nextRate <= 0) {
       pushToast('err', '请输入有效的正数节拍');
@@ -511,12 +551,13 @@ export default function ConfigCenterPage() {
       await apiPut('/config-center/sku-line-rates', {
         sku_id: txt(row.sku_id),
         line_code: txt(row.line_code),
-        net_rate: nextRate,
+        net_rate: matChanged ? undefined : nextRate,
+        sku_maturity_factor: Number.isFinite(nextMat) ? nextMat : 1.0,
         is_primary: Boolean(num(row.is_primary)),
         is_enabled: nextEnabled,
         actor: currentUser.display_name,
       });
-      pushToast('ok', `已更新 ${txt(row.line_code)} × ${txt(row.sku_id)} 节拍为 ${nextRate} ${_rateUom}（${nextEnabled ? '启用' : '停用'}）`);
+      pushToast('ok', `已更新 ${txt(row.line_code)} × ${txt(row.sku_id)}（成熟度 ${nextMat.toFixed(2)}，${nextEnabled ? '启用' : '停用'}）`);
       setMatrixDrafts((prev) => {
         const copy = { ...prev };
         delete copy[key];
@@ -1402,19 +1443,89 @@ export default function ConfigCenterPage() {
             </div>
 
             {(boot.processes || []).length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                {(boot.processes || []).map((p) => {
-                  const pcode = txt(p.process_code);
-                  const compatLines = (boot.process_line_compat || [])
-                    .filter((c) => txt(c.process_code) === pcode)
-                    .map((c) => `${txt(c.line_code)}(${Math.round(num(c.eff_factor, 1) * 100)}%)`)
-                    .join(' / ');
-                  return (
-                    <span key={pcode} className="pill pill-neutral" title={txt(p.notes)}>
-                      <strong>{txt(p.process_name)}</strong>：{compatLines || '—'}
-                    </span>
-                  );
-                })}
+              <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                  <strong style={{ fontSize: 13, color: '#0f172a' }}>工艺基准与三层节拍联动</strong>
+                  <span style={{ fontSize: 11.5, color: '#64748b' }}>有效节拍 = 工艺基准 × 工艺效率系数 × 产线系数 × SKU 成熟度（改一次，全品类同工艺自动抬升）</span>
+                </div>
+                <div className="tbl-wrap" style={{ overflowX: 'auto' }}>
+                  <table className="tbl cc-table" style={{ width: '100%', fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        <th>工艺编码</th>
+                        <th>工艺名称</th>
+                        <th>关联 SKU/产线</th>
+                        <th>基准节拍({_rateUom})</th>
+                        <th>工艺效率系数</th>
+                        <th>兼容产线</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(boot.processes || []).map((p) => {
+                        const pcode = txt(p.process_code);
+                        const pdraft = processDrafts[pcode];
+                        const curBase = pdraft ? pdraft.default_rate : txt(p.default_rate, '100');
+                        const curEff = pdraft ? pdraft.process_eff_factor : txt(p.process_eff_factor ?? 1.0, '1.0');
+                        const compatLines = (boot.process_line_compat || [])
+                          .filter((c) => txt(c.process_code) === pcode)
+                          .map((c) => `${txt(c.line_code)}(${Math.round(num(c.eff_factor, 1) * 100)}%)`)
+                          .join(' / ');
+                        return (
+                          <tr key={pcode}>
+                            <td className="tnum"><strong>{pcode}</strong></td>
+                            <td>{txt(p.process_name)}</td>
+                            <td className="tnum">{num(p.linked_sku_count, 0)} SKU / {num(p.linked_pair_count, 0)} 对</td>
+                            <td>
+                              <input
+                                className="text-input tnum"
+                                style={{ width: 76, padding: '3px 6px' }}
+                                type="number"
+                                step="1"
+                                min="10"
+                                value={curBase}
+                                onChange={(e) =>
+                                  setProcessDrafts((prev) => ({
+                                    ...prev,
+                                    [pcode]: { default_rate: e.target.value, process_eff_factor: curEff },
+                                  }))
+                                }
+                              />
+                            </td>
+                            <td>
+                              <input
+                                className="text-input tnum"
+                                style={{ width: 72, padding: '3px 6px' }}
+                                type="number"
+                                step="0.05"
+                                min="0.2"
+                                max="3"
+                                value={curEff}
+                                onChange={(e) =>
+                                  setProcessDrafts((prev) => ({
+                                    ...prev,
+                                    [pcode]: { default_rate: curBase, process_eff_factor: e.target.value },
+                                  }))
+                                }
+                              />
+                            </td>
+                            <td style={{ fontSize: 11.5, color: '#475569' }}>{compatLines || '—'}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className={`btn btn-xs ${pdraft ? 'btn-primary' : 'btn-soft'}`}
+                                disabled={busy === `proc-${pcode}`}
+                                onClick={() => void saveProcessEfficiency(p)}
+                              >
+                                {busy === `proc-${pcode}` ? '联动中…' : '保存并联动'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -1467,23 +1578,25 @@ export default function ConfigCenterPage() {
             <div className="tbl-wrap" style={{ maxHeight: 460, overflowY: 'auto', overflowX: 'auto' }}>
               <table className="tbl cc-table" style={{ width: '100%', tableLayout: 'fixed', fontSize: 12.5 }}>
                 <colgroup>
-                  <col style={{ width: '12%' }} />
-                  <col style={{ width: '27%' }} />
-                  <col style={{ width: '7%' }} />
                   <col style={{ width: '11%' }} />
-                  <col style={{ width: '13%' }} />
+                  <col style={{ width: '24%' }} />
+                  <col style={{ width: '8%' }} />
                   <col style={{ width: '9%' }} />
                   <col style={{ width: '11%' }} />
                   <col style={{ width: '10%' }} />
+                  <col style={{ width: '8%' }} />
+                  <col style={{ width: '10%' }} />
+                  <col style={{ width: '9%' }} />
                 </colgroup>
                 <thead>
                   <tr>
                     <th>产线</th>
                     <th>SKU</th>
-                    <th>品类</th>
+                    <th>工艺</th>
                     <th>角色</th>
                     <th>独立节拍({_rateUom})</th>
-                    <th>效率</th>
+                    <th>SKU成熟度</th>
+                    <th>线效</th>
                     <th>启用开关</th>
                     <th>操作</th>
                   </tr>
@@ -1493,13 +1606,14 @@ export default function ConfigCenterPage() {
                     const key = `${txt(r.line_code)}@${txt(r.sku_id)}`;
                     const draft = matrixDrafts[key];
                     const curRate = draft ? draft.net_rate : txt(r.net_rate);
+                    const curMat = draft ? draft.maturity : txt(r.sku_maturity_factor ?? 1.0);
                     const curEnabled = draft ? draft.is_enabled : Boolean(num(r.is_enabled, 1));
                     const isDirty = Boolean(draft);
                     return (
                       <tr key={key}>
                         <td style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><strong>{txt(r.line_code)}</strong> {txt(r.line_name).replace(new RegExp(`^${txt(r.line_code)}\\s*`), '')}</td>
                         <td style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${txt(r.sku_id)} ${txt(r.sku_name)}`}><strong>{txt(r.sku_id)}</strong> {txt(r.sku_name)}</td>
-                        <td>{txt(r.category)}</td>
+                        <td style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={txt(r.process_name || r.category)}>{txt(r.process_name || r.category).slice(0, 4)}</td>
                         <td>
                           <span className={`pill ${num(r.is_primary) ? 'pill-ok' : 'pill-neutral'}`}>
                             {num(r.is_primary) ? '主产线' : '替代线'}
@@ -1508,7 +1622,7 @@ export default function ConfigCenterPage() {
                         <td>
                           <input
                             className="text-input tnum"
-                            style={{ width: 72, padding: '4px 6px' }}
+                            style={{ width: 68, padding: '4px 6px' }}
                             type="number"
                             step="0.5"
                             min="1"
@@ -1516,7 +1630,25 @@ export default function ConfigCenterPage() {
                             onChange={(e) =>
                               setMatrixDrafts((prev) => ({
                                 ...prev,
-                                [key]: { net_rate: e.target.value, is_enabled: curEnabled },
+                                [key]: { net_rate: e.target.value, maturity: curMat, is_enabled: curEnabled },
+                              }))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            className="text-input tnum"
+                            style={{ width: 62, padding: '4px 6px' }}
+                            type="number"
+                            step="0.05"
+                            min="0.25"
+                            max="3"
+                            value={curMat}
+                            title={`三层公式参考：${txt(r.formula_rate ?? r.net_rate)} ${_rateUom}`}
+                            onChange={(e) =>
+                              setMatrixDrafts((prev) => ({
+                                ...prev,
+                                [key]: { net_rate: curRate, maturity: e.target.value, is_enabled: curEnabled },
                               }))
                             }
                           />
@@ -1530,7 +1662,7 @@ export default function ConfigCenterPage() {
                               onChange={(e) =>
                                 setMatrixDrafts((prev) => ({
                                   ...prev,
-                                  [key]: { net_rate: curRate, is_enabled: e.target.checked },
+                                  [key]: { net_rate: curRate, maturity: curMat, is_enabled: e.target.checked },
                                 }))
                               }
                             />

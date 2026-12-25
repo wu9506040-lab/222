@@ -1351,3 +1351,214 @@ def check_and_run_due_schedule(conn: sqlite3.Connection) -> dict[str, Any] | Non
             "UPDATE auto_plan_schedule SET lock_token = '', locked_until = '' WHERE id = 1 AND lock_token = ?",
             (token,),
         )
+
+
+# ============================================================================
+# v15.2 分级自治红/黄/绿三区闭环（绿区静默自愈日报 + 黄区沙箱分支 + 红区强预警）
+# ============================================================================
+
+
+def record_green_auto_adjustment(
+    conn: sqlite3.Connection,
+    *,
+    action_type: str,
+    summary: str,
+    sku_id: str = "",
+    mo_id: str = "",
+    line_code: str = "",
+    qty_delta: float = 0.0,
+    detail: dict[str, Any] | None = None,
+) -> None:
+    from backend.app.db.migrations import ensure_v15_2_industrial_schema
+
+    ensure_v15_2_industrial_schema(conn)
+    ts = now_iso()
+    digest_date = ts[:10]
+    conn.execute(
+        """
+        INSERT INTO autonomy_green_digest
+        (digest_date, zone, action_type, sku_id, mo_id, line_code, qty_delta, summary, detail_json, created_at)
+        VALUES (?, 'green', ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            digest_date,
+            str(action_type or "auto_adjust"),
+            str(sku_id or ""),
+            str(mo_id or ""),
+            str(line_code or ""),
+            round(float(qty_delta or 0.0), 1),
+            str(summary or "")[:300],
+            json.dumps(detail or {}, ensure_ascii=False),
+            ts,
+        ),
+    )
+
+
+def run_green_zone_auto_sweep(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    actor: str = "分级自治引擎",
+) -> dict[str, Any]:
+    """执行绿区静默自动微调扫描：仅在不动冻结区、零加班费且位于 DDMRP 绿区时自动吸收低于 MOQ 的余量并记日志。"""
+    from backend.app.db.migrations import ensure_v15_2_industrial_schema
+    from backend.app.services import aps_smart_batching, safety_stock_engine
+
+    ensure_v15_2_industrial_schema(conn)
+    expired_cleared = safety_stock_engine.expire_manual_overrides(conn)
+    if expired_cleared > 0:
+        record_green_auto_adjustment(
+            conn,
+            action_type="expire_manual_ss",
+            summary=f"绿区自动清理 {expired_cleared} 条已过期人工安全库存覆写并回落模型值",
+            qty_delta=0.0,
+            detail={"expired_cleared": expired_cleared},
+        )
+
+    res = aps_smart_batching.apply_smart_batching(
+        conn,
+        factory=factory,
+        horizon_days=14,
+        apply_absorptions=True,
+        apply_splits=False,
+        apply_campaigns=False,
+        actor=actor,
+    )
+    executed_cnt = int(res.get("absorbed_applied") or 0) + (1 if expired_cleared > 0 else 0)
+    absorbed_qty = round(
+        sum(float(x.get("absorbed_qty") or 0.0) for x in (res.get("summary") or {}).get("buffer_absorptions") or []),
+        1,
+    )
+    if executed_cnt == 0:
+        today = now_iso()[:10]
+        already_logged = conn.execute(
+            "SELECT 1 FROM autonomy_green_digest WHERE digest_date = ? AND action_type = 'daily_health_check' LIMIT 1",
+            (today,),
+        ).fetchone()
+        if not already_logged:
+            record_green_auto_adjustment(
+                conn,
+                action_type="daily_health_check",
+                summary="绿区巡检完成：所有低风险波动均位于 DDMRP 绿区缓冲带内，无需微调",
+                detail={"factory": factory},
+            )
+    return {
+        "executed_count": executed_cnt,
+        "absorbed_applied": int(res.get("absorbed_applied") or 0),
+        "expired_ss_cleared": expired_cleared,
+        "absorbed_qty_total": absorbed_qty,
+        "snapshot_id": str(res.get("snapshot_id") or ""),
+        "message": (
+            f"绿区全自动静默处理了 {executed_cnt} 笔微调（未触碰冻结区，零加班成本）"
+            if executed_cnt > 0
+            else "绿区巡检完毕：当前库存与排程平稳，无待吸收碎单余量"
+        ),
+    }
+
+
+def get_autonomy_zone_summary(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    days: int = 7,
+) -> dict[str, Any]:
+    """返回分级自治红/黄/绿三区运行态势（Management by Exception 统一视图，纯只读不触发 DDL）。"""
+    from backend.app.db.adapter import table_exists
+    from backend.app.services import safety_stock_engine
+
+    fac = (factory or "all").strip() or "all"
+    today = now_iso()[:10]
+    since_dt = (datetime.now() - timedelta(days=max(1, int(days)))).strftime("%Y-%m-%d")
+
+    today_cnt = 0
+    green_items: list[dict[str, Any]] = []
+    if table_exists(conn, "autonomy_green_digest"):
+        today_cnt = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM autonomy_green_digest WHERE digest_date = ? AND action_type != 'daily_health_check'",
+                (today,),
+            ).fetchone()[0]
+            or 0
+        )
+        digest_rows = conn.execute(
+            """
+            SELECT id, digest_date, zone, action_type, sku_id, mo_id, line_code, qty_delta, summary, created_at
+            FROM autonomy_green_digest
+            WHERE digest_date >= ?
+            ORDER BY id DESC
+            LIMIT 20
+            """,
+            (since_dt,),
+        ).fetchall()
+        green_items = [dict(r) for r in digest_rows]
+
+    # 黄区：Plan Branch 待人工拍板
+    yellow_items: list[dict[str, Any]] = []
+    if table_exists(conn, "plan_branches"):
+        yellow_rows = conn.execute(
+            """
+            SELECT branch_id, title, risk_level, owner_role, auto_merge_at, created_at
+            FROM plan_branches
+            WHERE status = 'awaiting_confirm'
+            ORDER BY created_at DESC
+            LIMIT 20
+            """
+        ).fetchall()
+        yellow_items = [dict(r) for r in yellow_rows]
+    yellow_auto_ok = sum(1 for y in yellow_items if str(y.get("risk_level") or "") == "low")
+
+    # 红区：突发故障(BD) / QMS隔离 / DDMRP红区告急 SKU
+    bd_cnt = 0
+    qms_cnt = 0
+    red_items: list[dict[str, Any]] = []
+    try:
+        bd_rows = conn.execute(
+            "SELECT id, line_code, reason, hours FROM downtime_events WHERE COALESCE(event_category, 'PM') = 'BD' AND COALESCE(status, 'active') = 'active' LIMIT 10"
+        ).fetchall()
+        bd_cnt = len(bd_rows)
+        for r in bd_rows:
+            red_items.append({"kind": "bd_downtime", "label": f"产线 {r['line_code']} 突发故障", "detail": f"{r['reason'] or '待排查'}（影响 {r['hours']}h）"})
+    except Exception:
+        pass
+    try:
+        qms_rows = conn.execute(
+            "SELECT hold_id, item_code, reason, qty FROM qms_holds WHERE status = 'active' LIMIT 10"
+        ).fetchall()
+        qms_cnt = len(qms_rows)
+        for r in qms_rows:
+            red_items.append({"kind": "qms_hold", "label": f"QMS 质量隔离 {r['item_code']}", "detail": f"{r['reason'] or '待检'}（{r['qty']} 箱/件）"})
+    except Exception:
+        pass
+    ddmrp_bands = safety_stock_engine.get_sku_ddmrp_bands(conn, factory=fac, auto_seed=False)
+    red_skus = [b for b in ddmrp_bands.values() if b["zone"] == "red"]
+    for b in red_skus[:6]:
+        red_items.append({
+            "kind": "ddmrp_red",
+            "label": f"{b['sku_id']} {b['sku_name']}",
+            "detail": f"在库 {b['on_hand']:,.0f} < 红区底线 {b['red_min_qty']:,.0f} 箱",
+        })
+
+    pol_row = conn.execute("SELECT autonomy_mode, auto_merge_delay_minutes, max_auto_merges_per_day FROM autonomy_policy WHERE id = 1").fetchone()
+    pol_sum = dict(pol_row) if pol_row else {"autonomy_mode": "branch_confirm", "auto_merge_delay_minutes": 120, "max_auto_merges_per_day": 3}
+
+    return {
+        "green": {
+            "today_count": today_cnt,
+            "recent_count": len(green_items),
+            "headline": f"今日绿区全自动静默处理了 {today_cnt} 笔微调" if today_cnt > 0 else "今日绿区暂无待微调碎单（库存平稳）",
+            "items": green_items,
+        },
+        "yellow": {
+            "pending_count": len(yellow_items),
+            "auto_merge_eligible_count": yellow_auto_ok,
+            "branches_preview": yellow_items[:8],
+        },
+        "red": {
+            "alert_count": bd_cnt + qms_cnt + len(red_skus),
+            "bd_downtime_count": bd_cnt,
+            "qms_hold_count": qms_cnt,
+            "red_ddmrp_sku_count": len(red_skus),
+            "items": red_items[:12],
+        },
+        "policy_summary": pol_sum,
+    }

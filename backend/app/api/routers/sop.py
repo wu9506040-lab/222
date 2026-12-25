@@ -302,6 +302,29 @@ def recompute_safety_stock_model_api(
         )
 
 
+@router.get("/safety-stock/ddmrp-bands")
+def get_safety_stock_ddmrp_bands_api(
+    factory: str = Query(default="all"),
+) -> dict[str, Any]:
+    from backend.app.services import safety_stock_engine
+
+    with db_session() as conn:
+        bands = safety_stock_engine.get_sku_ddmrp_bands(conn, factory=factory)
+        items = list(bands.values())
+        return ok(
+            {
+                "factory": factory,
+                "counts": {
+                    "red": sum(1 for x in items if x["zone"] == "red"),
+                    "yellow": sum(1 for x in items if x["zone"] == "yellow"),
+                    "green": sum(1 for x in items if x["zone"] == "green"),
+                    "total": len(items),
+                },
+                "items": items,
+            }
+        )
+
+
 @router.get("/sop/drp/plan")
 def sop_drp_plan(factory: str = Query(default="all")) -> dict[str, Any]:
     with db_session() as conn:
