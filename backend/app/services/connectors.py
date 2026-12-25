@@ -50,22 +50,57 @@ _BLOCKED_HOSTNAMES = {
 _BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home.arpa", ".localdomain", ".svc", ".cluster.local")
 
 
-_BLOCKED_NETWORKS = tuple(
+_ALWAYS_BLOCKED_NETWORKS = tuple(
     ipaddress.ip_network(n)
     for n in (
-        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-        "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
-        "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
+        "0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+        "::/128", "::1/128", "fe80::/10", "ff00::/8",
     )
 )
 
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
 
-def _ip_is_blocked(ip: ipaddress._BaseAddress) -> bool:
+
+def _ip_in_allowed_cidrs(ip: ipaddress._BaseAddress, conn: sqlite3.Connection | None = None) -> bool:
+    from backend.app.config import get_settings
+
+    raw_list: list[str] = list(get_settings().connector_allowed_cidrs)
+    if conn is not None:
+        try:
+            row = conn.execute("SELECT val FROM system_kv WHERE k = 'connector_allowed_cidrs'").fetchone()
+            if row and row["val"]:
+                s = str(row["val"]).strip()
+                if s.startswith("["):
+                    raw_list.extend(str(x).strip() for x in json.loads(s) if str(x).strip())
+                else:
+                    raw_list.extend(x.strip() for x in s.split(",") if x.strip())
+        except Exception:
+            pass
+    for raw in raw_list:
+        try:
+            net = ipaddress.ip_network(raw, strict=False)
+            if ip.version == net.version and ip in net:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _ip_is_blocked(ip: ipaddress._BaseAddress, conn: sqlite3.Connection | None = None) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         return True
-    for net in _BLOCKED_NETWORKS:
+    for net in _ALWAYS_BLOCKED_NETWORKS:
+        if ip.version == net.version and ip in net:
+            return True
+    # 显式配置的 CONNECTOR_ALLOWED_CIDRS / system_kv 白名单放行内网 ERP/MES，绝不放行回环/云元数据
+    if _ip_in_allowed_cidrs(ip, conn=conn):
+        return False
+    for net in _PRIVATE_NETWORKS:
         if ip.version == net.version and ip in net:
             return True
     return False
@@ -131,6 +166,54 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
         return None
+
+
+def pull_from_connector(
+    conn: sqlite3.Connection,
+    connector_id: str,
+    *,
+    dry_run: bool = True,
+    mock_payload: dict[str, Any] | None = None,
+    actor: str = "数据管理员",
+) -> dict[str, Any]:
+    """WP-D8 入站拉取框架：从内网白名单/公网 ERP/MES 拉取标准 canonical-v1 数据包并经闸口导入。"""
+    from backend.app.services import ingestion
+
+    row = conn.execute("SELECT * FROM external_connectors WHERE connector_id = ?", (connector_id,)).fetchone()
+    if not row:
+        raise ValueError(f"连接器 {connector_id} 不存在")
+    url = validate_endpoint_url(str(row["endpoint_url"] or ""))
+    payload: dict[str, Any]
+    if mock_payload is not None:
+        payload = mock_payload
+    else:
+        auth_header = security.decrypt_secret(str(row["auth_header_enc"] or ""))
+        headers = {"Accept": "application/json"}
+        if auth_header:
+            if ":" in auth_header:
+                k, v = auth_header.split(":", 1)
+                headers[k.strip()] = v.strip()
+            else:
+                headers["Authorization"] = f"Bearer {auth_header}"
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        with opener.open(req, timeout=10) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+
+    if dry_run:
+        summary = {k: len(v) for k, v in payload.items() if isinstance(v, list)}
+        return {"connector_id": connector_id, "dry_run": True, "url": url, "preview_counts": summary}
+
+    res = ingestion.ingest_canonical_enterprise_pack(conn, payload, actor=actor)
+    append_audit(
+        conn, actor=actor, action_type="连接器入站拉取", target_obj=connector_id,
+        before_val="", after_val=json.dumps(res.get("imported") or {}, ensure_ascii=False)[:220],
+        approval_status="已生效", notes="WP-D8 入站 Pull 导入",
+    )
+    return {"connector_id": connector_id, "dry_run": False, "url": url, "result": res}
+
+
+pull_connector_inbound = pull_from_connector
 
 
 def ensure_connectors_seeded(conn: sqlite3.Connection) -> None:

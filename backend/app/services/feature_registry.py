@@ -292,6 +292,12 @@ MODE_LABELS: dict[str, str] = {
 
 
 def ensure_feature_registry_table(conn: sqlite3.Connection) -> None:
+    try:
+        qrow = conn.execute("PRAGMA query_only").fetchone()
+        if qrow is not None and int(qrow[0] or 0) == 1:
+            return
+    except Exception:
+        pass
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS planning_feature_registry (

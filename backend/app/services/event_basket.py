@@ -17,26 +17,27 @@ from typing import Any
 
 from backend.app.services import industry_intel, weather
 
-CATEGORY_KEYWORDS: dict[str, list[str]] = {
-    "饮料": ["饮料", "饮品", "果汁", "茶饮", "乳酸菌", "雪梨", "青梅", "椰子", "PET", "饮用水", "汽水"],
-    "冲调": ["冲调", "燕麦", "姜粉", "麦片", "热饮", "奶茶", "咖啡"],
-    "礼盒": ["礼盒", "年货", "礼品", "礼赠", "酥心糖礼盒", "礼盒装"],
-    "糕点": ["糕点", "沙琪玛", "凤梨酥", "烘焙", "月饼", "面包", "蛋糕", "派"],
-    "糖果": ["糖果", "软糖", "酥心糖", "硬糖", "巧克力", "牛轧糖"],
-    "零食": ["零食", "坚果", "花生", "肉松", "肉脯", "膨化", "休闲食品", "饼干"],
-}
+from backend.app.core import industry_packs as _ip_eb
 
+_FOOD_EB_PACK = _ip_eb.INDUSTRY_PACKS.get("fmcg_food") or {}
+CATEGORY_KEYWORDS: dict[str, list[str]] = dict(_FOOD_EB_PACK.get("event_category_keywords") or {})
 MATERIAL_KEYWORDS: list[tuple[str, str]] = [
-    ("礼盒内托", "M-021"), ("礼盒外箱", "M-029"), ("彩印", "M-029"), ("包装膜", "M-030"),
-    ("包装袋", "M-011"), ("包装盒", "M-012"), ("瓶坯", "M-013"), ("PET", "M-031"),
-    ("白砂糖", "M-002"), ("糖基料", "M-002"), ("凤梨", "M-003"), ("果馅", "M-003"),
-    ("果汁", "M-004"), ("花生", "M-005"), ("可可", "M-006"), ("乳酸菌", "M-007"),
-    ("雪梨", "M-008"), ("坚果", "M-009"), ("芝麻", "M-010"), ("牛肉", "M-014"),
-    ("奶粉", "M-015"), ("黄油", "M-016"), ("咸蛋黄", "M-022"), ("莲蓉", "M-023"),
-    ("薄荷", "M-025"), ("青梅", "M-026"), ("椰子", "M-027"), ("燕麦", "M-028"),
-    ("面粉", "M-001"), ("小麦粉", "M-032"), ("包材", "M-030"), ("包装", "M-030"),
-    ("冷链", "M-030"), ("物流", "M-030"), ("原料", "M-003"),
+    (str(pair[0]), str(pair[1]))
+    for pair in (_FOOD_EB_PACK.get("material_synonyms") or [])
+    if isinstance(pair, (list, tuple)) and len(pair) >= 2
 ]
+
+
+def get_active_event_keywords(conn: Any) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    """动态读取生效行业包的品类关键词与物料同义词（blank/非食品行业零食品泄漏）。"""
+    pack = _ip_eb.get_active_pack(conn)
+    cats = dict(pack.get("event_category_keywords") or {})
+    mats = [
+        (str(p[0]), str(p[1]))
+        for p in (pack.get("material_synonyms") or [])
+        if isinstance(p, (list, tuple)) and len(p) >= 2
+    ]
+    return cats, mats
 
 CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 

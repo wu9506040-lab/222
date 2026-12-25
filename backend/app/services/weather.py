@@ -30,13 +30,7 @@ HTTP_TIMEOUT_SEC = 4.0
 # 重点城市内置坐标：不依赖外网即可解析，避免“东莞”被地理编码误判为同名乡镇。
 CITY_COORDS: dict[str, tuple[str, float, float]] = {
     "东莞": ("东莞市", 23.0207, 113.7518),
-    "东莞一厂": ("东莞市", 23.0207, 113.7518),
-    "鼎峰东莞一厂": ("东莞市", 23.0207, 113.7518),
     "佛山": ("佛山市", 23.0219, 113.1214),
-    "佛山二厂": ("佛山市", 23.0219, 113.1214),
-    "鼎峰佛山二厂": ("佛山市", 23.0219, 113.1214),
-    "苏州三厂": ("苏州市", 31.2989, 120.5853),
-    "鼎峰苏州三厂": ("苏州市", 31.2989, 120.5853),
     "广州": ("广州市", 23.1291, 113.2644),
     "深圳": ("深圳市", 22.5431, 114.0579),
     "惠州": ("惠州市", 23.1115, 114.4152),
@@ -938,46 +932,73 @@ def current_weather(
 # ---------------------------------------------------------------------------
 
 
-def _compute_uplift(category: str, *, tmax: float, tmin: float, precip_mm: float, rain_days: int) -> tuple[float, str]:
-    """食品快消品类天气敏感度规则（确定性、可解释、幅度受限）。"""
+def _compute_uplift(
+    category: str,
+    *,
+    tmax: float,
+    tmin: float,
+    precip_mm: float,
+    rain_days: int,
+    rules: list[dict[str, Any]] | None = None,
+) -> tuple[float, str]:
+    """数据驱动品类天气敏感度规则（读取生效行业包 weather_category_rules，零硬编码）。"""
     cat = str(category or "").strip()
+    active_rules = rules
+    if active_rules is None:
+        from backend.app.core import industry_packs
+
+        active_rules = (industry_packs.INDUSTRY_PACKS.get("fmcg_food") or {}).get("weather_category_rules") or []
+    rule = next((r for r in active_rules if str(r.get("category") or "") == cat), None)
+    if not rule:
+        return 0.0, "当前品类未配置天气敏感度规则（0.0%）"
+
     uplift = 0.0
     notes: list[str] = []
-    if cat == "饮料":
-        if tmax >= 28.0:
-            add = min(8.0, (tmax - 28.0) * 0.8)
+    kind = str(rule.get("kind") or "")
+    if kind == "cold_drink":
+        ht = float(rule.get("hot_threshold", 28.0))
+        if tmax >= ht:
+            add = min(float(rule.get("hot_cap", 8.0)), (tmax - ht) * float(rule.get("hot_slope", 0.8)))
             uplift += add
-            notes.append(f"周最高温 {tmax:.1f}°C ≥28°C，饮料动销上调 +{add:.1f}%")
-        if tmin <= 8.0:
-            cut = min(5.0, (8.0 - tmin) * 0.6)
+            notes.append(f"周最高温 {tmax:.1f}°C ≥{ht:.0f}°C，{cat}需求上调 +{add:.1f}%")
+        ct = float(rule.get("cold_threshold", 8.0))
+        if tmin <= ct:
+            cut = min(float(rule.get("cold_cap", 5.0)), (ct - tmin) * float(rule.get("cold_slope", 0.6)))
             uplift -= cut
-            notes.append(f"周最低温 {tmin:.1f}°C ≤8°C，饮品需求下调 -{cut:.1f}%")
-        if rain_days >= 3:
-            uplift -= 1.5
-            notes.append("≥10mm 降雨达 3 天以上，线下客流下滑 -1.5%")
-        uplift = max(-6.0, min(8.0, uplift))
-    elif cat == "冲调":
-        if tmin <= 8.0:
-            add = min(4.0, (8.0 - tmin) * 0.5)
+            notes.append(f"周最低温 {tmin:.1f}°C ≤{ct:.0f}°C，{cat}需求下调 -{cut:.1f}%")
+        rt = int(rule.get("rain_days_threshold", 3))
+        if rain_days >= rt:
+            rp = float(rule.get("rain_penalty", 1.5))
+            uplift -= rp
+            notes.append(f"≥10mm 降雨达 {rt} 天以上，线下客流下滑 -{rp:.1f}%")
+    elif kind == "hot_drink":
+        ct = float(rule.get("cold_threshold", 8.0))
+        if tmin <= ct:
+            add = min(float(rule.get("cold_cap", 4.0)), (ct - tmin) * float(rule.get("cold_slope", 0.5)))
             uplift += add
-            notes.append(f"周最低温 {tmin:.1f}°C ≤8°C，热饮冲调需求上调 +{add:.1f}%")
-        if tmax >= 32.0:
-            cut = min(3.0, (tmax - 32.0) * 0.5)
+            notes.append(f"周最低温 {tmin:.1f}°C ≤{ct:.0f}°C，{cat}需求上调 +{add:.1f}%")
+        ht = float(rule.get("hot_threshold", 32.0))
+        if tmax >= ht:
+            cut = min(float(rule.get("hot_cap", 3.0)), (tmax - ht) * float(rule.get("hot_slope", 0.5)))
             uplift -= cut
-            notes.append(f"周最高温 {tmax:.1f}°C ≥32°C，冲调需求下调 -{cut:.1f}%")
-        if rain_days >= 3:
-            uplift -= 1.0
-            notes.append("连续降雨影响商超客流 -1.0%")
-        uplift = max(-4.0, min(5.0, uplift))
-    elif cat in ("礼盒", "糕点", "糖果", "零食"):
-        if rain_days >= 2 or precip_mm >= 35.0:
-            penalty = min(4.0, 2.0 + max(0, rain_days - 2) * 0.5 + (1.0 if precip_mm >= 60.0 else 0.0))
+            notes.append(f"周最高温 {tmax:.1f}°C ≥{ht:.0f}°C，{cat}需求下调 -{cut:.1f}%")
+        rt = int(rule.get("rain_days_threshold", 3))
+        if rain_days >= rt:
+            rp = float(rule.get("rain_penalty", 1.0))
+            uplift -= rp
+            notes.append(f"连续降雨影响客流 -{rp:.1f}%")
+    elif kind == "retail_footfall":
+        rt = int(rule.get("rain_days_threshold", 2))
+        pt = float(rule.get("precip_threshold", 35.0))
+        if rain_days >= rt or precip_mm >= pt:
+            penalty = min(4.0, 2.0 + max(0, rain_days - rt) * 0.5 + (1.0 if precip_mm >= 60.0 else 0.0))
             uplift -= penalty
-            notes.append(f"≥10mm 降雨 {rain_days} 天/累计 {precip_mm:.0f}mm，礼赠休食线下客流下调 -{penalty:.1f}%")
-        if cat == "礼盒" and tmax >= 35.0:
-            uplift -= 1.0
-            notes.append("周最高温 ≥35°C，礼盒即兴消费下调 -1.0%")
-        uplift = max(-5.0, min(2.0, uplift))
+            notes.append(f"≥10mm 降雨 {rain_days} 天/累计 {precip_mm:.0f}mm，线下客流下调 -{penalty:.1f}%")
+        if "hot_threshold" in rule and tmax >= float(rule["hot_threshold"]):
+            hp = float(rule.get("hot_penalty", 1.0))
+            uplift -= hp
+            notes.append(f"周最高温 ≥{float(rule['hot_threshold']):.0f}°C，即兴消费下调 -{hp:.1f}%")
+    uplift = max(float(rule.get("min_uplift", -6.0)), min(float(rule.get("max_uplift", 8.0)), uplift))
     if not notes:
         notes.append("周天气处于舒适区间，未触发品类天气敏感阈值（0.0%）")
     return round(uplift, 2), "；".join(notes)

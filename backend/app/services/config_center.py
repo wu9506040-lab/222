@@ -383,9 +383,9 @@ def save_production_line(conn: sqlite3.Connection, payload: dict[str, Any], acto
         return _create_line(conn, payload, actor)
     if existing is None:
         return _create_line(conn, payload, actor, prefer_code=code)
-    fac = str(payload.get("factory_code") or existing["factory_code"] or "DG").strip()
-    if conn.execute("SELECT 1 FROM factories WHERE factory_code = ?", (fac,)).fetchone() is None:
-        raise ValueError(f"工厂不存在：{fac}")
+    fac = str(payload.get("factory_code") or existing["factory_code"] or "").strip()
+    if not fac or conn.execute("SELECT 1 FROM factories WHERE factory_code = ?", (fac,)).fetchone() is None:
+        raise ValueError(f"工厂不存在：{fac or '(空)'}")
     name = str(payload.get("line_name") or existing["line_name"]).strip()
     if not name:
         raise ValueError("产线名称不能为空")

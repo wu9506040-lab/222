@@ -867,27 +867,46 @@ def commit_ingestion_job(
             if valid_lines and line_v not in valid_lines:
                 add_quarantine(row_no, "invalid_line", sku_v, f"未知产线编码 {line_v}", r)
                 continue
-            unit_v = str(r.get(tgt_to_src.get("unit", ""), "") or "箱").strip()
-            # 严禁静默把「个/件/瓶/袋」1:1 当成「箱」入库：若非箱且未配箱规换算系数则拦截进隔离池
-            if unit_v not in ("箱", "标准箱"):
+            unit_v = str(r.get(tgt_to_src.get("unit", ""), "") or "").strip()
+            from backend.app.core import industry_packs as _ip_ing
+
+            _caps_ing = _ip_ing.get_platform_capabilities(conn)
+            _base_uom = str((_caps_ing.get("uom") or {}).get("base_uom") or "箱").strip() or "箱"
+            if not unit_v:
+                unit_v = _base_uom
+            # 严禁静默把非基准单位 1:1 当成基准单位入库：若非基准单位且 sku_unit_conversions 未配换算系数则拦截进隔离池
+            _valid_base_units = {_base_uom, "标准箱" if _base_uom == "箱" else _base_uom}
+            if unit_v not in _valid_base_units:
                 has_conv = False
                 try:
                     crow = conn.execute(
-                        "SELECT 1 FROM unit_conversions WHERE (sku_id = ? OR sku_id = '*') AND from_unit = ? LIMIT 1",
+                        "SELECT 1 FROM sku_unit_conversions WHERE (sku_id = ? OR sku_id = '*') AND unit_name = ? LIMIT 1",
                         (sku_v, unit_v),
                     ).fetchone()
                     has_conv = crow is not None
                 except Exception:
                     has_conv = False
                 if not has_conv:
+                    sugg = suggest_unit_conversions_from_names([{"sku_name": name_v, "unit": unit_v}], base_uom=_base_uom)
+                    sugg_hint = f"（AI 建议：{sugg[0]['notes']}）" if sugg else ""
                     add_quarantine(
                         row_no,
                         "invalid_unit",
                         sku_v,
-                        f"单位「{unit_v}」缺少箱规换算系数，严禁 1:1 当作「箱」入库（请先在配置中心维护单位换算）",
-                        r,
+                        f"单位「{unit_v}」缺少相对基准单位「{_base_uom}」的换算系数{sugg_hint}，严禁 1:1 入库（fix_url=/config?tab=units）",
+                        {**r, "_fix_url": "/config?tab=units", "_suggested_conversion": sugg[0] if sugg else None},
                     )
                     continue
+            # 严格校验 shelf_life_days（允许 NULL 与 9999，绝不默认强改 180）
+            sl_raw = r.get(tgt_to_src.get("shelf_life_days", "")) if tgt_to_src.get("shelf_life_days") else None
+            if sl_raw is None or str(sl_raw).strip() == "":
+                sl_final: int | None = None
+            else:
+                sl_num, sl_err, _ = _parse_float_strict(sl_raw, allow_currency=False)
+                if sl_err or sl_num is None or sl_num < 0:
+                    add_quarantine(row_no, "invalid_shelf_life", sku_v, f"保质期格式非法：{sl_raw}", r)
+                    continue
+                sl_final = int(round(sl_num))
             # 严格校验并导入单价、成本与毛利率（允许真实负毛利，绝不捏造 ¥45/36%）
             up_val, up_err, _ = _parse_float_strict(r.get(tgt_to_src.get("unit_price", "")), allow_currency=True)
             uc_val, uc_err, _ = _parse_float_strict(r.get(tgt_to_src.get("unit_cost", "")), allow_currency=True)
@@ -918,8 +937,8 @@ def commit_ingestion_job(
             existed = conn.execute("SELECT 1 FROM skus WHERE sku_id = ?", (sku_v,)).fetchone()
             conn.execute(
                 """
-                INSERT INTO skus (sku_id, sku_name, category, main_line, factory_code, main_channel, unit, status, demand_class, unit_price, unit_cost, gross_margin)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO skus (sku_id, sku_name, category, main_line, factory_code, main_channel, unit, shelf_life_days, status, demand_class, unit_price, unit_cost, gross_margin)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(sku_id) DO UPDATE SET
                     sku_name = excluded.sku_name,
                     category = COALESCE(NULLIF(excluded.category, ''), skus.category),
@@ -927,6 +946,7 @@ def commit_ingestion_job(
                     factory_code = excluded.factory_code,
                     main_channel = COALESCE(NULLIF(excluded.main_channel, ''), skus.main_channel),
                     unit = excluded.unit,
+                    shelf_life_days = excluded.shelf_life_days,
                     status = COALESCE(NULLIF(excluded.status, ''), skus.status),
                     unit_price = CASE WHEN excluded.unit_price > 0 THEN excluded.unit_price ELSE skus.unit_price END,
                     unit_cost = CASE WHEN excluded.unit_cost > 0 THEN excluded.unit_cost ELSE skus.unit_cost END,
@@ -940,8 +960,9 @@ def commit_ingestion_job(
                     sku_v, name_v,
                     str(r.get(tgt_to_src.get("category", ""), "通用") or "通用").strip(),
                     line_v, fac,
-                    str(r.get(tgt_to_src.get("main_channel", ""), "电商") or "电商").strip(),
+                    str(r.get(tgt_to_src.get("main_channel", ""), "") or "").strip(),
                     unit_v,
+                    sl_final,
                     str(r.get(tgt_to_src.get("status", ""), "在售") or "在售").strip(),
                     str(r.get(tgt_to_src.get("demand_class", ""), "B-Y") or "B-Y").strip(),
                     up_final, uc_final, gm_final,
@@ -1641,3 +1662,177 @@ def _build_reconciliation_summary(
         "unit_conversions_applied": conversions,
         "warnings": list(dict.fromkeys(warnings)),
     }
+
+
+def extract_uom_from_product_name(name: str, base_uom: str = "箱") -> dict[str, Any] | None:
+    """从单条品名规格（如 `245ml×24瓶/箱`、`12PCS/套`）提取单位换算建议。"""
+    res = suggest_unit_conversions_from_names([{"sku_name": name}], base_uom=base_uom)
+    return res[0] if res else None
+
+
+def suggest_unit_conversions_from_names(
+    rows: list[dict[str, Any]],
+    *,
+    base_uom: str = "箱",
+) -> list[dict[str, Any]]:
+    """从品名规格（如 `245ml×24瓶/箱`、`12PCS/套`）自动提取单位换算建议，零硬编码。"""
+    pattern = re.compile(r"(\d+(?:\.\d+)?)\s*(瓶|盒|袋|听|支|罐|件|个|包|PCS|pcs|片|套)\s*/\s*(箱|套|托|打|组)")
+    seen: set[tuple[str, str]] = set()
+    suggestions: list[dict[str, Any]] = []
+    for r in rows:
+        name = str(r.get("sku_name") or r.get("品名规格") or r.get("存货名称") or r.get("商品名称") or "")
+        sku_id = str(r.get("sku_id") or r.get("存货编码") or r.get("料号") or "*").strip() or "*"
+        for m in pattern.finditer(name):
+            qty = float(m.group(1))
+            sub_u = m.group(2)
+            pack_u = m.group(3)
+            if qty <= 0:
+                continue
+            if pack_u == base_uom:
+                key = (sku_id, sub_u)
+                if key not in seen:
+                    seen.add(key)
+                    suggestions.append({
+                        "sku_id": sku_id,
+                        "unit_name": sub_u,
+                        "factor_to_base": round(1.0 / qty, 6),
+                        "pack_factor": qty,
+                        "notes": f"1{pack_u}={qty:g}{sub_u}",
+                    })
+            elif sub_u == base_uom:
+                key = (sku_id, pack_u)
+                if key not in seen:
+                    seen.add(key)
+                    suggestions.append({
+                        "sku_id": sku_id,
+                        "unit_name": pack_u,
+                        "factor_to_base": qty,
+                        "pack_factor": qty,
+                        "notes": f"1{pack_u}={qty:g}{sub_u}",
+                    })
+    return suggestions
+
+
+def ingest_canonical_enterprise_pack(
+    conn: sqlite3.Connection,
+    payload: dict[str, Any],
+    *,
+    actor: str = "导入网关",
+) -> dict[str, Any]:
+    """标准化 canonical-v1 企业快照/开账包幂等导入（支持任意行业自定义包、NULL/9999 保质期往返）。"""
+    from backend.app.core import industry_packs
+    from backend.app.db.cache import bump_write_version
+
+    if not isinstance(payload, dict):
+        raise ValueError("canonical payload 必须是 JSON 对象")
+
+    stats: dict[str, int] = {}
+
+    # 0. 可选注册自定义行业包
+    custom_pack = payload.get("custom_industry_pack")
+    if isinstance(custom_pack, dict) and custom_pack.get("pack_id"):
+        industry_packs.register_custom_industry_pack(conn, custom_pack, actor=actor)
+        stats["custom_industry_pack"] = 1
+
+    # 1. 企业档案
+    ent = payload.get("enterprise") or {}
+    if isinstance(ent, dict) and ent:
+        pack_id = str(ent.get("industry_pack_id") or "").strip()
+        ent_name = str(ent.get("enterprise_name") or "").strip()
+        as_of = str(ent.get("as_of_date") or "").strip()[:10]
+        base_uom = str(ent.get("base_uom") or "").strip()
+        conn.execute(
+            """
+            INSERT INTO enterprise_config (id, enterprise_name, industry_tpl, as_of_date, updated_at)
+            VALUES (1, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                enterprise_name = CASE WHEN excluded.enterprise_name != '' THEN excluded.enterprise_name ELSE enterprise_config.enterprise_name END,
+                industry_tpl = CASE WHEN excluded.industry_tpl != '' THEN excluded.industry_tpl ELSE enterprise_config.industry_tpl END,
+                as_of_date = CASE WHEN excluded.as_of_date != '' THEN excluded.as_of_date ELSE enterprise_config.as_of_date END,
+                updated_at = excluded.updated_at
+            """,
+            (ent_name, pack_id, as_of, now_iso()),
+        )
+        if pack_id:
+            try:
+                industry_packs.switch_industry_pack(conn, pack_id, actor=actor)
+            except ValueError:
+                pass
+        if base_uom:
+            industry_packs.update_platform_uom(conn, {"base_uom": base_uom, "base_unit": base_uom}, actor=actor)
+
+    def _upsert_rows(table: str, rows: list[dict[str, Any]], pk_cols: tuple[str, ...]) -> int:
+        if not rows:
+            return 0
+        cols_meta = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        valid_cols = {str(c[1]) for c in cols_meta}
+        pk_set = set(pk_cols)
+        inserted = 0
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            filtered = {k: v for k, v in r.items() if k in valid_cols and not (k == "id" and table in ("bom_items", "sales_history", "sku_unit_conversions"))}
+            if not filtered:
+                continue
+            cols = list(filtered.keys())
+            placeholders = ", ".join("?" for _ in cols)
+            col_sql = ", ".join(cols)
+            if pk_cols and all(p in filtered for p in pk_cols):
+                update_cols = [c for c in cols if c not in pk_set]
+                if update_cols:
+                    set_sql = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
+                    sql = f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders}) ON CONFLICT({', '.join(pk_cols)}) DO UPDATE SET {set_sql}"
+                else:
+                    sql = f"INSERT OR IGNORE INTO {table} ({col_sql}) VALUES ({placeholders})"
+            else:
+                sql = f"INSERT OR REPLACE INTO {table} ({col_sql}) VALUES ({placeholders})"
+            conn.execute(sql, [filtered[c] for c in cols])
+            inserted += 1
+        return inserted
+
+    table_specs: list[tuple[str, tuple[str, ...]]] = [
+        ("factories", ("factory_code",)),
+        ("warehouses", ("warehouse_code",)),
+        ("channels", ("channel_name",)),
+        ("production_lines", ("line_code",)),
+        ("sku_unit_conversions", ("sku_id", "unit_name")),
+        ("skus", ("sku_id",)),
+        ("materials", ("material_id",)),
+        ("bom_items", ("sku_id", "material_id")),
+        ("warehouse_sku_stock", ("warehouse_code", "sku_id")),
+        ("finished_goods_inventory", ("sku_id",)),
+        ("material_inventory", ("material_id",)),
+        ("sales_history", ()),
+        ("work_orders", ("mo_id",)),
+        ("event_calendar", ("event_id",)),
+    ]
+
+    # 兼容别名字段 (unit_conversions -> sku_unit_conversions)
+    uc_rows = payload.get("sku_unit_conversions") or payload.get("unit_conversions") or []
+    for tbl, pks in table_specs:
+        src_rows = uc_rows if tbl == "sku_unit_conversions" else (payload.get(tbl) or [])
+        if tbl == "bom_items":
+            norm_bom = []
+            for b in src_rows:
+                nb = dict(b)
+                if "usage_per_unit" not in nb and "qty_per_unit" in nb:
+                    nb["usage_per_unit"] = nb.pop("qty_per_unit")
+                norm_bom.append(nb)
+            src_rows = norm_bom
+        if tbl == "sales_history" and src_rows:
+            conn.execute("DELETE FROM sales_history")
+        if src_rows:
+            stats[tbl] = _upsert_rows(tbl, src_rows, pks)
+
+    bump_write_version(conn)
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="标准企业数据包导入",
+        target_obj=str((ent or {}).get("enterprise_name") or "canonical-v1"),
+        before_val="",
+        after_val=json.dumps(stats, ensure_ascii=False)[:220],
+        approval_status="已生效",
+        notes="WP-D5 canonical-v1 幂等回灌",
+    )
+    return {"status": "ok", "imported": stats}

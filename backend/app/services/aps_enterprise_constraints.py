@@ -38,9 +38,21 @@ def _v13_db_key(conn: Any) -> str:
     return os.environ.get("PLATFORM_DB_PATH") or os.environ.get("DATABASE_URL") or str(id(conn))
 
 
-def ensure_v13_tables(conn: Any) -> None:
-    """幂等建表与基础主数据/历史档案初始化（按库路径记忆，兼容 SQLite / PostgreSQL）。"""
-    db_key = _v13_db_key(conn)
+def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
+    """幂等建表与基础主数据/历史档案初始化（按库路径记忆，兼容 SQLite / PostgreSQL）。
+
+    blank 模式下默认仅建表不插任何业务/演示行；仅当 seed_demo=True 或 demo 模式时写入演示样例。
+    """
+    try:
+        qrow = conn.execute("PRAGMA query_only").fetchone()
+        if qrow is not None and int(qrow[0] or 0) == 1:
+            return
+    except Exception:
+        pass
+    from backend.app.config import get_settings
+
+    should_seed_demo = (get_settings().bootstrap_mode != "blank") if seed_demo is None else bool(seed_demo)
+    db_key = f"{_v13_db_key(conn)}|demo={int(should_seed_demo)}"
     if db_key in _V13_ENSURED_DBS:
         return
     conn.execute(
@@ -152,9 +164,9 @@ def ensure_v13_tables(conn: Any) -> None:
     _safe_add_col(conn, "work_orders", "wip_status", "TEXT DEFAULT '未开工'")
     _safe_add_col(conn, "work_orders", "parent_mo_id", "TEXT DEFAULT ''")
 
-    # 1. Seed equipment_mttr_history
+    # 1. Seed equipment_mttr_history (demo only)
     mttr_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM equipment_mttr_history").fetchone()["c"])
-    if mttr_cnt == 0:
+    if should_seed_demo and mttr_cnt == 0:
         seed_mttr = [
             ("L1", "机械故障", "F-L1-M01", "熬糖锅搅拌轴承卡滞", 0.5, 3.0, 3.5, "SP-BRG-01", 1, "2026-11-03 09:10", "2026-11-03 12:40"),
             ("L1", "传感器故障", "F-L1-S02", "光电计数探头漂移", 0.3, 1.2, 1.5, "SP-SEN-01", 1, "2026-11-12 14:00", "2026-11-12 15:30"),
@@ -183,9 +195,9 @@ def ensure_v13_tables(conn: Any) -> None:
             seed_mttr,
         )
 
-    # 2. Seed equipment_spare_parts
+    # 2. Seed equipment_spare_parts (demo only)
     sp_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM equipment_spare_parts").fetchone()["c"])
-    if sp_cnt == 0:
+    if should_seed_demo and sp_cnt == 0:
         seed_sp = [
             ("SP-CYL-04", "礼盒线吸盘气缸总成", "L4", "机械故障", 3, 12.0),
             ("SP-MLD-04", "礼盒精密定位销组件", "L4", "模具异常", 2, 16.0),
@@ -203,9 +215,9 @@ def ensure_v13_tables(conn: Any) -> None:
             seed_sp,
         )
 
-    # 3. Seed secondary_resources & sku_secondary_requirements
+    # 3. Seed secondary_resources & sku_secondary_requirements (demo only)
     sr_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM secondary_resources").fetchone()["c"])
-    if sr_cnt == 0:
+    if should_seed_demo and sr_cnt == 0:
         conn.executemany(
             "INSERT OR IGNORE INTO secondary_resources (res_id, res_name, res_type, total_units, factory_code, line_codes_json, notes) VALUES (?,?,?,?,?,?,?)",
             [
@@ -229,9 +241,9 @@ def ensure_v13_tables(conn: Any) -> None:
             ],
         )
 
-    # 4. Seed bom_stage_precedence (半成品 -> 成品先序硬约束 + Min/Max 工艺间隔)
+    # 4. Seed bom_stage_precedence (半成品 -> 成品先序硬约束 + Min/Max 工艺间隔, demo only)
     bp_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM bom_stage_precedence").fetchone()["c"])
-    if bp_cnt == 0:
+    if should_seed_demo and bp_cnt == 0:
         conn.executemany(
             "INSERT OR IGNORE INTO bom_stage_precedence (fg_sku_id, semi_sku_id, min_lag_hours, max_lag_hours, stage_note) VALUES (?,?,?,?,?)",
             [
@@ -240,9 +252,9 @@ def ensure_v13_tables(conn: Any) -> None:
             ],
         )
 
-    # 5. Seed storage_buffers (冷库与暂存区容积上限)
+    # 5. Seed storage_buffers (冷库与暂存区容积上限, demo only)
     sb_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM storage_buffers").fetchone()["c"])
-    if sb_cnt == 0:
+    if should_seed_demo and sb_cnt == 0:
         conn.executemany(
             "INSERT OR IGNORE INTO storage_buffers (buffer_id, buffer_name, factory_code, categories_json, max_capacity_cases, current_used_cases, max_hold_hours) VALUES (?,?,?,?,?,?,?)",
             [
@@ -296,7 +308,7 @@ def ensure_v13_tables(conn: Any) -> None:
         )
         """
     )
-    if int(conn.execute("SELECT COUNT(*) FROM qms_quality_holds").fetchone()[0]) == 0:
+    if should_seed_demo and int(conn.execute("SELECT COUNT(*) FROM qms_quality_holds").fetchone()[0]) == 0:
         now_s = _now_iso()
         conn.executemany(
             """
@@ -353,7 +365,7 @@ def ensure_v13_tables(conn: Any) -> None:
         )
         """
     )
-    if int(conn.execute("SELECT COUNT(*) FROM subcontractor_calendars").fetchone()[0]) == 0:
+    if should_seed_demo and int(conn.execute("SELECT COUNT(*) FROM subcontractor_calendars").fetchone()[0]) == 0:
         conn.executemany(
             """
             INSERT INTO subcontractor_calendars
@@ -366,7 +378,7 @@ def ensure_v13_tables(conn: Any) -> None:
                 ("SUB-SZ-FILL", "深圳无菌灌装代工厂", "饮料灌装,UHT杀菌,套标", 2200.0, 17, 2, "1,2,3,4,5", 3.9, "可用"),
             ],
         )
-    if int(conn.execute("SELECT COUNT(*) FROM subcontract_orders").fetchone()[0]) == 0:
+    if should_seed_demo and int(conn.execute("SELECT COUNT(*) FROM subcontract_orders").fetchone()[0]) == 0:
         conn.execute(
             """
             INSERT INTO subcontract_orders

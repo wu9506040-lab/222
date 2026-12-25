@@ -20,7 +20,7 @@ from backend.app.api.auth_guard import (
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited
 from backend.app.api.routers._common import _validate_date_range, _validate_factory
 from backend.app.config import get_settings
-from backend.app.db.connection import append_audit, db_session
+from backend.app.db.connection import append_audit, db_read_session, db_session
 from backend.app.services import (
     cockpit,
     exporter,
@@ -51,7 +51,7 @@ class RuleToggleReq(BaseModel):
 
 @router.get("/meta/context")
 def meta_context() -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         ent = conn.execute("SELECT * FROM enterprise_config WHERE id = 1").fetchone()
         factories = [dict(r) for r in conn.execute("SELECT factory_code, factory_name FROM factories ORDER BY factory_code").fetchall()]
         versions = [dict(r) for r in conn.execute("SELECT version, batch_id, status, published_at FROM forecast_versions ORDER BY published_at DESC").fetchall()]
@@ -111,7 +111,7 @@ def cockpit_overview(
 ) -> Any:
     if (bad := _validate_date_range(start_date, end_date)) is not None:
         return bad
-    with db_session() as conn:
+    with db_read_session() as conn:
         if (bad_f := _validate_factory(conn, factory)) is not None:
             return bad_f
         from backend.app.db.cache import cached_read
@@ -273,21 +273,44 @@ def ops_import_seed(
 ) -> Any:
     if get_settings().platform_env == "production" and os.environ.get("ALLOW_SEED_RESET", "").strip().lower() != "true":
         return err("SEED_RESET_DISABLED", "生产环境默认禁止清空重置演示数据（需显式配置 ALLOW_SEED_RESET=true）", 403)
+    from backend.app.services import demo_pack
+
     with db_session() as conn:
-        res = importer.import_seed_workbooks(conn, reset=True)
-        prof_res = profiles.generate_profiles_for_batch(conn, "B20261207-03", generated_by="seed-bootstrap")
-        res["generated_profiles"] = prof_res["generated_profiles"]
+        actor = str(user.get("display_name") or user.get("username") or "管理层")
+        res = demo_pack.install_demo_pack(conn, actor=actor)
         append_audit(
             conn,
-            actor=str(user.get("display_name") or user.get("username") or "管理层"),
+            actor=actor,
             action_type="演示数据重置",
-            target_obj="seed_workbooks",
+            target_obj="demo_pack",
             before_val="历史业务表",
-            after_val="已重新导入标准演示数据（审计日志完整保留）",
+            after_val="已幂等卸载并重新安装标准演示账套（审计日志与账号完整保留）",
             approval_status="已生效",
-            notes="受管理层权限保护的数据重置操作",
+            notes="WP-D2 幂等重置",
         )
         return ok(res)
+
+
+@router.post("/ops/data-health/repair-factories")
+def ops_repair_dirty_factories(
+    user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
+) -> Any:
+    from backend.app.services import data_foundation
+
+    with db_session() as conn:
+        actor = str(user.get("display_name") or "数据管理员")
+        fixed = data_foundation._cleanup_dirty_factories(conn)
+        append_audit(
+            conn,
+            actor=actor,
+            action_type="数据体检修复工厂编码",
+            target_obj="factory_code",
+            before_val="",
+            after_val=str(fixed),
+            approval_status="已生效",
+            notes="WP-D3 显式人工触发（非启动静默改写）",
+        )
+        return ok({"fixed": fixed})
 
 
 @router.post("/ops/import/upload")

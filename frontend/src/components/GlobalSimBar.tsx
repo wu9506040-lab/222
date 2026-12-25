@@ -3,13 +3,13 @@ import { apiDelete, apiGet, apiPost, fmtNum } from '../api/client';
 import { useAppContext, type BasketItem, type BasketItemPatch, type BasketParams, type SandboxComparison, useUnitConfig } from '../store/AppContext';
 
 const QUICK_EXAMPLES = [
-  '现在礼盒线故障了',
-  '糕点线周四坏了，不知道坏多久',
-  '饮料线今天带病降速运行，效率降 30%',
+  '主力产线今天突发故障',
+  '1 号线周四故障，暂不确定修复时长',
+  '主产线今日降速运行，效率降低 30%',
   '明天全厂限电停产 4 小时',
-  '经销商反馈年货礼盒订单比预期多 30%',
-  '白砂糖采购价上涨 10%',
-  '礼盒内托到货延迟 3 天',
+  '客户反馈核心产品下周订单预计上浮 30%',
+  '主要原料采购价上涨 10%',
+  '关键辅料到货延迟 3 天',
 ];
 
 const SOURCE_TAG: Record<string, { label: string; cls: string }> = {
@@ -518,7 +518,7 @@ export default function GlobalSimBar() {
   const handleAdd = async () => {
     const raw = inputText.trim();
     if (!raw) {
-      pushToast('warn', '请输入一条事件、消息或判断，例如：经销商反馈年货礼盒订单比预期多 30%');
+      pushToast('warn', '请输入一条事件、消息或判断，例如：客户反馈主力产品订单预计上浮 30%');
       return;
     }
     if (basket.length >= 12) {
@@ -825,7 +825,7 @@ export default function GlobalSimBar() {
                   </div>
                   <div className="v1410-card-row">
                     <select className="ctx-select" value={cardDemandCat} onChange={(e) => setCardDemandCat(e.target.value)} aria-label="需求品类">
-                      {['全品类', '糖果', '糕点', '饮品', '年货礼盒'].map((c) => <option key={c} value={c}>{c}</option>)}
+                      {['全品类', '核心品类', '常规品类'].map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                     <select className="ctx-select" value={cardDemandWeeks} onChange={(e) => setCardDemandWeeks(Number(e.target.value))} aria-label="持续周数">
                       {[2, 4, 8].map((w) => <option key={w} value={w}>未来{w}周</option>)}
@@ -971,7 +971,7 @@ export default function GlobalSimBar() {
                     data-basket-input="1"
                     value={inputText}
                     rows={2}
-                    placeholder="输入一条消息、客户反馈或你的判断，例如：经销商反馈年货礼盒订单比预期多 30%（按 Enter 直接加入，Shift+Enter 换行）"
+                    placeholder="输入一条消息、客户反馈或你的判断，例如：客户反馈主力产品订单预计上浮 30%（按 Enter 直接加入，Shift+Enter 换行）"
                     onChange={(e) => setInputText(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1274,7 +1274,7 @@ export default function GlobalSimBar() {
                                 data-basket-edit-categories="1"
                                 value={draft.categories}
                                 onChange={(e) => setDraft({ ...draft, categories: e.target.value })}
-                                placeholder="如 礼盒/烘焙"
+                                placeholder="输入适用产品品类"
                               />
                             </label>
                             <label className="v12-edit-field">
@@ -2010,7 +2010,7 @@ export default function GlobalSimBar() {
                 rows={2}
                 value={commitNote}
                 onChange={(e) => setCommitNote(e.target.value)}
-                placeholder="例如：经计划经理确认，按年货礼盒增量与白砂糖涨价情景调整备货与排产"
+                placeholder="例如：经计划经理确认，按旺季订单增量与原料价格波动情景调整备货与排产"
               />
             </label>
             <div className="v12-commit-actions">

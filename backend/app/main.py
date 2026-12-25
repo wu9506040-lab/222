@@ -74,32 +74,54 @@ def _check_production_security() -> None:
 
 
 def ensure_platform_ready() -> None:
-    """幂等建表；多 Worker 下通过数据库启动锁串行化首次建表/导入，并自动恢复重启中断的异步任务。"""
+    """三层解耦启动链（WP-D1）：
+    - Layer A（schema-only，必跑）：建表/补列/索引，绝不写入任何业务行；
+    - Layer B（系统必需定义，必跑）：策略/算子定义/空结构，0 业务行；
+    - Layer C（演示包，仅 PLATFORM_BOOTSTRAP=demo 时执行）：blank 模式 0 业务行、0 食品演示数据。
+    """
     _check_production_security()
     lock_conn = get_connection()
     try:
         with bootstrap_lock(lock_conn, "platform_bootstrap"):
+            settings_now = get_settings()
+            is_blank = settings_now.bootstrap_mode == "blank"
             init_db()
             with db_session() as conn:
-                dialect = get_dialect(conn)
-                if not is_seeded(conn):
-                    settings_now = get_settings()
-                    bundled_sqlite = settings_now.var_dir / "platform.db"
-                    if dialect == "postgresql" and bundled_sqlite.is_file():
-                        from backend.scripts.migrate_sqlite_to_pg import migrate as migrate_sqlite_to_pg
+                from backend.app.db.seed_state import ensure_seed_state_table, get_seed_state
+                from backend.app.services import (
+                    aps as _aps_sync,
+                    aps_enterprise_constraints,
+                    core_loop,
+                    data_foundation,
+                    demo_pack,
+                    events as _events_unit,
+                    food_factory_seed,
+                    medium_factory_scale,
+                    safety_stock_engine,
+                    v14_1_audit_fix,
+                )
 
-                        _log_json("INFO", "pg_auto_migrate_start", source=str(bundled_sqlite))
-                        migrate_sqlite_to_pg(bundled_sqlite, settings_now.database_url)
-                        _log_json("INFO", "pg_auto_migrate_done", source=str(bundled_sqlite))
-                    else:
-                        importer.import_seed_workbooks(conn, reset=True)
-                        profiles.generate_profiles_for_batch(conn, "B20261207-03", generated_by="seed-bootstrap")
-                else:
-                    prof_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM sku_profiles").fetchone()["c"])
-                    if prof_cnt == 0:
-                        ent = conn.execute("SELECT active_batch_id FROM enterprise_config WHERE id = 1").fetchone()
-                        bid = str(ent["active_batch_id"]) if ent else "B20261207-03"
-                        profiles.generate_profiles_for_batch(conn, bid, generated_by="seed-bootstrap")
+                dialect = get_dialect(conn)
+                # ── Layer A: schema-only (0 business rows) ─────────────────────
+                ensure_seed_state_table(conn)
+                from backend.app.db import migrations as _mig_layer_a
+
+                _mig_layer_a.ensure_v4_schema_columns(conn)
+                core_loop.ensure_v8_schema(conn)
+                config_center.ensure_config_center_schema(conn)
+                weather.ensure_tables(conn)
+                industry_intel.ensure_tables(conn)
+                aps_enterprise_constraints.ensure_v13_tables(conn, seed_demo=False)
+                consensus.ensure_commercial_seed(conn, force_demo_seed=False)
+                sop.ensure_inventory_health_seeded(conn, force_demo_seed=False)
+                safety_stock_engine.ensure_event_calendar_seeded(conn, force_demo_seed=False)
+                safety_stock_engine.ensure_safety_stock_seeded(conn)
+
+                # ── Layer B: system policies & operator definitions (0 biz rows) ─
+                planning_policy.ensure_planning_policy_seeded(conn)
+                from backend.app.services import feature_registry as _feat_reg_boot
+
+                _feat_reg_boot.ensure_feature_registry_table(conn)
                 aps_orchestrator.ensure_aps_orchestration_seeded(conn)
                 demand_orchestrator.ensure_demand_orchestration_seeded(conn)
                 cleaning_orchestrator.ensure_cleaning_seeded(conn)
@@ -108,41 +130,59 @@ def ensure_platform_ready() -> None:
                 data_hub.ensure_data_hub_seeded(conn)
                 enterprise_kb_bridge.ensure_external_kb_seeded(conn)
                 governance_center.ensure_governance_center_seeded(conn)
-                planning_policy.ensure_planning_policy_seeded(conn)
-                consensus.ensure_commercial_seed(conn)
-                from backend.app.services import events as _events_unit
 
-                _events_unit.normalize_event_units(conn)
-                sop.ensure_inventory_health_seeded(conn)
-                from backend.app.services import data_foundation
+                # ── Layer C: demo pack (ONLY when PLATFORM_BOOTSTRAP=demo) ─────
+                if not is_blank:
+                    bundled_sqlite = settings_now.var_dir / "platform.db"
+                    if not is_seeded(conn) and get_seed_state(conn, demo_pack.DEMO_PACK_KEY) is None:
+                        if dialect == "postgresql" and bundled_sqlite.is_file():
+                            from backend.scripts.migrate_sqlite_to_pg import migrate as migrate_sqlite_to_pg
 
-                data_foundation.ensure_v7_foundation(conn)
-                data_foundation.ensure_v74_integrity(conn)
-                from backend.app.services import core_loop
+                            _log_json("INFO", "pg_auto_migrate_start", source=str(bundled_sqlite))
+                            migrate_sqlite_to_pg(bundled_sqlite, settings_now.database_url)
+                            _log_json("INFO", "pg_auto_migrate_done", source=str(bundled_sqlite))
+                        else:
+                            demo_pack.install_demo_pack(conn, actor="bootstrap")
+                    else:
+                        # 存量 demo 库增量迁移兼容（只补缺失标记，绝不清用户库存）
+                        prof_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM sku_profiles").fetchone()["c"])
+                        if prof_cnt == 0:
+                            ent = conn.execute("SELECT active_batch_id FROM enterprise_config WHERE id = 1").fetchone()
+                            bid = str(ent["active_batch_id"]) if (ent and ent["active_batch_id"]) else "B20261207-03"
+                            profiles.generate_profiles_for_batch(conn, bid, generated_by="seed-bootstrap")
+                        _events_unit.normalize_event_units(conn)
+                        data_foundation.ensure_v7_foundation(conn)
+                        data_foundation.ensure_v74_integrity(conn)
+                        food_factory_seed.ensure_v11_food_factory_foundation(conn)
+                        medium_factory_scale.ensure_v14_medium_factory_scale(conn)
+                        aps_enterprise_constraints.ensure_v13_tables(conn, seed_demo=True)
+                        v14_1_audit_fix.ensure_v14_1_audit_recalibration(conn)
+                        from datetime import date as _date_demo
+                        from backend.app.services import aps_cpsat as _aps_cp_demo, aps_solver as _aps_sv_demo
 
-                core_loop.ensure_v8_schema(conn)
-                config_center.ensure_config_center_schema(conn)
-                from backend.app.services import food_factory_seed
+                        _aps_cp_demo.ensure_routing_and_matrix_seeded(conn, force_demo_seed=True)
+                        _aps_sv_demo._normalize_legacy_downtime_seeds(conn, _date_demo(2026, 12, 7))
+                        _aps_sync.sync_all_work_order_material_etas(conn)
+                        from backend.app.services import inventory_truth as _inv_tr_demo
 
-                food_factory_seed.ensure_v11_food_factory_foundation(conn)
-                from backend.app.services import medium_factory_scale
+                        _inv_tr_demo.ensure_material_lots_seeded(conn)
+                        weather.ensure_weather_factor_pool(conn)
+                        tracing.ensure_demo_traces(conn)
+                else:
+                    # blank 模式下清除默认演示企业名，确保 0 业务痕迹
+                    ent_row = conn.execute("SELECT enterprise_name FROM enterprise_config WHERE id = 1").fetchone()
+                    if ent_row and "鼎峰" in str(ent_row["enterprise_name"] or "") and not is_seeded(conn):
+                        conn.execute("UPDATE enterprise_config SET enterprise_name = '', active_batch_id = '' WHERE id = 1")
 
-                medium_factory_scale.ensure_v14_medium_factory_scale(conn)
-                from backend.app.services import aps_enterprise_constraints
-
-                aps_enterprise_constraints.ensure_v13_tables(conn)
-                from backend.app.services import v14_1_audit_fix
-
-                v14_1_audit_fix.ensure_v14_1_audit_recalibration(conn)
-                from backend.app.services import aps as _aps_sync
-
-                _aps_sync.sync_all_work_order_material_etas(conn)
-                weather.ensure_tables(conn)
-                weather.ensure_weather_factor_pool(conn)
-                industry_intel.ensure_tables(conn)
-                tracing.ensure_demo_traces(conn)
                 recovered = job_runner.recover_stale_jobs(conn)
-                _log_json("INFO", "platform_ready", dialect=dialect, env=get_settings().platform_env, recovered_jobs=recovered)
+                _log_json(
+                    "INFO",
+                    "platform_ready",
+                    dialect=dialect,
+                    env=settings_now.platform_env,
+                    bootstrap_mode=settings_now.bootstrap_mode,
+                    recovered_jobs=recovered,
+                )
     finally:
         lock_conn.close()
 

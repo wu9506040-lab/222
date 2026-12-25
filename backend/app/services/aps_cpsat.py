@@ -41,25 +41,44 @@ DEFAULT_TOU_SCHEDULE: tuple[tuple[float, float, str], ...] = (
 )
 
 
-def ensure_routing_and_matrix_seeded(conn: sqlite3.Connection) -> None:
-    for sku_id, seq, name, lc, rate, wait_h, notes in DEFAULT_ROUTING_OPS:
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO routing_operations
-            (sku_id, op_seq, op_name, line_code, std_rate, wait_after_hours, notes)
-            VALUES (?,?,?,?,?,?,?)
-            """,
-            (sku_id, seq, name, lc, rate, wait_h, notes),
-        )
-    for lc, ftag, ttag, dur, cip, notes in DEFAULT_ASYM_CHANGEOVERS:
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO sku_changeover_matrix
-            (line_code, from_tag, to_tag, duration_min, needs_cip, notes)
-            VALUES (?,?,?,?,?,?)
-            """,
-            (lc, ftag, ttag, dur, cip, notes),
-        )
+def ensure_routing_and_matrix_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
+    """WP-D6: 仅在 demo_pack 安装时写入演示 SKU 工艺路线；常规非对称换线从生效行业包读取。"""
+    try:
+        qrow = conn.execute("PRAGMA query_only").fetchone()
+        if qrow is not None and int(qrow[0] or 0) == 1:
+            return
+    except Exception:
+        pass
+    from backend.app.config import get_settings
+    from backend.app.core import industry_packs
+
+    if not force_demo_seed and get_settings().bootstrap_mode == "blank":
+        return
+    if force_demo_seed:
+        existing_ro = int(conn.execute("SELECT COUNT(*) FROM routing_operations").fetchone()[0] or 0)
+        if existing_ro == 0:
+            for sku_id, seq, name, lc, rate, wait_h, notes in DEFAULT_ROUTING_OPS:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO routing_operations
+                    (sku_id, op_seq, op_name, line_code, std_rate, wait_after_hours, notes)
+                    VALUES (?,?,?,?,?,?,?)
+                    """,
+                    (sku_id, seq, name, lc, rate, wait_h, notes),
+                )
+    pack = industry_packs.get_active_pack(conn)
+    co_rows = pack.get("default_asym_changeovers") or []
+    for row in co_rows:
+        if len(row) >= 6:
+            lc, ftag, ttag, dur, cip, notes = row[:6]
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO sku_changeover_matrix
+                (line_code, from_tag, to_tag, duration_min, needs_cip, notes)
+                VALUES (?,?,?,?,?,?)
+                """,
+                (lc, ftag, ttag, dur, cip, notes),
+            )
 
 
 def classify_sku_tag(sku_name: str, category: str = "") -> str:

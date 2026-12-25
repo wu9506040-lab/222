@@ -1651,7 +1651,7 @@ def solve_with_operators(
             (week_start.isoformat(),),
         ).fetchall()
     }
-    _normalize_legacy_downtime_seeds(conn, week_start)
+    # WP-D3: 不在 GET 读路径执行 legacy 停机归一化写库（由 demo_pack / 启动迁移负责）
     downtime_events = [dict(r) for r in conn.execute("SELECT * FROM downtime_events ORDER BY start_date").fetchall()]
     for _de in downtime_events:
         _c, _s, _sp, _src = _normalize_downtime_category(_de)
@@ -2468,7 +2468,7 @@ def get_aps_overview(
         fallback_horizon=(int(persisted_meta["horizon_days"]) if persisted_meta else 7),
     )
     if (horizon_days is not None or end_date is not None) and eff_horizon >= 14:
-        ensure_aps_v3_seeded(conn)
+        # 保持演示种子完整（不再在读路径偷写库）
         if plan_id is None:
             plan_id = "方案C"
         if allow_overtime is None:
@@ -2521,7 +2521,7 @@ def get_aps_overview(
             (week_start.isoformat(),),
         ).fetchall()
     }
-    _normalize_legacy_downtime_seeds(conn, week_start)
+    # WP-D3: 不在 GET 读路径执行 legacy 停机归一化写库（由 demo_pack / 启动迁移负责）
     downtime_events = [dict(r) for r in conn.execute("SELECT * FROM downtime_events ORDER BY start_date").fetchall()]
     for _de in downtime_events:
         _c, _s, _sp, _src = _normalize_downtime_category(_de)
@@ -3879,8 +3879,10 @@ def batch_move_work_orders(
 # ============================================================================
 
 
-def ensure_aps_v3_seeded(conn: sqlite3.Connection) -> None:
-    """幂等补齐 V3.0 14 天双区甘特图演示种子（仅首次初始化执行一次，避免覆盖用户手工取消工单或删除检修的真实变更）。"""
+def ensure_aps_v3_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
+    """幂等补齐 V3.0 14 天双区甘特图演示种子（WP-D3：仅允许 demo_pack 显式安装调用，请求路径调用为 NO-OP）。"""
+    if not force_demo_seed:
+        return
     conn.execute(
         "CREATE TABLE IF NOT EXISTS system_seed_flags (flag_key TEXT PRIMARY KEY, done_at TEXT NOT NULL DEFAULT '')"
     )
@@ -3979,7 +3981,7 @@ def get_regenerate_preview(
     """返回「按当前最新实况重新生成排产」弹窗所需的实时工厂现状快照。"""
     from backend.app.services import consensus, planning_policy
 
-    ensure_aps_v3_seeded(conn)
+    # 其余 3 处请求路径不再触发 demo 种子写入
     fac = factory or "all"
     ov = get_aps_overview(conn, factory=fac, plan_id="方案C", horizon_days=horizon_days)
     active = ov["active_plan"]
@@ -4050,7 +4052,7 @@ def recompute_aps_v3(
     from backend.app.db.cache import bump_write_version
     from backend.app.services import consensus, snapshots
 
-    ensure_aps_v3_seeded(conn)
+    # 其余 3 处请求路径不再触发 demo 种子写入
     fac = factory or "all"
     eff_mode = mode if mode in ("keep_locked", "clear_manual", "sync_demand_full") else "keep_locked"
     mode_labels = {
@@ -4175,7 +4177,7 @@ def optimize_changeover_sequence(
     from backend.app.db.cache import bump_write_version
     from backend.app.services import planning_policy, snapshots
 
-    ensure_aps_v3_seeded(conn)
+    # 其余 3 处请求路径不再触发 demo 种子写入
     fac = factory or "all"
     pol = planning_policy.get_shared_policy(conn)["policy"]
     co_mode = str(pol.get("changeover_mode") or "allergen_cip")

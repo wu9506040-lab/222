@@ -409,7 +409,6 @@ def _parse_intent_agno(conn: sqlite3.Connection, text: str) -> tuple[dict[str, A
 def _v3_baseline(conn: sqlite3.Connection, factory: str) -> dict[str, Any]:
     """统一读取 V3.0 四页同源真值基准（交付率 85.7% / 全网总库存 / 92.9% 齐套率 / 14 天 APS）。"""
     fac = _normalize_factory(factory)
-    aps.ensure_aps_v3_seeded(conn)
     ck = cockpit.get_cockpit_overview(conn, factory=fac)
     inv = sop.get_inventory_health_v3(conn, factory=fac)
     mat = sop.get_materials_v3(conn, factory=fac)

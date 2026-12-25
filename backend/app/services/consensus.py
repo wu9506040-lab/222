@@ -80,8 +80,8 @@ def _ensure_v09_baseline(conn: sqlite3.Connection) -> None:
     )
 
 
-def ensure_commercial_seed(conn: sqlite3.Connection) -> None:
-    """幂等补齐商品单价/成本、分仓权重、共识表与经营目标。"""
+def ensure_commercial_seed(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
+    """幂等建表（WP-D3：仅允许 demo_pack 显式安装时写价格/分仓权重/经营目标）。"""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sop_consensus (
@@ -139,6 +139,9 @@ def ensure_commercial_seed(conn: sqlite3.Connection) -> None:
         )
         """
     )
+
+    if not force_demo_seed:
+        return
 
     sku_rows = conn.execute("SELECT sku_id, category, unit_price, unit_cost FROM skus ORDER BY sku_id").fetchall()
     for row in sku_rows:
@@ -2095,7 +2098,7 @@ def compute_net_requirements(
     import math
     from backend.app.services import planning_policy, sop
 
-    sop.ensure_inventory_health_seeded(conn)
+    # WP-D3: 读路径禁止偷写库存/APS种子
     shared = planning_policy.get_shared_policy(conn)["policy"]
 
     ver = forecasting._resolve_version(conn, version)
@@ -2589,7 +2592,7 @@ def generate_work_orders_from_demand(
     from backend.app.services import aps
 
     # 先确保滚动演示工单/检修基线已就位，再核算净需求，避免首次调用落库后二次调用 WIP 集合漂移
-    aps.ensure_aps_v3_seeded(conn)
+    # WP-D3: 读路径禁止偷写APS种子
     if safety_stock_days is not None:
         _set_kv(conn, "demand:safety_stock_days", str(max(0.0, min(60.0, float(safety_stock_days)))))
     if transit_lead_days is not None:

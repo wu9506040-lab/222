@@ -23,6 +23,7 @@ const SopPage = lazy(() => import('./pages/SopPage'));
 const MpsPage = lazy(() => import('./pages/MpsPage'));
 const InventoryKittingPage = lazy(() => import('./pages/InventoryKittingPage'));
 const DecisionCenterPage = lazy(() => import('./pages/DecisionCenterPage'));
+const OnboardingWizardPage = lazy(() => import('./pages/OnboardingWizardPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -118,6 +119,13 @@ function ShellLayout() {
   const [freshLines, setFreshLines] = useState<FreshnessLine[]>([]);
   const [freshLoading, setFreshLoading] = useState(false);
   const [recalcBusy, setRecalcBusy] = useState(false);
+  const [isBlankTenant, setIsBlankTenant] = useState(false);
+
+  useEffect(() => {
+    apiGet<{ is_blank?: boolean }>('/demo-pack/status')
+      .then((res) => setIsBlankTenant(Boolean(res?.is_blank)))
+      .catch(() => {});
+  }, [meta]);
   const [loginName, setLoginName] = useState('admin');
   const [loginPwd, setLoginPwd] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
@@ -491,6 +499,38 @@ function ShellLayout() {
           </div>
         )}
 
+        {isBlankTenant && pathname !== '/onboarding' && (
+          <div
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+              padding: '10px 18px', background: '#eff6ff', borderBottom: '1px solid #bfdbfe', fontSize: 13, color: '#1e3a8a',
+            }}
+          >
+            <span>当前为空白企业账套（0 预设业务数据）：请选择开启新企业开账向导，或一键加载官方演示账套体验。</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => navigate('/onboarding')}>
+                开启新企业 6 步开账向导
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={async () => {
+                  try {
+                    await apiPost('/demo-pack/install', {});
+                    setIsBlankTenant(false);
+                    refreshAll();
+                    pushToast('ok', '官方演示账套已安装');
+                  } catch (e) {
+                    pushToast('err', e instanceof Error ? e.message : '安装演示账套失败');
+                  }
+                }}
+              >
+                一键体验官方演示账套
+              </button>
+            </div>
+          </div>
+        )}
+
         {!isOnline && !isLocalHost && (
           <div className="offline-banner" role="alert">
             网络连接已断开，当前展示为本地缓存视图；恢复联网后将自动同步最新数据。
@@ -547,6 +587,7 @@ function ShellLayout() {
                       }
                     />
                     <Route path="/decisions" element={<DecisionCenterPage />} />
+                    <Route path="/onboarding" element={<OnboardingWizardPage />} />
                     <Route path="/execution" element={<Navigate to="/aps" replace />} />
                     <Route
                       path="/config"

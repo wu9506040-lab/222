@@ -53,25 +53,38 @@ def build_work_order_breakdown(items: list[dict[str, Any]]) -> list[dict[str, An
 
 
 
-_FOOD_ROUTE_TEMPLATES: dict[str, list[tuple[str, float, float, str]]] = {
-    # (工序名, 占净加工工时比例, 硬等待小时, 资源/说明)
-    "_default": [
-        ("前处理 · 配料/和面", 0.22, 0.0, "配料间 / 电子秤"),
-        ("烘烤/熬煮/杀菌", 0.28, 0.0, "隧道炉 / 杀菌釜"),
-        ("冷却静置（硬等待）", 0.0, 2.0, "冷却间 · 未冷透禁止包装"),
-        ("成型 / 内包装", 0.25, 0.0, "成型机 / 枕式包装机"),
-        ("外包装 / 封箱喷码", 0.25, 0.0, "装箱线 / 喷码机"),
-        ("金检 + QA 质检放行（硬等待）", 0.0, 2.0, "金检机 / 化验室 · QA Hold"),
-    ],
-    "饮料": [
-        ("水处理 · 配料调配", 0.20, 0.0, "调配罐"),
-        ("UHT 超高温杀菌", 0.28, 0.0, "UHT 杀菌机"),
-        ("冷却静置（硬等待）", 0.0, 1.5, "缓冲罐 · 降至灌装温度"),
-        ("无菌灌装封盖", 0.28, 0.0, "无菌灌装机"),
-        ("外包装 / 装箱", 0.24, 0.0, "装箱线"),
-        ("金检 + QA 质检放行（硬等待）", 0.0, 2.0, "金检机 / 保温抽检 · QA Hold"),
-    ],
-}
+_DEFAULT_GENERIC_ROUTE: list[tuple[str, float, float, str]] = [
+    ("前道加工", 0.35, 0.0, "主加工工位"),
+    ("检验静置", 0.0, 0.5, "质检工位"),
+    ("装配 / 成型", 0.35, 0.0, "作业产线"),
+    ("终检包装入库", 0.30, 0.0, "包装线"),
+]
+
+
+def _load_active_route_templates(conn: sqlite3.Connection) -> dict[str, list[tuple[str, float, float, str]]]:
+    from backend.app.core import industry_packs
+
+    pack = industry_packs.get_active_pack(conn)
+    raw_map = pack.get("default_routing_templates") or {}
+    out: dict[str, list[tuple[str, float, float, str]]] = {}
+    for k, steps in raw_map.items():
+        if isinstance(steps, list):
+            parsed: list[tuple[str, float, float, str]] = []
+            for st in steps:
+                if isinstance(st, (list, tuple)) and len(st) >= 4:
+                    parsed.append((str(st[0]), float(st[1]), float(st[2]), str(st[3])))
+                elif isinstance(st, dict):
+                    parsed.append((
+                        str(st.get("op_name") or "标准工序"),
+                        1.0,
+                        float(st.get("wait_after_hours") or 0.0),
+                        str(st.get("notes") or "通用工位"),
+                    ))
+            if parsed:
+                out[str(k)] = parsed
+    if "_default" not in out:
+        out["_default"] = out.get("default") or _DEFAULT_GENERIC_ROUTE
+    return out
 
 
 
@@ -107,20 +120,21 @@ def _enrich_food_pegging(conn: sqlite3.Connection, plan: dict[str, Any]) -> None
         orders_by_sku.setdefault(str(r["sku_id"]), []).append(dict(r))
     lines = {str(r["line_code"]): dict(r) for r in conn.execute("SELECT * FROM production_lines").fetchall()}
 
+    route_templates = _load_active_route_templates(conn)
     for it in items:
         sid = str(it.get("sku_id") or "")
-        cat = str(it.get("category") or skus.get(sid, {}).get("category") or "零食")
+        cat = str(it.get("category") or skus.get(sid, {}).get("category") or "通用")
         qty = float(it.get("plan_qty") or 0.0)
         plan_h = float(it.get("plan_hours") or 1.0)
         start_d = str(it.get("start_date") or "")[:10]
         end_d = str(it.get("end_date") or "")[:10]
         line = lines.get(str(it.get("line_code") or ""), {})
 
-        # 1) V10 A-01: 严格优先渲染 routing_operations 真实配置工序（仅系统合成的单工序占位行或无配置时回退食品通用模板）
+        # 1) 严格优先渲染 routing_operations 真实配置工序；无配置时读取生效行业包工艺路线模板
         db_ops = route_by_sku.get(sid, [])
         if len(db_ops) == 1 and ("标准工序" in str(db_ops[0].get("op_name") or "") or "默认工艺路线" in str(db_ops[0].get("notes") or "")):
             db_ops = []
-        tpl = _FOOD_ROUTE_TEMPLATES.get(cat, _FOOD_ROUTE_TEMPLATES["_default"])
+        tpl = route_templates.get(cat, route_templates["_default"])
         proc_total = sum(x[1] for x in tpl) or 1.0
         route_ops: list[dict[str, Any]] = []
         cursor_h = 0.0

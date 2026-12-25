@@ -20,7 +20,7 @@ from backend.app.api.auth_guard import (
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited, validate_upload_bytes
 from backend.app.config import get_settings
 from backend.app.db import security
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import (
     autonomy_and_docs,
     connectors,
@@ -59,6 +59,31 @@ class RoleSwitchReq(BaseModel):
 class LoginReq(BaseModel):
     username: str
     password: str
+
+
+class CreateUserReq(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+    role: str = "需求计划员"
+    must_change_password: bool = True
+
+
+class UpdateUserReq(BaseModel):
+    display_name: str | None = None
+    role: str | None = None
+    is_active: bool | None = None
+
+
+class ChangePasswordReq(BaseModel):
+    old_password: str
+    new_password: str
+
+
+class ConnectorPullReq(BaseModel):
+    dry_run: bool = True
+    mock_payload: dict[str, Any] | None = None
+    actor: str = "数据管理员"
 
 
 class ConnectorUpsertReq(BaseModel):
@@ -125,14 +150,74 @@ class NotificationStateReq(BaseModel):
 
 class OnboardingApplyReq(BaseModel):
     enterprise_name: str = ""
-    industry: str = "食品快消（保质期+大促+CIP）"
-    box_ratio: int = 12
-    cip_minutes: int = 45
+    as_of_date: str = ""
+    industry_pack_id: str = ""
+    industry: str = ""
+    base_uom: str = ""
+    box_ratio: int = 1
+    cip_minutes: int = 0
     daily_ot_cap_h: float = 2.0
     return_mode: str = "flag_isolate"
     autonomy_mode: str = "exception_auto"
     run_initial_plan: bool = False
+    current_step: int = 6
     actor: str = "AI实施顾问"
+
+
+@router.get("/demo-pack/status")
+def demo_pack_status_api() -> dict[str, Any]:
+    from backend.app.services import demo_pack
+
+    with db_read_session() as conn:
+        return ok(demo_pack.get_demo_pack_status(conn))
+
+
+@router.post("/demo-pack/install")
+def demo_pack_install_api(
+    user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
+) -> Any:
+    if get_settings().platform_env == "production" and not (
+        __import__("os").environ.get("ALLOW_DEMO_PACK_INSTALL", "").strip().lower() == "true"
+    ):
+        return err("DEMO_PACK_DISABLED", "生产环境默认禁止安装演示账套（需显式 ALLOW_DEMO_PACK_INSTALL=true）", 403)
+    from backend.app.services import demo_pack
+
+    actor = str(user.get("display_name") or user.get("username") or "管理层")
+    with db_session() as conn:
+        return ok(demo_pack.install_demo_pack(conn, actor=actor))
+
+
+@router.post("/demo-pack/uninstall")
+def demo_pack_uninstall_api(
+    user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
+) -> Any:
+    if get_settings().platform_env == "production" and not (
+        __import__("os").environ.get("ALLOW_DEMO_PACK_INSTALL", "").strip().lower() == "true"
+    ):
+        return err("DEMO_PACK_DISABLED", "生产环境默认禁止卸载重置账套（需显式 ALLOW_DEMO_PACK_INSTALL=true）", 403)
+    from backend.app.services import demo_pack
+
+    actor = str(user.get("display_name") or user.get("username") or "管理层")
+    with db_session() as conn:
+        return ok(demo_pack.uninstall_demo_pack(conn, actor=actor))
+
+
+@router.get("/demo-pack/export")
+def demo_pack_export_api(
+    download: int = Query(default=0),
+    _user: dict[str, Any] = Depends(require_authenticated),
+) -> Any:
+    from backend.app.services import demo_pack
+
+    with db_read_session() as conn:
+        if download:
+            blob = demo_pack.snapshot_bytes(conn)
+            return Response(
+                content=blob,
+                media_type="application/json",
+                headers={"Content-Disposition": 'attachment; filename="enterprise_snapshot.json"'},
+            )
+        return ok(demo_pack.export_enterprise_snapshot(conn))
 
 
 @router.get("/ops/snapshots")
@@ -171,8 +256,105 @@ def sop_procurement_api(
 def auth_list_users_api(
     _user: dict[str, Any] = Depends(require_authenticated),
 ) -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         return ok({"users": security.list_local_users(conn)})
+
+
+@router.post("/auth/users")
+def auth_create_user_api(
+    body: CreateUserReq,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                security.create_local_user(
+                    conn,
+                    username=body.username,
+                    password=body.password,
+                    display_name=body.display_name,
+                    role=body.role,
+                    must_change_password=body.must_change_password,
+                    actor=str(user.get("display_name") or "管理层"),
+                )
+            )
+    except ValueError as exc:
+        return err("AUTH_USER_ERROR", str(exc), 422)
+
+
+@router.patch("/auth/users/{user_id}")
+def auth_update_user_api(
+    user_id: str,
+    body: UpdateUserReq,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                security.update_local_user(
+                    conn,
+                    user_id,
+                    display_name=body.display_name,
+                    role=body.role,
+                    is_active=body.is_active,
+                    actor=str(user.get("display_name") or "管理层"),
+                )
+            )
+    except ValueError as exc:
+        return err("AUTH_USER_ERROR", str(exc), 422)
+
+
+@router.delete("/auth/users/{user_id}")
+def auth_delete_user_api(
+    user_id: str,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(security.deactivate_local_user(conn, user_id, actor=str(user.get("display_name") or "管理层")))
+    except ValueError as exc:
+        return err("AUTH_USER_ERROR", str(exc), 422)
+
+
+@router.post("/auth/change-password")
+def auth_change_password_api(
+    body: ChangePasswordReq,
+    user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                security.change_user_password(
+                    conn,
+                    username=str(user.get("username") or ""),
+                    old_password=body.old_password,
+                    new_password=body.new_password,
+                    actor=str(user.get("display_name") or "用户"),
+                )
+            )
+    except ValueError as exc:
+        return err("AUTH_PASSWORD_ERROR", str(exc), 422)
+
+
+@router.post("/connectors/{connector_id}/pull")
+def connector_pull_api(
+    connector_id: str,
+    body: ConnectorPullReq,
+    user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                connectors.pull_from_connector(
+                    conn,
+                    connector_id,
+                    dry_run=body.dry_run,
+                    mock_payload=body.mock_payload,
+                    actor=str(user.get("display_name") or body.actor),
+                )
+            )
+    except ValueError as exc:
+        return err("CONNECTOR_PULL_ERROR", str(exc), 422)
 
 
 @router.get("/auth/me")
@@ -533,7 +715,7 @@ def update_alert_rules_api(
 
 @router.get("/onboarding/state")
 def onboarding_state_api() -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         return ok(onboarding_wizard.get_onboarding_wizard_state(conn))
 
 
@@ -832,13 +1014,17 @@ def onboarding_apply_api(
             onboarding_wizard.apply_onboarding_answers(
                 conn,
                 enterprise_name=body.enterprise_name,
+                as_of_date=body.as_of_date,
+                industry_pack_id=body.industry_pack_id,
                 industry=body.industry,
+                base_uom=body.base_uom,
                 box_ratio=body.box_ratio,
                 cip_minutes=body.cip_minutes,
                 daily_ot_cap_h=body.daily_ot_cap_h,
                 return_mode=body.return_mode,
                 autonomy_mode=body.autonomy_mode,
                 run_initial_plan=body.run_initial_plan,
+                current_step=body.current_step,
                 actor=body.actor,
             )
         )

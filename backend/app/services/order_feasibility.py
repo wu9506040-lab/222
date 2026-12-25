@@ -319,7 +319,7 @@ def evaluate_order_feasibility(
         acc_ratio = 0.0
 
     # 1. 全网多仓效期感知（按批号逐批扣减，不因单批临期作废整仓）+ 放行门禁 + Soft-Peg 预占扣减
-    sop.ensure_inventory_health_seeded(conn)
+    # WP-D3: 不再在接单评估读路径偷写库存种子
     as_of_dt = lot_lifecycle._as_of_date(conn)
     sku_total_life = max(30, int(sku_row["shelf_life_days"] or 180))
     wh_rows = conn.execute(

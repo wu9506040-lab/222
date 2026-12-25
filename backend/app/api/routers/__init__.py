@@ -16,6 +16,7 @@ from backend.app.api.routers.demand_events import router as demand_events_router
 from backend.app.api.routers.enterprise import router as enterprise_router
 from backend.app.api.routers.governance import router as governance_router
 from backend.app.api.routers.inventory import router as inventory_router
+from backend.app.api.routers.master_data import router as master_data_router
 from backend.app.api.routers.profiles_ingestion import router as profiles_ingestion_router
 from backend.app.api.routers.sandbox import router as sandbox_router
 from backend.app.api.routers.sop import router as sop_router
@@ -30,6 +31,7 @@ ALL_DOMAIN_ROUTERS = (
     aps_calendar_router,
     aps_constraints_router,
     inventory_router,
+    master_data_router,
     sandbox_router,
     agent_router,
     autonomy_router,
@@ -60,6 +62,7 @@ __all__ = [
     "enterprise_router",
     "governance_router",
     "inventory_router",
+    "master_data_router",
     "profiles_ingestion_router",
     "sandbox_router",
     "sop_router",

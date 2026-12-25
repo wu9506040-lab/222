@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +73,47 @@ def db_session(db_path: Path | str | None = None) -> Iterator[Any]:
         raise
     finally:
         conn.close()
+
+
+def get_read_connection(db_path: Path | str | None = None) -> Any:
+    """物理只读数据库连接：SQLite 强制 PRAGMA query_only=ON；PG 强制只读事务。
+
+    用于所有 GET 读接口围栏验证与正式只读查询，确保读路径绝不可能偷写业务表。
+    """
+    conn = get_connection(db_path)
+    if get_dialect(conn) == "postgresql":
+        try:
+            conn.execute("SET TRANSACTION READ ONLY")
+        except Exception:
+            pass
+    else:
+        conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
+@contextmanager
+def db_read_session(db_path: Path | str | None = None) -> Iterator[Any]:
+    conn = get_read_connection(db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_as_of_date(conn: Any, fallback: str | None = None) -> str:
+    """全站唯一计划基准日读取函数：优先读 enterprise_config.as_of_date，其次环境变量/今日。"""
+    try:
+        row = conn.execute("SELECT as_of_date FROM enterprise_config WHERE id = 1").fetchone()
+        if row and str(row["as_of_date"] or "").strip():
+            return str(row["as_of_date"])[:10]
+    except Exception:
+        pass
+    if fallback:
+        return str(fallback)[:10]
+    env_d = get_settings().default_as_of_date
+    if env_d:
+        return env_d
+    return date.today().isoformat()
 
 
 def is_seeded(conn: sqlite3.Connection) -> bool:

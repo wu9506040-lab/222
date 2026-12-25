@@ -68,13 +68,13 @@ class LlmTestReq(BaseModel):
     model: str | None = None
 
 
-@router.get("/config/bundle")
+@router.get("/config/bundle", deprecated=True)
 def config_bundle() -> dict[str, Any]:
     with db_session() as conn:
         return ok(governance.get_enterprise_config_bundle(conn))
 
 
-@router.post("/config/template")
+@router.post("/config/template", deprecated=True)
 def config_apply_template(
     body: TemplateApplyReq,
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_WRITE)),
@@ -86,7 +86,7 @@ def config_apply_template(
         return err("TEMPLATE_ERROR", str(exc), 422)
 
 
-@router.put("/config/constraints")
+@router.put("/config/constraints", deprecated=True)
 def config_update_constraint(
     body: ConstraintUpdateReq,
     _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "排程主管")),
@@ -106,7 +106,7 @@ def config_update_constraint(
         return err("CONSTRAINT_ERROR", str(exc), 422)
 
 
-@router.put("/config/changeover")
+@router.put("/config/changeover", deprecated=True)
 def config_update_changeover(
     body: ChangeoverUpdateReq,
     _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "排程主管")),
@@ -122,7 +122,7 @@ def config_update_changeover(
         return err("CHANGEOVER_ERROR", str(exc), 422)
 
 
-@router.post("/config/factors")
+@router.post("/config/factors", deprecated=True)
 def config_add_factor(
     body: FactorAddReq,
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
@@ -134,7 +134,7 @@ def config_add_factor(
         return err("FACTOR_ERROR", str(exc), 422)
 
 
-@router.delete("/config/factors/{factor_name}")
+@router.delete("/config/factors/{factor_name}", deprecated=True)
 def config_delete_factor(
     factor_name: str,
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
@@ -143,7 +143,7 @@ def config_delete_factor(
         return ok(governance.delete_factor(conn, factor_name))
 
 
-@router.post("/config/factors/screen")
+@router.post("/config/factors/screen", deprecated=True)
 def config_screen_factors(
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
 ) -> dict[str, Any]:
@@ -196,13 +196,13 @@ def config_llm_test(
         )
 
 
-@router.get("/core/config")
+@router.get("/core/config", deprecated=True)
 def core_config_get() -> dict[str, Any]:
     with db_session() as conn:
         return ok(core_loop.get_core_config(conn))
 
 
-@router.put("/core/config/policy")
+@router.put("/core/config/policy", deprecated=True)
 def core_config_policy_update(body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "需求计划员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:
@@ -212,7 +212,7 @@ def core_config_policy_update(body: dict[str, Any], _user: Any = Depends(require
         return err("CORE_CONFIG_ERROR", str(exc), 422)
 
 
-@router.put("/core/config/customer-rule")
+@router.put("/core/config/customer-rule", deprecated=True)
 def core_config_customer_rule(body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "需求计划员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:
@@ -221,7 +221,7 @@ def core_config_customer_rule(body: dict[str, Any], _user: Any = Depends(require
         return err("CORE_CUSTOMER_RULE_ERROR", str(exc), 422)
 
 
-@router.put("/core/config/routing/{sku_id}")
+@router.put("/core/config/routing/{sku_id}", deprecated=True)
 def core_config_routing(sku_id: str, body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:
@@ -230,7 +230,7 @@ def core_config_routing(sku_id: str, body: dict[str, Any], _user: Any = Depends(
         return err("CORE_ROUTING_ERROR", str(exc), 422)
 
 
-@router.put("/core/config/changeover")
+@router.put("/core/config/changeover", deprecated=True)
 def core_config_changeover(body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:
@@ -239,7 +239,7 @@ def core_config_changeover(body: dict[str, Any], _user: Any = Depends(require_ro
         return err("CORE_CHANGEOVER_ERROR", str(exc), 422)
 
 
-@router.put("/core/config/bom/{sku_id}")
+@router.put("/core/config/bom/{sku_id}", deprecated=True)
 def core_config_bom(sku_id: str, body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:
@@ -248,7 +248,7 @@ def core_config_bom(sku_id: str, body: dict[str, Any], _user: Any = Depends(requ
         return err("CORE_BOM_ERROR", str(exc), 422)
 
 
-@router.put("/core/config/analog/{sku_id}")
+@router.put("/core/config/analog/{sku_id}", deprecated=True)
 def core_config_analog(sku_id: str, body: dict[str, Any], _user: Any = Depends(require_roles("管理层", "数据管理员", "需求计划员", "排程主管"))) -> Any:
     try:
         with db_session() as conn:

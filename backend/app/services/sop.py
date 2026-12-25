@@ -1203,8 +1203,8 @@ _DEFAULT_ALTERNATES: tuple[dict[str, Any], ...] = (
 )
 
 
-def ensure_inventory_health_seeded(conn: sqlite3.Connection) -> None:
-    """幂等建表并补齐 V3.0 多仓分布、食品保质期与已审批替代料演示种子。"""
+def ensure_inventory_health_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
+    """幂等建表（WP-D3：严格禁止版本号变更时 DELETE 重造客户库存，仅允许 demo_pack 显式安装）。"""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS warehouses (
@@ -1252,6 +1252,9 @@ def ensure_inventory_health_seeded(conn: sqlite3.Connection) -> None:
         """
     )
 
+    if not force_demo_seed:
+        return
+
     wh_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM warehouses").fetchone()["c"])
     if wh_cnt == 0:
         for wh in _DEFAULT_WAREHOUSES:
@@ -1282,8 +1285,7 @@ def ensure_inventory_health_seeded(conn: sqlite3.Connection) -> None:
             cur_ver = str(m_row["value"] or "")
 
     ws_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM warehouse_sku_stock").fetchone()["c"])
-    if ws_cnt == 0 or cur_ver != seed_ver_tag:
-        conn.execute("DELETE FROM warehouse_sku_stock")
+    if ws_cnt == 0:
         fg_rows = conn.execute(
             """
             SELECT f.sku_id, f.on_hand, f.in_transit, f.safety_stock, f.avg_wk_demand,
@@ -1523,7 +1525,7 @@ def get_materials_v3(
     """V3.0 原材料与包材齐套视图：含在途 PO ETA、已审批替代料实时重算与 WP-05 真相层叠加。"""
     from backend.app.services import inventory_truth
 
-    ensure_inventory_health_seeded(conn)
+    # WP-D3: 读路径禁止偷写演示种子
     _ensure_material_override_table(conn)
     fac = (factory or "all").strip() or "all"
     base = get_materials_and_kitting(conn, version=version, factory=fac)
@@ -1826,7 +1828,7 @@ def toggle_material_alternate(
     actor: str = "计划员",
 ) -> dict[str, Any]:
     """一键启用/撤销已审批替代料，记录审计日志并返回实时重算后的齐套状态。"""
-    ensure_inventory_health_seeded(conn)
+    # WP-D3: 读路径禁止偷写演示种子
     row = conn.execute("SELECT * FROM material_alternates WHERE material_id = ?", (material_id,)).fetchone()
     if row is None:
         raise ValueError(f"物料 {material_id} 暂无已审批替代料方案")
@@ -1951,7 +1953,7 @@ def get_inventory_health_v3(
     """V3.0 库存健康工作台总接口：多仓网络体检、5色健康度、食品商超允收期临期预警、跨仓调拨算账与任意时间区间水位推演。"""
     from backend.app.services import planning_policy
 
-    ensure_inventory_health_seeded(conn)
+    # WP-D3: 读路径禁止偷写演示种子
     _ensure_sku_inv_params(conn)
     shared_pol = planning_policy.get_shared_policy(conn)["policy"]
     acceptance_ratio, acceptance_label = _resolve_acceptance_rule(conn)

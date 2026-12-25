@@ -17,71 +17,45 @@ from backend.app.db.connection import now_iso
 
 _LOG = logging.getLogger(__name__)
 
-SKU_SHELF_LIFE_BY_CATEGORY: dict[str, int] = {
-    "礼盒": 30,
-    "糕点": 45,
-    "饮料": 45,
-    "糖果": 120,
-    "零食": 90,
-    "冲调": 180,
-}
+def _load_food_pack_defaults() -> dict[str, Any]:
+    from backend.app.core import industry_packs
 
-# 少量样例锁定为 ≤30 天，保证「临期预警」不是空场景
-SKU_SHELF_LIFE_OVERRIDES: dict[str, int] = {
-    "SKU-1002": 28,  # 酥心糖礼盒 500g（礼盒短保）
-    "SKU-1006": 18,  # 巧克力派 6枚（糕点短保）
-    "SKU-1009": 32,  # 坚果礼盒 1kg（礼盒偏短保）
-    "SKU-1003": 60,  # 凤梨酥 320g
-    "SKU-1007": 45,  # 乳酸菌饮品 330ml
-    "SKU-1008": 40,  # 冰糖雪梨 500ml
-    "SKU-1012": 150,  # 喜糖散装 5kg
-    "SKU-1004": 120,  # 果汁软糖 200g
-    "SKU-1005": 90,  # 花生酥 250g
-    "SKU-1010": 180,  # 芝麻糊 600g
-    "SKU-1011": 120,  # 牛肉粒 100g
-    "SKU-1013": 90,  # 停产 SKU
-    "SKU-1014": 90,  # 长尾间歇
-    "SKU-1001": 45,  # 沙琪玛 480g
-}
+    return industry_packs.INDUSTRY_PACKS.get("fmcg_food") or {}
 
-MATERIAL_SHELF_LIFE_BY_TYPE: dict[str, int] = {
-    "包材": 360,
-    "包装": 360,
-    "辅料": 180,
-    "原料": 90,
-}
 
-MATERIAL_SHELF_LIFE_OVERRIDES: dict[str, int] = {
-    "M-001": 60,  # 面粉
-    "M-002": 120,  # 酥心糖基料
-    "M-003": 21,  # 凤梨馅（鲜馅，≤30 天临期样本）
-    "M-004": 21,  # 果汁基料
-    "M-005": 90,  # 花生仁
-    "M-006": 180,  # 可可粉
-    "M-007": 14,  # 乳酸菌发酵液
-    "M-008": 30,  # 雪梨浓缩汁
-    "M-009": 120,  # 坚果混合料
-    "M-010": 180,  # 黑芝麻
-    "M-011": 360,  # 包装袋
-    "M-012": 360,  # 包装盒
-    "M-013": 270,  # 瓶坯
-    "M-014": 60,  # 牛肉（冷冻）
-    "M-015": 180,  # 奶粉
-    "M-016": 120,  # 黄油
-    "M-021": 365,  # 礼盒内托
-}
+_FOOD_PACK = _load_food_pack_defaults()
+SKU_SHELF_LIFE_BY_CATEGORY: dict[str, int] = dict(_FOOD_PACK.get("category_shelf_life_days") or {})
+SKU_SHELF_LIFE_OVERRIDES: dict[str, int] = dict(_FOOD_PACK.get("sku_shelf_life_overrides") or {})
+MATERIAL_SHELF_LIFE_BY_TYPE: dict[str, int] = dict(_FOOD_PACK.get("material_shelf_life_days") or {})
+MATERIAL_SHELF_LIFE_OVERRIDES: dict[str, int] = dict(_FOOD_PACK.get("material_shelf_life_overrides") or {})
 
-DEFAULT_SKU_SHELF_LIFE = 90
+DEFAULT_SKU_SHELF_LIFE = int(_FOOD_PACK.get("default_shelf_life_days") or 90)
 DEFAULT_MATERIAL_SHELF_LIFE = 90
 
 
-def sku_min_shelf_life(sku_id: str | None, category: str | None) -> int:
-    """成品最短剩余保质期（天）：先命中显式样本，再按品类兜底。"""
+def sku_min_shelf_life(sku_id: str | None, category: str | None, *, conn: Any = None) -> int | None:
+    """成品最短剩余保质期（天）：优先读当前生效行业包；无保质期行业返回 None。"""
+    pack: dict[str, Any]
+    if conn is not None:
+        from backend.app.core import industry_packs
+
+        pack = industry_packs.get_active_pack(conn)
+        if not pack.get("has_shelf_life", True):
+            return None
+        cat_map = pack.get("category_shelf_life_days") or {}
+        ovr_map = pack.get("sku_shelf_life_overrides") or {}
+        default_sl = pack.get("default_shelf_life_days")
+    else:
+        cat_map = SKU_SHELF_LIFE_BY_CATEGORY
+        ovr_map = SKU_SHELF_LIFE_OVERRIDES
+        default_sl = DEFAULT_SKU_SHELF_LIFE
     sid = str(sku_id or "").strip()
-    if sid in SKU_SHELF_LIFE_OVERRIDES:
-        return SKU_SHELF_LIFE_OVERRIDES[sid]
+    if sid in ovr_map:
+        return int(ovr_map[sid])
     cat = str(category or "").strip()
-    return int(SKU_SHELF_LIFE_BY_CATEGORY.get(cat, DEFAULT_SKU_SHELF_LIFE))
+    if cat in cat_map:
+        return int(cat_map[cat])
+    return int(default_sl) if default_sl is not None else None
 
 
 def material_min_shelf_life(material_id: str | None, material_type: str | None) -> int:

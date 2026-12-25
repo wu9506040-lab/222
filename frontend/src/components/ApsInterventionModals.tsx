@@ -820,7 +820,7 @@ export function AddBackupLineModal({
               <select aria-label="所属工厂" value={factoryCode} onChange={(e) => setFactoryCode(e.target.value)}>
                 {(meta?.factories && meta.factories.length > 0
                   ? meta.factories
-                  : [{ factory_code: 'DG', factory_name: '鼎峰东莞一厂' }, { factory_code: 'FS', factory_name: '鼎峰佛山二厂' }]
+                  : []
                 ).map((f) => (
                   <option key={f.factory_code} value={f.factory_code}>
                     {f.factory_name} ({f.factory_code})
@@ -833,8 +833,8 @@ export function AddBackupLineModal({
               <select value={category} onChange={(e) => setCategory(e.target.value)}>
                 <option value="通用">全品类通用备线</option>
                 <option value="糖果">糖果专用备线</option>
-                <option value="糕点">糕点专用备线</option>
-                <option value="坚果">坚果专用备线</option>
+                <option value="通用">通用备线</option>
+                <option value="专项">专项工艺备线</option>
                 <option value="果冻">果冻专用备线</option>
               </select>
             </label>
@@ -1119,7 +1119,7 @@ export function CreateWoModal({
     pinned_start_date: string;
   }) => void;
 }) {
-  const [skuId, setSkuId] = useState(skus[0]?.sku_id || 'SKU-1001');
+  const [skuId, setSkuId] = useState(skus[0]?.sku_id || '');
   const [lineCode, setLineCode] = useState(skus[0]?.main_line || lines[0]?.line_code || 'L1');
   const [qty, setQty] = useState(600);
   const [dueDate, setDueDate] = useState(dayLabels[5]?.date || '2026-12-12');
@@ -1611,8 +1611,8 @@ export function ParallelAddSkuModal({
   }) => void;
 }) {
   const flexDays = useMemo(() => dayLabels.slice(freezeDays), [dayLabels, freezeDays]);
-  const [skuId, setSkuId] = useState(skus[0]?.sku_id || 'SKU-1001');
-  const [planDate, setPlanDate] = useState(flexDays[0]?.date || '2026-12-10');
+  const [skuId, setSkuId] = useState(skus[0]?.sku_id || '');
+  const [planDate, setPlanDate] = useState(flexDays[0]?.date || '');
   const [qty, setQty] = useState(600);
   const [stationSlot, setStationSlot] = useState(2);
   const [overlapPct, setOverlapPct] = useState(40);

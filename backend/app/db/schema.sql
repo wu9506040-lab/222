@@ -15,9 +15,9 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE TABLE IF NOT EXISTS enterprise_config (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
-    enterprise_name TEXT NOT NULL DEFAULT '东莞某食品制造有限公司',
-    industry_tpl    TEXT NOT NULL DEFAULT '食品饮料',
-    planning_mode   TEXT NOT NULL DEFAULT 'MTS 为主 + 礼盒 MTO',
+    enterprise_name TEXT NOT NULL DEFAULT '',
+    industry_tpl    TEXT NOT NULL DEFAULT '',
+    planning_mode   TEXT NOT NULL DEFAULT 'MTS/MTO 通用',
     planning_cycle  TEXT NOT NULL DEFAULT '周滚动 + 月度 S&OP',
     timezone        TEXT NOT NULL DEFAULT 'Asia/Shanghai',
     as_of_date      TEXT NOT NULL DEFAULT '2026-12-07',
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS skus (
     main_line            TEXT NOT NULL,
     factory_code         TEXT NOT NULL,
     unit                 TEXT NOT NULL DEFAULT '件',
-    shelf_life_days      INTEGER NOT NULL DEFAULT 180,
+    shelf_life_days      INTEGER DEFAULT NULL,
     launch_date          TEXT NOT NULL DEFAULT '',
     demand_class         TEXT NOT NULL DEFAULT 'A-X',
     owner                TEXT NOT NULL DEFAULT '',
@@ -1164,7 +1164,8 @@ CREATE TABLE IF NOT EXISTS local_users (
     display_name  TEXT NOT NULL,
     role          TEXT NOT NULL DEFAULT '计划主管',
     password_hash TEXT NOT NULL DEFAULT '',
-    is_active     INTEGER NOT NULL DEFAULT 1,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL DEFAULT ''
 );
 

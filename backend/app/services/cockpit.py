@@ -338,12 +338,19 @@ def _compute_cockpit_overview(
         fc_by_wk[str(r["week_start"])]["base"] += float(r["baseline_qty"] or 0.0)
         fc_by_wk[str(r["week_start"])]["cur"] += float(r["current_qty"] or 0.0)
 
-    # 3) 未来有效产能与设计产能按周聚合（先保证物理产能层级不变量：设计最大产能 ≥ 有效产能）
+    # 3) 未来有效产能与设计产能按周聚合（先保证物理产能层级不变量：设计最大产能 ≥ 有效产能；只读连接跳过写库）
+    _is_ro = False
     try:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS system_seed_flags (flag_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT '')"
-        )
-        if not conn.execute("SELECT 1 FROM system_seed_flags WHERE flag_key = 'cap_physics_v62_fixed'").fetchone():
+        _qr = conn.execute("PRAGMA query_only").fetchone()
+        _is_ro = _qr is not None and int(_qr[0] or 0) == 1
+    except Exception:
+        _is_ro = False
+    try:
+        if not _is_ro:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS system_seed_flags (flag_key TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT '')"
+            )
+        if not _is_ro and not conn.execute("SELECT 1 FROM system_seed_flags WHERE flag_key = 'cap_physics_v62_fixed'").fetchone():
             # 清理历史演示遗留的异常离谱节拍（eff_factor > 2.2，例如 L2 520箱/h 超过铭牌 4.5 倍导致有效产能倒挂）
             bad_rates = conn.execute(
                 """
@@ -862,8 +869,11 @@ def _compute_cockpit_overview(
         ws = _monday(str(it.get("start_date") or it.get("due_date") or today_key))
         plan_by_week[ws] += float(it.get("plan_qty") or 0.0)
 
-    # 瓶颈结构性缺口已由标准工时引擎按周给出（不重叠/不遗漏，严格闭合）
+    # 瓶颈结构性缺口已由标准工时引擎按周给出（仅快消零售行业包挂载食品节令锚点）
+    from backend.app.core import industry_packs as _ip_ck
     from backend.app.services import seasonal_calendar as _sc_cal
+
+    _use_fmcg_anchors = str((_ip_ck.get_active_pack(conn)).get("calendar_profile") or "") == "cn_fmcg_retail"
 
     aps_horizon_weeks = {anchor_dt.isoformat(), (anchor_dt + timedelta(days=7)).isoformat()}
     balance_trend: list[dict[str, Any]] = []
@@ -929,8 +939,8 @@ def _compute_cockpit_overview(
                 "mix_cases_per_hour": hrow.get("mix_cases_per_hour"),
                 "plan_source": "history",
                 "plan_source_label": "历史实绩",
-                "season_anchor": _sc_cal.get_week_season_anchor(ws),
-                "yoy_shift_note": _sc_cal.get_yoy_shift_note(ws),
+                "season_anchor": _sc_cal.get_week_season_anchor(ws) if _use_fmcg_anchors else None,
+                "yoy_shift_note": _sc_cal.get_yoy_shift_note(ws) if _use_fmcg_anchors else "",
             }
         )
     for ws in future_weeks:
@@ -1000,8 +1010,8 @@ def _compute_cockpit_overview(
                 "mix_cases_per_hour": float(snap.get("mix_cases_per_hour") or 0.0),
                 "plan_source": p_src,
                 "plan_source_label": "APS 实排" if p_src == "aps" else "粗产能规划",
-                "season_anchor": _sc_cal.get_week_season_anchor(ws),
-                "yoy_shift_note": _sc_cal.get_yoy_shift_note(ws),
+                "season_anchor": _sc_cal.get_week_season_anchor(ws) if _use_fmcg_anchors else None,
+                "yoy_shift_note": _sc_cal.get_yoy_shift_note(ws) if _use_fmcg_anchors else "",
             }
         )
 

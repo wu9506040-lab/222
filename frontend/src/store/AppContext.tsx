@@ -21,7 +21,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [factory, setFactory] = useState('all');
   const [mode, setMode] = useState<'base' | 'adj'>('adj');
   const [version, setVersion] = useState('');
-  const [selectedSku, setSelectedSku] = useState('SKU-1002');
+  const [selectedSku, setSelectedSku] = useState('');
   const [aiOpen, setAiOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);

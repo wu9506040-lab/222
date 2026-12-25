@@ -1,0 +1,189 @@
+{
+  "pack_id": "fmcg_food",
+  "label": "食品饮料快消",
+  "short_label": "食品快消",
+  "description": "适用于糖果、烘焙、饮料、坚果、乳品等强效期、强节令、高换型清洗频率的 MTS/MTO 制造企业。",
+  "calendar_profile": "cn_fmcg_retail",
+  "has_shelf_life": true,
+  "default_uom": {
+    "base_uom": "箱",
+    "base_unit": "箱",
+    "scale_uom": "万箱",
+    "scale_divisor": 10000,
+    "currency_symbol": "¥",
+    "currency_scale_label": "万元",
+    "truck_uom_label": "箱/车"
+  },
+  "default_capabilities": {
+    "cap_transit_drp": true,
+    "cap_lot_lifecycle": true,
+    "cap_release_gate": true,
+    "cap_soft_peg": true,
+    "cap_execution_loop": true,
+    "cap_secondary_resources": true,
+    "cap_periodic_reset": true,
+    "cap_campaign_lot": true,
+    "cap_allocation": true,
+    "cap_multilevel_bom": true
+  },
+  "default_params": {
+    "release_gate_hours": 48,
+    "periodic_reset_interval_hours": 12,
+    "periodic_reset_duration_hours": 1.0,
+    "soft_peg_ttl_hours": 24,
+    "mold_pool_capacity": 4,
+    "crew_pool_capacity": 24
+  },
+  "pack_blueprint": {
+    "objects": ["SKU 成品", "原辅料与包材批次", "车间产线", "区域分仓", "客户/渠道"],
+    "process_templates": ["前道调制/烘焙", "冷却/QA 微生物放行静置", "自动包装与礼盒装盒"],
+    "constraint_templates": ["物料齐套硬约束", "FEFO 保质期允收", "模具并发软约束", "过敏原 CIP 深洗"],
+    "event_templates": ["春节", "元旦", "端午", "618", "中秋", "国庆", "双11"],
+    "report_sets": ["经营总览大盘", "产销平衡表", "库存效期齐套表", "14天APS甘特图", "四部门偏差记分卡"],
+    "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"]
+  },
+  "terminology": {
+    "periodic_reset": "CIP 强制清洗",
+    "release_gate": "QA 微生物放行",
+    "lot_lifecycle": "批次效期 FEFO",
+    "channel_eligibility": "渠道保质期允收",
+    "workshop_suffix": "包装生产车间",
+    "changeover_clean": "过敏原/口味换产清洗",
+    "kitting_order": "礼盒装/拆装返工",
+    "intel_radar_subtitle": "原料价格、冷链物流、食品安全监管与节令消费异动",
+    "equiv_unit_label": "等效箱数",
+    "shelf_life_label": "保质期",
+    "changeover_label": "CIP 清洗换型",
+    "sample_category_hint": "糖果 / 糕点 / 坚果",
+    "pack_unit_label": "整托",
+    "shortage_label": "包材/原料缺料"
+  },
+  "category_shelf_life_days": {
+    "礼盒": 30,
+    "糕点": 45,
+    "饮料": 45,
+    "糖果": 120,
+    "零食": 90,
+    "冲调": 180
+  },
+  "material_shelf_life_days": {
+    "包材": 360,
+    "包装": 360,
+    "辅料": 180,
+    "原料": 90
+  },
+  "default_shelf_life_days": 90,
+  "sku_shelf_life_overrides": {
+    "SKU-1002": 28,
+    "SKU-1006": 18,
+    "SKU-1009": 32,
+    "SKU-1003": 60,
+    "SKU-1007": 45,
+    "SKU-1008": 40,
+    "SKU-1012": 150,
+    "SKU-1004": 120,
+    "SKU-1005": 90,
+    "SKU-1010": 180,
+    "SKU-1011": 120,
+    "SKU-1013": 90,
+    "SKU-1014": 90,
+    "SKU-1001": 45
+  },
+  "material_shelf_life_overrides": {
+    "M-001": 60,
+    "M-002": 120,
+    "M-003": 21,
+    "M-004": 21,
+    "M-005": 90,
+    "M-006": 180,
+    "M-007": 14,
+    "M-008": 30,
+    "M-009": 120,
+    "M-010": 180,
+    "M-011": 360,
+    "M-012": 360,
+    "M-013": 270,
+    "M-014": 60,
+    "M-015": 180,
+    "M-016": 120,
+    "M-021": 365
+  },
+  "weather_category_rules": [
+    {"category": "饮料", "kind": "cold_drink", "hot_threshold": 28.0, "hot_slope": 0.8, "hot_cap": 8.0, "cold_threshold": 8.0, "cold_slope": 0.6, "cold_cap": 5.0, "rain_days_threshold": 3, "rain_penalty": 1.5, "min_uplift": -6.0, "max_uplift": 8.0},
+    {"category": "冲调", "kind": "hot_drink", "cold_threshold": 8.0, "cold_slope": 0.5, "cold_cap": 4.0, "hot_threshold": 32.0, "hot_slope": 0.5, "hot_cap": 3.0, "rain_days_threshold": 3, "rain_penalty": 1.0, "min_uplift": -4.0, "max_uplift": 5.0},
+    {"category": "礼盒", "kind": "retail_footfall", "rain_days_threshold": 2, "precip_threshold": 35.0, "hot_threshold": 35.0, "hot_penalty": 1.0, "min_uplift": -5.0, "max_uplift": 2.0},
+    {"category": "糕点", "kind": "retail_footfall", "rain_days_threshold": 2, "precip_threshold": 35.0, "min_uplift": -5.0, "max_uplift": 2.0},
+    {"category": "糖果", "kind": "retail_footfall", "rain_days_threshold": 2, "precip_threshold": 35.0, "min_uplift": -5.0, "max_uplift": 2.0},
+    {"category": "零食", "kind": "retail_footfall", "rain_days_threshold": 2, "precip_threshold": 35.0, "min_uplift": -5.0, "max_uplift": 2.0}
+  ],
+  "default_routing_templates": {
+    "_default": [
+      ["前处理 · 配料/和面", 0.22, 0.0, "配料间 / 电子秤"],
+      ["烘烤/熬煮/杀菌", 0.28, 0.0, "隧道炉 / 杀菌釜"],
+      ["冷却静置（硬等待）", 0.0, 2.0, "冷却间 · 未冷透禁止包装"],
+      ["成型 / 内包装", 0.25, 0.0, "成型机 / 枕式包装机"],
+      ["外包装 / 封箱喷码", 0.25, 0.0, "装箱线 / 喷码机"],
+      ["金检 + QA 质检放行（硬等待）", 0.0, 2.0, "金检机 / 化验室 · QA Hold"]
+    ],
+    "饮料": [
+      ["水处理 · 配料调配", 0.20, 0.0, "调配罐"],
+      ["UHT 超高温杀菌", 0.28, 0.0, "UHT 杀菌机"],
+      ["冷却静置（硬等待）", 0.0, 1.5, "缓冲罐 · 降至灌装温度"],
+      ["无菌灌装封盖", 0.28, 0.0, "无菌灌装机"],
+      ["外包装 / 装箱", 0.24, 0.0, "装箱线"],
+      ["金检 + QA 质检放行（硬等待）", 0.0, 2.0, "金检机 / 保温抽检 · QA Hold"]
+    ]
+  },
+  "default_asym_changeovers": [
+    ["ALL", "常规", "坚果", 15.0, 0, "常规切坚果仅做常规清线"],
+    ["ALL", "坚果", "常规", 55.0, 1, "坚果过敏原切回常规必须 55m 深度 CIP"],
+    ["ALL", "常规", "乳制品", 20.0, 0, "常规切乳制品标准清洗"],
+    ["ALL", "乳制品", "常规", 45.0, 1, "乳制品切回常规必须 45m CIP 杀菌"],
+    ["ALL", "深色", "浅色", 50.0, 1, "深色巧克力/可可切浅色需深度洗缸"],
+    ["ALL", "浅色", "深色", 12.0, 0, "浅色切深色快速换料"]
+  ],
+  "event_category_keywords": {
+    "饮料": ["饮料", "饮品", "果汁", "茶饮", "乳酸菌", "雪梨", "青梅", "椰子", "PET", "饮用水", "汽水"],
+    "冲调": ["冲调", "燕麦", "姜粉", "麦片", "热饮", "奶茶", "咖啡"],
+    "礼盒": ["礼盒", "年货", "礼品", "礼赠", "酥心糖礼盒", "礼盒装"],
+    "糕点": ["糕点", "沙琪玛", "凤梨酥", "烘焙", "月饼", "面包", "蛋糕", "派"],
+    "糖果": ["糖果", "软糖", "酥心糖", "硬糖", "巧克力", "牛轧糖"],
+    "零食": ["零食", "坚果", "花生", "肉松", "肉脯", "膨化", "休闲食品", "饼干"]
+  },
+  "material_synonyms": [
+    ["礼盒内托", "M-021"], ["礼盒外箱", "M-029"], ["彩印", "M-029"], ["包装膜", "M-030"],
+    ["包装袋", "M-011"], ["包装盒", "M-012"], ["瓶坯", "M-013"], ["PET", "M-031"],
+    ["白砂糖", "M-002"], ["糖基料", "M-002"], ["凤梨", "M-003"], ["果馅", "M-003"],
+    ["果汁", "M-004"], ["花生", "M-005"], ["可可", "M-006"], ["乳酸菌", "M-007"],
+    ["雪梨", "M-008"], ["坚果", "M-009"], ["芝麻", "M-010"], ["牛肉", "M-014"],
+    ["奶粉", "M-015"], ["黄油", "M-016"], ["咸蛋黄", "M-022"], ["莲蓉", "M-023"],
+    ["薄荷", "M-025"], ["青梅", "M-026"], ["椰子", "M-027"], ["燕麦", "M-028"],
+    ["面粉", "M-001"], ["小麦粉", "M-032"], ["包材", "M-030"], ["包装", "M-030"]
+  ],
+  "doc_rule_patterns": [
+    {"regex": "(?:高温|气温|暑期|天气).{0,12}(?:饮料|饮品)|(?:饮料|饮品).{0,12}(?:高温|气温|暑期|天气)", "factor_name": "暑期高温饮料脉冲", "factor_type": "企业文档衍生", "categories": ["饮料"], "formula_spec": {"kind": "summer_heat"}, "title": "饮料品类绑定暑期高温因子"},
+    {"regex": "(?:春节|年货|中秋|节前).{0,12}(?:礼盒|糕点)|(?:礼盒|糕点).{0,12}(?:春节|年货|中秋)", "factor_name": "农历春节旺季脉冲", "factor_type": "衍生", "categories": ["礼盒", "糕点"], "formula_spec": {"kind": "month_peak", "months": [1, 2, 12]}, "title": "礼盒/糕点绑定春节旺季因子"}
+  ],
+  "default_holidays": [],
+  "intel_queries": [
+    ["原料价格", "食品饮料 原料 涨价 成本"],
+    ["原料价格", "白砂糖 面粉 棕榈油 奶粉 价格上涨"],
+    ["冷链物流", "冷链物流 食品 运输 受阻"],
+    ["政策监管", "食品安全 监管 政策 标准"],
+    ["节令消费", "春节 年货 食品 消费 动销"],
+    ["竞品动态", "饮料 零食 烘焙 新品 降价 促销"]
+  ],
+  "intel_keywords": [
+    "食品", "饮料", "零食", "糖果", "糕点", "烘焙", "坚果", "乳制", "快消",
+    "年货", "冷链", "白砂糖", "面粉", "棕榈油", "礼盒", "商超", "食安"
+  ],
+  "ai_starter_prompts": {
+    "/": ["未来 8 周产销供需缺口多少？哪一周瓶颈最紧？", "本周期销售、计划、采购、制造四部门偏差归因如何？"],
+    "/demand": ["近期哪些 SKU 预测偏差偏高？人工调数的净 FVA 贡献是多少？", "如果大促提前一周启动，共识需求和净需求会怎么变化？"],
+    "/sop": ["当前有哪些未放行（QA Hold）批次和临期高风险批次？", "哪些调拨在途单即将到仓？哪些缺料工单可启用替代料解锁？"],
+    "/aps": ["当前红灯异常工单的真正根因和可执行解法是什么？", "哪些产线实际节拍偏离标准节拍，建议立即校准并滚动重排？"],
+    "/mps": ["未来 8 周各主产线产能负荷与净缺口分布如何？", "将主力产品下周预测上调 20% 并模拟影响"],
+    "/inventory": ["全网各仓当前缺货高风险 SKU 与临期预警批次有哪些？", "哪些缺料工单可一键启用替代料解锁排产？"],
+    "/decisions": ["今日待拍板异常决策清单中，优先处理哪几项能最快拉升 OTIF？", "汇总本周期跨部门偏差归因与高优先级整改动作"]
+  }
+}

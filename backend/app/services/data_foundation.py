@@ -510,17 +510,14 @@ def _cleanup_dirty_factories(conn: sqlite3.Connection) -> dict[str, int]:
     return fixed
 
 
-def ensure_v74_integrity(conn: sqlite3.Connection) -> dict[str, Any]:
-    """V7.4 数据完整性幂等收口：工厂外键闭合 / 一次性底表单位净化 / 缺货还原落库 / 画像去重。
-
-    WP-15 不可变守卫：
-    - 严禁修改或删除 audit_logs（审计日志绝对不可篡改）；
-    - 一次性脏数据/单位清洗由 system_seed_flags('v74_integrity_clean_v1') 门控，
-      重启不覆写用户已编辑的 skus.unit，保证连续重启 0 意外变更。
-    """
+def ensure_v74_integrity(conn: sqlite3.Connection, *, allow_demo_backfill: bool = False) -> dict[str, Any]:
+    """V7.4 数据完整性幂等收口（WP-D3：禁止启动静默改写工厂编码或强刷 sku.unit='箱'，仅在 demo_pack 安装或显式体检修复时执行）。"""
     from backend.app.services import cleaning, profiles
 
-    result: dict[str, Any] = {}
+    result: dict[str, Any] = {"factory_fixed": {}, "sku_unit_fixed": 0}
+    if not allow_demo_backfill:
+        result["skipped"] = True
+        return result
     result["factory_fixed"] = _cleanup_dirty_factories(conn)
 
     conn.execute(

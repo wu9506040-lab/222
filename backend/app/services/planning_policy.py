@@ -175,7 +175,7 @@ POLICY_GROUPS: list[dict[str, Any]] = [
             {"key": "promo_cannibalization_pct", "label": "促销跨品蚕食比例", "type": "float", "unit": "%", "min": 0, "max": 80, "help": "某 SKU 做促销时，同品类兄弟 SKU 需求被虹吸的比例。"},
             {"key": "cold_start_enabled", "label": "启用新品类比冷启动", "type": "bool", "help": "历史数据不足的新品按同品类或指定类比品生成初始预测。"},
             {"key": "cold_start_min_weeks", "label": "新品历史周数阈值", "type": "int", "unit": "周", "min": 4, "max": 26, "help": "历史不足 N 周视为新品，走冷启动类比。"},
-            {"key": "cold_start_analog_source", "label": "冷启动类比来源", "type": "text", "help": "same_category 表示同品类均值，也可填 sku:SKU-1002 指定类比单品。"},
+            {"key": "cold_start_analog_source", "label": "冷启动类比来源", "type": "text", "help": "same_category 表示同品类均值，也可填 sku:<编码> 指定类比单品。"},
         ],
     },
     {

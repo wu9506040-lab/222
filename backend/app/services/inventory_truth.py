@@ -76,6 +76,12 @@ def _truth_db_key(conn: Any) -> str:
 
 def ensure_material_lots_seeded(conn: sqlite3.Connection, *, as_of: str | None = None) -> int:
     """幂等初始化原料 FEFO 批次台账（含 QMS 隔离批次精确对齐，按库路径记忆跳过重复 DDL）。"""
+    try:
+        qrow = conn.execute("PRAGMA query_only").fetchone()
+        if qrow is not None and int(qrow[0] or 0) == 1:
+            return 0
+    except Exception:
+        pass
     from backend.app.services import aps_enterprise_constraints
 
     db_key = _truth_db_key(conn)

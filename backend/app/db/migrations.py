@@ -72,6 +72,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("downtime_events", "source", "TEXT NOT NULL DEFAULT 'CMMS/设备维保计划'"),
     # v14.2 WP-04：因子贡献按需求版本隔离，天气/白盒因子写入必须带 version
     ("factor_contributions", "version", "TEXT NOT NULL DEFAULT ''"),
+    ("local_users", "must_change_password", "INTEGER NOT NULL DEFAULT 0"),
     # v14.2 WP-15：统一 system_seed_flags 语义列（applied_at 为标准列，保留 done_at 兼容旧代码）
     ("system_seed_flags", "applied_at", "TEXT NOT NULL DEFAULT ''"),
     ("system_seed_flags", "done_at", "TEXT NOT NULL DEFAULT ''"),
@@ -124,7 +125,13 @@ def _table_columns(conn: Any, table_name: str) -> set[str]:
 
 
 def ensure_v4_schema_columns(conn: Any) -> None:
-    """运行期防御性列迁移：确保历史未迁移旧库执行拖拽/拆单/沙箱/人机共驾写操作时 0 报错（杜绝 500）。"""
+    """运行期防御性列迁移：只读连接下立即返回（WP-D3），写连接下按需补列避免旧库 500。"""
+    try:
+        qrow = conn.execute("PRAGMA query_only").fetchone()
+        if qrow is not None and int(qrow[0] or 0) == 1:
+            return
+    except Exception:
+        pass
     v4_cols = [
         ("work_orders", "pinned_start_date", "TEXT NOT NULL DEFAULT ''"),
         ("work_orders", "pinned_start_hour", "REAL"),
@@ -914,6 +921,7 @@ def _sanitize_legacy_dirty_records(conn: Any) -> None:
 
 def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
     """V3.2 统一成品单位为「箱」、播种差异化 SKU×产线工艺节拍，并补齐企业真实业务知识库切片。"""
+    from backend.app.config import get_settings
     from backend.app.db.connection import now_iso
 
     conn.execute(
@@ -925,6 +933,29 @@ def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
         )
         """
     )
+
+    if get_settings().bootstrap_mode == "blank":
+        # blank 模式下仅创建索引与空表结构，严禁写入食品演示文档、SKU 单位覆盖或演示节拍
+        v1254_indexes = [
+            ("ix_sales_history_cat_wk", "sales_history", "category, week_start"),
+            ("ix_forecast_baseline_ver_cat_wk", "forecast_baseline", "version, category, week_start"),
+            ("ix_work_orders_fac_line_due", "work_orders", "factory_code, line_code, due_date"),
+            ("ix_active_aps_fac_line_start", "active_aps_schedule", "factory_code, line_code, start_date"),
+            ("ix_sales_orders_sku_due_status", "sales_orders", "sku_id, due_date, status"),
+            ("ix_audit_logs_time", "audit_logs", "logged_at DESC"),
+            ("ix_audit_logs_action_time", "audit_logs", "action_type, logged_at DESC"),
+        ]
+        for idx_name, tbl_name, cols in v1254_indexes:
+            try:
+                conn.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name}({cols})")
+            except Exception as exc:
+                _LOG.warning("skip index %s on %s: %s", idx_name, tbl_name, exc)
+        try:
+            from backend.app.services.aps_enterprise_constraints import ensure_v13_tables
+            ensure_v13_tables(conn, seed_demo=False)
+        except Exception as exc:
+            _LOG.warning("ensure_v13_tables skipped: %s", exc)
+        return
 
     # 1. 全站成品计量单位统一为「箱」（一次性幂等迁移，绝不覆写后续用户编辑的 skus.unit）
     try:

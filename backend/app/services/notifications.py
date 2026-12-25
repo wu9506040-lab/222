@@ -117,8 +117,7 @@ def list_notifications(
 
     raw_items: list[dict[str, Any]] = []
 
-    # 1. 14 天产线超载提醒（动态读取 enterprise_config.active_aps_plan，不再硬编码 方案C）
-    aps.ensure_aps_v3_seeded(conn)
+    # 1. 14 天产线超载提醒（动态读取 enterprise_config.active_aps_plan，不再硬编码 方案C；严禁读路径造数）
     active_plan_id = _resolve_active_aps_plan(conn)
     aps_ov = aps.get_aps_overview(conn, factory=factory, plan_id=active_plan_id, horizon_days=14)
     active = aps_ov["active_plan"]

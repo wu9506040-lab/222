@@ -1,0 +1,112 @@
+{
+  "pack_id": "process_chem",
+  "label": "流程化工 / 注塑成型",
+  "short_label": "流程化工",
+  "description": "适用于精细化工、涂料、注塑、新材料等强调连续炉次/釜次、浅到深色换料清洗、固化静置与吨位核算的企业。",
+  "calendar_profile": "cn_industrial_b2b",
+  "has_shelf_life": true,
+  "default_uom": {
+    "base_uom": "吨",
+    "base_unit": "吨",
+    "scale_uom": "千吨",
+    "scale_divisor": 1000,
+    "currency_symbol": "¥",
+    "currency_scale_label": "万元",
+    "truck_uom_label": "吨/车"
+  },
+  "default_capabilities": {
+    "cap_transit_drp": true,
+    "cap_lot_lifecycle": true,
+    "cap_release_gate": true,
+    "cap_soft_peg": true,
+    "cap_execution_loop": true,
+    "cap_secondary_resources": true,
+    "cap_periodic_reset": true,
+    "cap_campaign_lot": true,
+    "cap_allocation": true,
+    "cap_multilevel_bom": true
+  },
+  "default_params": {
+    "release_gate_hours": 24,
+    "periodic_reset_interval_hours": 24,
+    "periodic_reset_duration_hours": 1.5,
+    "soft_peg_ttl_hours": 48,
+    "mold_pool_capacity": 5,
+    "crew_pool_capacity": 20
+  },
+  "pack_blueprint": {
+    "objects": ["牌号/配方 SKU", "单体/助剂批次", "反应釜/成型机", "储罐/危化仓", "工业客户"],
+    "process_templates": ["配料投釜/聚合", "化验放行与固化静置", "分装灌装/造粒"],
+    "constraint_templates": ["浅到深换色洗釜", "连续炉次最小批量", "活性保质期约束", "罐容暂存约束"],
+    "event_templates": ["年度检修", "旺季备料", "原料调价窗口", "国庆"],
+    "report_sets": ["装置负荷大盘", "牌号产销平衡", "储罐库存与活性期", "连续炉次排程", "能耗与洗釜损耗"],
+    "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"]
+  },
+  "terminology": {
+    "periodic_reset": "反应釜/模具周期清洗",
+    "release_gate": "化验放行与固化静置",
+    "lot_lifecycle": "批次保质与活性期",
+    "channel_eligibility": "客户批次指标准入",
+    "workshop_suffix": "成型/反应车间",
+    "changeover_clean": "浅到深换色/洗釜换型",
+    "kitting_order": "分装/复配返工",
+    "intel_radar_subtitle": "石化原料、树脂单体价格、危化品运力与环保能耗政策",
+    "equiv_unit_label": "等效吨数",
+    "shelf_life_label": "活性保质期",
+    "changeover_label": "浅到深换色/洗釜",
+    "sample_category_hint": "通用树脂 / 改性母粒 / 助剂",
+    "pack_unit_label": "整槽/整吨袋",
+    "shortage_label": "单体/助剂缺料"
+  },
+  "category_shelf_life_days": {
+    "树脂": 180,
+    "助剂": 365,
+    "母粒": 365
+  },
+  "material_shelf_life_days": {
+    "原料": 180,
+    "包材": 360
+  },
+  "default_shelf_life_days": 180,
+  "sku_shelf_life_overrides": {},
+  "material_shelf_life_overrides": {},
+  "weather_category_rules": [],
+  "default_routing_templates": {
+    "_default": [
+      ["配料投釜", 0.25, 0.0, "反应釜"],
+      ["聚合/混合反应", 0.35, 0.0, "主装置"],
+      ["化验放行静置", 0.0, 2.0, "质检化验室"],
+      ["造粒/分装入库", 0.40, 0.0, "灌装线"]
+    ]
+  },
+  "default_asym_changeovers": [
+    ["ALL", "浅色", "深色", 15.0, 0, "浅切深快速切换"],
+    ["ALL", "深色", "浅色", 60.0, 1, "深切浅必须深度洗釜"]
+  ],
+  "event_category_keywords": {
+    "树脂": ["树脂", "单体", "聚合"],
+    "母粒": ["母粒", "色粉", "改性"],
+    "助剂": ["助剂", "溶剂", "催化剂"]
+  },
+  "material_synonyms": [],
+  "doc_rule_patterns": [],
+  "default_holidays": [],
+  "intel_queries": [
+    ["石化原料", "化工 原料 树脂 原油 乙烯 涨价"],
+    ["危化物流", "危化品 运输 物流 限行 运价"],
+    ["环保安全", "化工 环保 限产 能耗 双控 政策"]
+  ],
+  "intel_keywords": [
+    "化工", "树脂", "原油", "塑料", "注塑", "溶剂", "涂料", "反应釜",
+    "危化", "环保", "限产", "能耗", "吨", "涨价", "检修"
+  ],
+  "ai_starter_prompts": {
+    "/": ["未来 8 周主装置负荷与订单需求缺口是多少吨？", "本周期产销偏差归因中，非计划检修和缺料各自影响多少产出？"],
+    "/demand": ["哪些牌号的需求预测偏差最大？如何优化下月滚动共识？", "下游大客户集中提货会对未来 4 周净需求造成多大冲击？"],
+    "/sop": ["当前有哪些待化验放行（Release Gate）的批次即将解锁？", "各储罐/分仓的在途调拨与安全库存水位是否健康？"],
+    "/aps": ["如何合并同色系/同配方连续炉次，减少洗釜换型损失？", "哪些产线实际收率与节拍偏离标准，建议立即校准重排？"],
+    "/mps": ["未来 8 周主装置负荷与各牌号需求缺口是多少吨？", "将主力牌号下周预测上调 20% 并模拟影响"],
+    "/inventory": ["当前储罐/分仓安全库存水位与待化验放行批次分布如何？", "哪些单体/助剂缺口阻塞了近两周连续炉次排产？"],
+    "/decisions": ["今日待拍板异常中，非计划检修和缺料各自影响多少产出？", "汇总本周期洗釜换型损耗与跨部门偏差归因"]
+  }
+}

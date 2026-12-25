@@ -563,27 +563,29 @@ def parse_rule_document(
         config_patches["cleaning"]["cop_06_zero_fill"] = {"enabled": False}
         extracted_rules.append({"domain": "数据清洗", "category": "数据质量", "title": "关闭断周自动补0", "detail": "按 B2B/项目制口径关闭第 6 步断周补 0"})
 
-    # 2) 扫描企业业务因子
-    if re.search(r"(?:高温|气温|暑期|天气).{0,12}(?:饮料|饮品)", text) or re.search(r"(?:饮料|饮品).{0,12}(?:高温|气温|暑期|天气)", text):
-        config_patches["factors"].append({
-            "factor_name": "暑期高温饮料脉冲",
-            "factor_type": "企业文档衍生",
-            "future_availability": "known_future",
-            "applicable_categories": ["饮料"],
-            "formula_spec": {"kind": "summer_heat"},
-            "description": f"由文档《{filename}》自动识别并绑定至饮料品类",
-        })
-        extracted_rules.append({"domain": "因子工坊", "category": "模型", "title": "饮料品类绑定暑期高温因子", "detail": "自动创建「暑期高温饮料脉冲」仅作用于饮料品类"})
-    if re.search(r"(?:春节|年货|中秋|节前).{0,12}(?:礼盒|糕点)", text) or re.search(r"(?:礼盒|糕点).{0,12}(?:春节|年货|中秋)", text):
-        config_patches["factors"].append({
-            "factor_name": "农历春节旺季脉冲",
-            "factor_type": "衍生",
-            "future_availability": "known_future",
-            "applicable_categories": ["礼盒", "糕点"],
-            "formula_spec": {"kind": "month_peak", "months": [1, 2, 12]},
-            "description": f"由文档《{filename}》强化绑定礼盒/糕点品类",
-        })
-        extracted_rules.append({"domain": "因子工坊", "category": "模型", "title": "礼盒/糕点绑定春节旺季因子", "detail": "强化「农历春节旺季脉冲」作用于礼盒与糕点"})
+    # 2) 扫描企业业务因子（从生效行业包 doc_rule_patterns 动态读取，零食品硬编码）
+    from backend.app.core import industry_packs as _ip_doc
+
+    _doc_patterns = (_ip_doc.get_active_pack(conn)).get("doc_rule_patterns") or []
+    for pat in _doc_patterns:
+        rx = str(pat.get("regex") or "")
+        if rx and re.search(rx, text):
+            cats = list(pat.get("categories") or [])
+            fname_factor = str(pat.get("factor_name") or "行业衍生因子")
+            config_patches["factors"].append({
+                "factor_name": fname_factor,
+                "factor_type": str(pat.get("factor_type") or "企业文档衍生"),
+                "future_availability": "known_future",
+                "applicable_categories": cats,
+                "formula_spec": dict(pat.get("formula_spec") or {}),
+                "description": f"由文档《{filename}》自动识别并绑定至 {'/'.join(cats)}",
+            })
+            extracted_rules.append({
+                "domain": "因子工坊",
+                "category": "模型",
+                "title": str(pat.get("title") or fname_factor),
+                "detail": f"自动创建「{fname_factor}」作用于 {'/'.join(cats)}",
+            })
 
     # 3) 扫描预测编排口径
     dem_p, dem_notes = demand_orchestrator._extract_demand_patches(text, source_label=filename[:16])

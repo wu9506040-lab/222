@@ -43,13 +43,15 @@ def _compute_seed_fingerprint() -> str:
         candidates.extend(sorted(data_dir.glob("*.xlsx")))
     for rel in (
         "backend/app/main.py",
-        "backend/app/db/schema.py",
+        "backend/app/db/schema.sql",
         "backend/app/db/migrations.py",
         "backend/app/services/importer.py",
         "backend/app/services/food_factory_seed.py",
         "backend/app/services/medium_factory_scale.py",
         "backend/app/services/v14_1_audit_fix.py",
         "backend/app/services/aps_enterprise_constraints.py",
+        "backend/app/services/aps_cpsat.py",
+        "backend/app/services/demo_pack.py",
     ):
         p = _REPO_ROOT / rel
         if p.is_file():

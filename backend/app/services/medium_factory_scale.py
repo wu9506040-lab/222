@@ -1205,14 +1205,14 @@ def ensure_v14_2_warehouse_and_aps_balance(conn: sqlite3.Connection) -> bool:
         "L2": 1.35,
         "L3": 1.05,
         "L4": 2.35,
-        "L5": 1.12,
+        "L5": 1.28,
         "L6": 2.60,
         "L7": 1.62,
         "L8": 1.95,
         "L9": 1.48,
         "L10": 1.55,
         "L11": 1.52,
-        "L12": 1.08,
+        "L12": 1.25,
     }
     for lc, mult in line_scale_map.items():
         conn.execute(

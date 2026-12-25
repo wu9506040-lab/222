@@ -1,0 +1,106 @@
+{
+  "pack_id": "discrete_mfg",
+  "label": "通用离散 / 3C 电子",
+  "short_label": "离散制造",
+  "description": "适用于 3C 电子、小家电、汽配、五金冲压、机械装配等强 BOM 齐套、治具/测试机台共享、ECN 换版频繁的制造企业。",
+  "calendar_profile": "cn_industrial_b2b",
+  "has_shelf_life": false,
+  "default_uom": {
+    "base_uom": "件",
+    "base_unit": "件",
+    "scale_uom": "万件",
+    "scale_divisor": 10000,
+    "currency_symbol": "¥",
+    "currency_scale_label": "万元",
+    "truck_uom_label": "件/车"
+  },
+  "default_capabilities": {
+    "cap_transit_drp": true,
+    "cap_lot_lifecycle": false,
+    "cap_release_gate": true,
+    "cap_soft_peg": true,
+    "cap_execution_loop": true,
+    "cap_secondary_resources": true,
+    "cap_periodic_reset": true,
+    "cap_campaign_lot": true,
+    "cap_allocation": true,
+    "cap_multilevel_bom": true
+  },
+  "default_params": {
+    "release_gate_hours": 12,
+    "periodic_reset_interval_hours": 16,
+    "periodic_reset_duration_hours": 0.5,
+    "soft_peg_ttl_hours": 24,
+    "mold_pool_capacity": 6,
+    "crew_pool_capacity": 32
+  },
+  "pack_blueprint": {
+    "objects": ["整机/模组 SKU", "ECN 版本物料", "SMT/总装线", "VMI/成品仓", "B2B 客户"],
+    "process_templates": ["SMT/成型", "老化测试与 OQC 放行", "总装联调与包装"],
+    "constraint_templates": ["多级 BOM 齐套", "治具/测试机台共享池", "ECN 切换约束", "库龄管控"],
+    "event_templates": ["新品发布", "季度备货", "大客户集中交付", "618", "双11"],
+    "report_sets": ["经营总览", "MPS/ATP 承诺表", "长周期缺料看板", "车间排程甘特图", "执行达成记分卡"],
+    "role_templates": ["管理层", "需求计划员", "排程主管", "数据管理员"]
+  },
+  "terminology": {
+    "periodic_reset": "治具/钢网周期校准",
+    "release_gate": "老化测试与 OQC 放行",
+    "lot_lifecycle": "库龄与潮敏件管控",
+    "channel_eligibility": "客户出货库龄准入",
+    "workshop_suffix": "总装制造车间",
+    "changeover_clean": "换线调机与首件检验",
+    "kitting_order": "整机套装拼装/返工",
+    "intel_radar_subtitle": "核心芯片/元器件交期、大宗铜铝价格、海运运价与合规新规",
+    "equiv_unit_label": "等效件数",
+    "shelf_life_label": "库龄与质保期",
+    "changeover_label": "换模 / 贴片换线",
+    "sample_category_hint": "核心模组 / 结构件 / 整机",
+    "pack_unit_label": "标准箱/托",
+    "shortage_label": "IC/结构件缺料"
+  },
+  "category_shelf_life_days": {},
+  "material_shelf_life_days": {},
+  "default_shelf_life_days": null,
+  "sku_shelf_life_overrides": {},
+  "material_shelf_life_overrides": {},
+  "weather_category_rules": [],
+  "default_routing_templates": {
+    "_default": [
+      ["下料 / 成型 / 冲压", 0.30, 0.0, "加工中心 / 冲压机"],
+      ["精加工 / 表面处理", 0.25, 0.0, "CNC / 处理线"],
+      ["首件检验（静置等待）", 0.0, 0.5, "QC 工位 · 首件放行"],
+      ["总装 / 联调", 0.25, 0.0, "装配工位 / 测试台"],
+      ["OQC 检验与包装入库", 0.20, 0.0, "包装线"]
+    ]
+  },
+  "default_asym_changeovers": [
+    ["ALL", "标准件", "异形件", 25.0, 0, "切换模具与夹具调机"],
+    ["ALL", "异形件", "标准件", 15.0, 0, "切回通用模具快速校准"]
+  ],
+  "event_category_keywords": {
+    "冲压件": ["冲压", "铰链", "支架", "五金", "钣金"],
+    "组装套": ["总成", "滑轨", "导轨", "模组", "整机", "套装"]
+  },
+  "material_synonyms": [],
+  "doc_rule_patterns": [],
+  "default_holidays": [],
+  "intel_queries": [
+    ["核心器件", "芯片 半导体 元器件 缺货 交期 涨价"],
+    ["大宗材料", "铜价 铝价 钢材 工程塑料 价格波动"],
+    ["国际物流", "海运 集装箱 运价 港口 拥堵"],
+    ["合规政策", "出口 关税 RoHS 碳足迹 制造 政策"]
+  ],
+  "intel_keywords": [
+    "芯片", "半导体", "元器件", "PCB", "铜", "铝", "钢材", "海运",
+    "关税", "汽配", "电子", "家电", "电池", "治具", "交期", "涨价"
+  ],
+  "ai_starter_prompts": {
+    "/": ["未来 8 周总装产能与需求缺口是多少件？瓶颈在哪个车间？", "本周期四部门偏差记分卡中，缺料与计划抖动各占多大影响？"],
+    "/demand": ["近期哪些主力机型需求波动最大？预测误差来源是什么？", "大客户临时追加紧急交付，对未来 4 周净需求影响几何？"],
+    "/sop": ["哪些长周期关键物料存在齐套缺口？启用替代料能解锁几张工单？", "当前各分仓在途调拨与可用现货分布是否均衡？"],
+    "/aps": ["当前有哪些工单受治具/人力副资源或物料 ETA 约束延期？", "哪些产线实际节拍与标准节拍偏差超过 5%，建议校准重排？"],
+    "/mps": ["未来 8 周总装与 SMT 产线负荷缺口集中在哪些周次？", "将主力机型下周预测上调 20% 并模拟影响"],
+    "/inventory": ["哪些核心元器件存在齐套缺口？替代料可释放多少张工单？", "当前各分仓库龄超期与安全库存预警明细是什么？"],
+    "/decisions": ["今日待拍板异常中，哪些缺料或治具冲突影响大客户交付？", "汇总本周期供应、排产与制造执行偏差归因"]
+  }
+}

@@ -65,6 +65,11 @@ class Settings:
     llm: LLMSettings
     database_url: str = ""
     platform_env: str = "development"
+    # 启动模式：demo（默认开发/体验模式，空库自动加载演示包） | blank（生产交付空账套模式，0 业务数据）
+    bootstrap_mode: str = "demo"
+    default_as_of_date: str = ""
+    # 连接器允许访问的内网 CIDR 白名单（如 10.0.0.0/8,192.168.1.0/24）；永远禁止 loopback 与云元数据
+    connector_allowed_cidrs: tuple[str, ...] = ()
     # 演示类开关：默认全部关闭，仅在显式环境变量 + 本地开发环境下放行
     allow_demo_auth: bool = False
     demo_quick_switch: bool = False
@@ -107,6 +112,11 @@ def get_settings() -> Settings:
     cors_origins = tuple(x.strip() for x in cors_raw.split(",") if x.strip()) or ("*",)
 
     platform_env = os.environ.get("PLATFORM_ENV", "development").strip().lower()
+    raw_boot = os.environ.get("PLATFORM_BOOTSTRAP", "demo").strip().lower()
+    bootstrap_mode = "blank" if raw_boot == "blank" else "demo"
+    default_as_of_date = os.environ.get("PLATFORM_AS_OF_DATE", "").strip()[:10]
+    cidrs_raw = os.environ.get("CONNECTOR_ALLOWED_CIDRS", "").strip()
+    connector_allowed_cidrs = tuple(x.strip() for x in cidrs_raw.split(",") if x.strip())
     # 演示访客放行：仅显式 ALLOW_DEMO_AUTH=true 且处于本地开发环境时生效，默认关闭
     allow_demo_auth = _env_flag("ALLOW_DEMO_AUTH", False) and platform_env == "development"
     demo_quick_switch = _env_flag("DEMO_QUICK_SWITCH", False)
@@ -122,6 +132,9 @@ def get_settings() -> Settings:
         llm=llm,
         database_url=os.environ.get("DATABASE_URL", "").strip(),
         platform_env=platform_env,
+        bootstrap_mode=bootstrap_mode,
+        default_as_of_date=default_as_of_date,
+        connector_allowed_cidrs=connector_allowed_cidrs,
         allow_demo_auth=allow_demo_auth,
         demo_quick_switch=demo_quick_switch,
         demo_mode=demo_mode,

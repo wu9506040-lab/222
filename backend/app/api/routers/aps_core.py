@@ -16,7 +16,7 @@ from backend.app.api.auth_guard import (
 )
 from backend.app.api.deps import err, ok
 from backend.app.api.routers._common import _ensure_plan_version_writable, _call_with_supported_kwargs, ApsOperatorUpdateReq, ApsPlaybookSaveReq, ApsOrchestrateRunReq, ApsDraftReviewReq
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import aps, aps_orchestrator, core_loop
 
 _LOG = logging.getLogger(__name__)
@@ -89,11 +89,10 @@ def aps_overview(
     start_date: str | None = Query(default=None),
     end_date: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         eff_plan_id = plan_id
         eff_ot = allow_overtime
         if horizon_days >= 14:
-            aps.ensure_aps_v3_seeded(conn)
             if eff_plan_id is None:
                 ent_row = conn.execute("SELECT active_aps_plan FROM enterprise_config WHERE id = 1").fetchone()
                 eff_plan_id = str(ent_row["active_aps_plan"]).strip() if (ent_row and ent_row["active_aps_plan"]) else "方案C"

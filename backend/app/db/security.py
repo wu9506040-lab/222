@@ -130,30 +130,148 @@ ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
 }
 
 
-def hash_password(password: str, salt: str = "agy-local") -> str:
-    return "pbkdf2:" + hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 12000).hex()
+def hash_password(password: str, salt: str | None = None) -> str:
+    """随机盐 PBKDF2-HMAC-SHA256（100,000 轮）存储格式 `pbkdf2_sha256$<salt>$<hex>`。"""
+    if salt is not None:
+        return "pbkdf2:" + hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 12000).hex()
+    rand_salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), rand_salt.encode("utf-8"), 100000).hex()
+    return f"pbkdf2_sha256${rand_salt}${digest}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
-    if stored_hash == "local-auth":
+    stored = str(stored_hash or "")
+    if stored == "local-auth":
+        # 生产环境严禁 local-auth 明文默认密码分支（WP-D8）
+        if get_settings().platform_env == "production":
+            return False
         return password in ("123456", "admin123", "local-auth")
-    return hmac.compare_digest(hash_password(password), stored_hash)
+    if stored.startswith("pbkdf2_sha256$"):
+        parts = stored.split("$", 2)
+        if len(parts) != 3:
+            return False
+        _, rand_salt, expected_hex = parts
+        actual_hex = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), rand_salt.encode("utf-8"), 100000).hex()
+        return hmac.compare_digest(actual_hex, expected_hex)
+    if stored.startswith("pbkdf2_v2:"):
+        parts = stored.split(":", 2)
+        if len(parts) != 3:
+            return False
+        _, rand_salt, expected_hex = parts
+        actual_hex = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), rand_salt.encode("utf-8"), 100000).hex()
+        return hmac.compare_digest(actual_hex, expected_hex)
+    return hmac.compare_digest(hash_password(password, salt="agy-local"), stored)
+
+
+def _user_has_must_change_col(conn: sqlite3.Connection) -> bool:
+    try:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(local_users)").fetchall()}
+        return "must_change_password" in cols
+    except Exception:
+        return False
 
 
 def list_local_users(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    sel_extra = ", COALESCE(must_change_password, 0) AS must_change_password" if _user_has_must_change_col(conn) else ", 0 AS must_change_password"
     rows = conn.execute(
-        "SELECT user_id, username, display_name, role, is_active, created_at FROM local_users WHERE is_active = 1 ORDER BY user_id"
+        f"SELECT user_id, username, display_name, role, is_active, created_at{sel_extra} FROM local_users WHERE is_active = 1 ORDER BY user_id"
     ).fetchall()
     return [{**dict(r), "allowed_routes": ROLE_ALLOWED_ROUTES.get(str(r["role"]), ["/"])} for r in rows]
 
 
+def create_local_user(
+    conn: sqlite3.Connection,
+    *,
+    username: str,
+    password: str,
+    display_name: str,
+    role: str = "需求计划员",
+    must_change_password: bool = True,
+    actor: str = "管理层",
+) -> dict[str, Any]:
+    uname = username.strip()
+    if not uname or len(password or "") < 6:
+        raise ValueError("用户名不能为空且密码长度至少 6 位")
+    if role not in ROLE_ALLOWED_ROUTES:
+        raise ValueError(f"不支持的角色：{role}")
+    if conn.execute("SELECT 1 FROM local_users WHERE username = ?", (uname,)).fetchone():
+        raise ValueError(f"账号「{uname}」已存在")
+    uid = f"U-{secrets.token_hex(4).upper()}"
+    pw_hash = hash_password(password)
+    ts = time.strftime("%Y-%m-%d %H:%M:%S")
+    if _user_has_must_change_col(conn):
+        conn.execute(
+            "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, must_change_password, created_at) VALUES (?,?,?,?,?,1,?,?)",
+            (uid, uname, display_name.strip() or uname, role, pw_hash, 1 if must_change_password else 0, ts),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, created_at) VALUES (?,?,?,?,?,1,?)",
+            (uid, uname, display_name.strip() or uname, role, pw_hash, ts),
+        )
+    append_audit(conn, actor=actor, action_type="新增用户账号", target_obj=uname, before_val="", after_val=f"role={role}", approval_status="已生效", notes="WP-D8 用户管理")
+    return {"user_id": uid, "username": uname, "display_name": display_name.strip() or uname, "role": role, "must_change_password": bool(must_change_password)}
+
+
+def update_local_user(
+    conn: sqlite3.Connection,
+    user_id: str,
+    *,
+    display_name: str | None = None,
+    role: str | None = None,
+    is_active: bool | None = None,
+    actor: str = "管理层",
+) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM local_users WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        raise ValueError(f"用户 {user_id} 不存在")
+    new_name = display_name.strip() if display_name is not None else str(row["display_name"])
+    new_role = role if role is not None else str(row["role"])
+    if new_role not in ROLE_ALLOWED_ROUTES:
+        raise ValueError(f"不支持的角色：{new_role}")
+    new_active = int(1 if is_active else 0) if is_active is not None else int(row["is_active"])
+    conn.execute(
+        "UPDATE local_users SET display_name = ?, role = ?, is_active = ? WHERE user_id = ?",
+        (new_name, new_role, new_active, user_id),
+    )
+    append_audit(conn, actor=actor, action_type="修改用户账号", target_obj=user_id, before_val=str(row["role"]), after_val=f"role={new_role} active={new_active}", approval_status="已生效", notes="WP-D8 用户管理")
+    return {"user_id": user_id, "username": str(row["username"]), "display_name": new_name, "role": new_role, "is_active": bool(new_active)}
+
+
+def deactivate_local_user(conn: sqlite3.Connection, user_id: str, *, actor: str = "管理层") -> dict[str, Any]:
+    return update_local_user(conn, user_id, is_active=False, actor=actor)
+
+
+def change_user_password(
+    conn: sqlite3.Connection,
+    *,
+    username: str,
+    old_password: str,
+    new_password: str,
+    actor: str = "用户",
+) -> dict[str, Any]:
+    if len(new_password or "") < 6:
+        raise ValueError("新密码长度至少 6 位")
+    row = conn.execute("SELECT user_id, username, password_hash FROM local_users WHERE username = ? AND is_active = 1", (username.strip(),)).fetchone()
+    if not row or not verify_password(old_password, str(row["password_hash"] or "")):
+        raise ValueError("原密码校验失败")
+    new_hash = hash_password(new_password)
+    if _user_has_must_change_col(conn):
+        conn.execute("UPDATE local_users SET password_hash = ?, must_change_password = 0 WHERE user_id = ?", (new_hash, str(row["user_id"])))
+    else:
+        conn.execute("UPDATE local_users SET password_hash = ? WHERE user_id = ?", (new_hash, str(row["user_id"])))
+    append_audit(conn, actor=actor, action_type="修改用户密码", target_obj=username.strip(), before_val="***", after_val="pbkdf2_v2", approval_status="已生效", notes="WP-D8 首登/自助改密")
+    return {"changed": True, "username": username.strip(), "must_change_password": False}
+
+
 def login_local_user(conn: sqlite3.Connection, *, username: str, password: str) -> dict[str, Any]:
+    sel_extra = ", COALESCE(must_change_password, 0) AS must_change_password" if _user_has_must_change_col(conn) else ", 0 AS must_change_password"
     row = conn.execute(
-        "SELECT user_id, username, display_name, role, password_hash FROM local_users WHERE username = ? AND is_active = 1",
+        f"SELECT user_id, username, display_name, role, password_hash{sel_extra} FROM local_users WHERE username = ? AND is_active = 1",
         (username.strip(),),
     ).fetchone()
     if row is None or not verify_password(password, str(row["password_hash"] or "")):
-        raise ValueError("账号或密码错误（演示默认密码为 123456）")
+        raise ValueError("账号或密码错误")
     role = str(row["role"])
     token = issue_session_token(str(row["user_id"]), str(row["username"]), role)
     append_audit(
@@ -171,6 +289,7 @@ def login_local_user(conn: sqlite3.Connection, *, username: str, password: str) 
         "username": str(row["username"]),
         "display_name": str(row["display_name"]),
         "role": role,
+        "must_change_password": bool(row["must_change_password"]),
         "allowed_routes": ROLE_ALLOWED_ROUTES.get(role, ["/"]),
         "token": token,
     }

@@ -1610,7 +1610,7 @@ def ensure_initial_finished_batches(conn: sqlite3.Connection) -> int:
         try:
             from backend.app.services import sop
 
-            sop.ensure_inventory_health_seeded(conn)
+            # WP-D3: 读路径禁止偷写库存种子
         except Exception:
             return 0
     rows = conn.execute(

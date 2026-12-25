@@ -70,8 +70,11 @@ def _load_policy(conn: sqlite3.Connection) -> dict[str, Any]:
         return {}
 
 
-def ensure_event_calendar_seeded(conn: sqlite3.Connection) -> None:
+def ensure_event_calendar_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
+    """WP-D3: 读路径只做幂等建表，默认 7 大中国食品节仅在 demo_pack 安装时写入。"""
     ensure_v15_stage3_schema(conn)
+    if not force_demo_seed:
+        return
     ts = now_iso()
     for eid, name, etype, sd, ed, up, dip, lw, tw, notes in _DEFAULT_HOLIDAYS:
         if not conn.execute("SELECT 1 FROM event_calendar WHERE event_id = ?", (eid,)).fetchone():
@@ -608,14 +611,8 @@ def get_model_overview(conn: sqlite3.Connection, *, factory: str = "all", limit:
 
 
 def ensure_safety_stock_seeded(conn: sqlite3.Connection) -> None:
-    """若 safety_stock_schedules 为空，自动预计算一版 DDMRP 红/黄/绿三色安全库存周计划。"""
+    """WP-D3: 仅确保表结构就绪，绝不在 GET 读路径自动写入安全库存行。"""
     ensure_v15_stage3_schema(conn)
-    try:
-        cnt = int(conn.execute("SELECT COUNT(*) FROM safety_stock_schedules").fetchone()[0] or 0)
-        if cnt == 0:
-            recompute_all(conn, factory="all", horizon_weeks=8, via_branch=False, actor="系统初始化")
-    except Exception:
-        pass
 
 
 def get_sku_ddmrp_bands(
