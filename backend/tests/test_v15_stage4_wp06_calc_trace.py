@@ -253,3 +253,20 @@ def test_inventory_page6_fefo_trace_alignment():
         for inp in tr["inputs"]:
             assert float(inp["value"]) > 0
             assert "202" in str(inp.get("source") or ""), f"missing expiry date in {inp}"
+
+
+def test_cockpit_2year_104w_window_split():
+    """验证驾驶舱支持默认 2 年视界（历史 52 周 + 预测 52 周 = 104 周）。"""
+    from backend.app.services import cockpit
+
+    with connection.db_session() as conn:
+        ov = cockpit.get_cockpit_overview(conn, factory="all", horizon_weeks=104)
+        wm = ov.get("window_meta") or {}
+        assert wm.get("history_weeks") == 52
+        assert wm.get("future_weeks") == 52
+        bt = ov.get("balance_trend") or []
+        it = ov.get("inventory_trend") or []
+        assert len(bt) == 104
+        assert len(it) == 104
+        assert any(float(p.get("actual_sales") or 0) > 0 for p in bt if p.get("phase") == "history")
+        assert any(float(p.get("forecast_need") or 0) > 0 for p in bt if p.get("phase") == "forecast")

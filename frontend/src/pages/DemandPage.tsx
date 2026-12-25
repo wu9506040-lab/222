@@ -84,9 +84,9 @@ export default function DemandPage() {
   const [board, setBoard] = useState<Board | null>(null);
   const [detail, setDetail] = useState<SkuDetail | null>(null);
   const [metric, setMetric] = useState<Metric>('qty');
-  const [granularityChoice, setGranularityChoice] = useState<GranularityChoice>('auto');
+  const [granularityChoice, setGranularityChoice] = useState<GranularityChoice>('month');
   const [aggMode, setAggMode] = useState<AggregationMode>('weekly_avg');
-  const [rollingWindow, setRollingWindow] = useState<RollingWindow>(8);
+  const [rollingWindow, setRollingWindow] = useState<RollingWindow>(52);
   const [dateStart, setDateStart] = useState<string>('');
   const [dateEnd, setDateEnd] = useState<string>('');
   const isCustomDateRange = Boolean(dateStart || dateEnd);
@@ -117,7 +117,7 @@ export default function DemandPage() {
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [fcConfigOpen, setFcConfigOpen] = useState(false);
   const [demandCanvasTab, setDemandCanvasTab] = useState<'curve' | 'matrix'>('curve');
-  const [matrixAggMode, setMatrixAggMode] = useState<'auto' | 'week' | 'month'>('auto');
+  const [matrixAggMode, setMatrixAggMode] = useState<'auto' | 'week' | 'month'>('month');
   const [hiddenDemandSeries, setHiddenDemandSeries] = useState<Set<string>>(() => new Set());
   const toggleDemandSeries = (key: string) => {
     setHiddenDemandSeries((prev) => {
@@ -1369,11 +1369,11 @@ export default function DemandPage() {
               setDateEnd('');
             }}
           >
-            <option value="4">未来 1 个月（近 4 + 未来 4 周）</option>
-            <option value="8">未来 2 个月（近 4 + 未来 8 周）</option>
-            <option value="13">未来 3 个月（近 4 + 未来 13 周）</option>
+            <option value="52">近2年（历史1年+预测1年）</option>
             <option value="26">未来半年（近 8 + 未来 26 周）</option>
-            <option value="52">未来一年（近 12 + 未来 52 周）</option>
+            <option value="13">未来 3 个月（近 4 + 未来 13 周）</option>
+            <option value="8">未来 2 个月（近 4 + 未来 8 周）</option>
+            <option value="4">未来 1 个月（近 4 + 未来 4 周）</option>
             {isCustomDateRange && (
               <option value="custom">自定义区间（{rawWeekSpan} 周）</option>
             )}
@@ -1812,7 +1812,7 @@ export default function DemandPage() {
                         futureCount: futurePts.length,
                         hasBars: false,
                         anchorAtStart: useAnchorStart,
-                        label: `未来共识预测（${activeFutureN} 周）`,
+                        label: `未来共识预测（${activeFutureN >= 50 ? '未来 1 年' : `${activeFutureN} 周`}）`,
                       })}
                     />
                   );
@@ -1823,9 +1823,10 @@ export default function DemandPage() {
                     chartData.map((p) => p.seasonAnchor?.short),
                     chartData.length,
                   );
+                  const demMaxTicks = granularity === 'month' && chartData.length <= 26 ? 26 : 11;
                   const demandAxisLayout = computeDualLayerAxisLayout(
                     chartData.map((p) => p.key),
-                    11,
+                    demMaxTicks,
                   );
                   return (
                     <>

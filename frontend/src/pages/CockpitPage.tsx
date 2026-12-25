@@ -248,7 +248,7 @@ interface CockpitV3 {
 
 type Metric = 'qty' | 'amount';
 type ChartView = 'balance' | 'inventory';
-type RollingWindow = 6 | 8 | 12 | 17 | 24 | 34 | 52 | 64;
+type RollingWindow = 6 | 8 | 12 | 17 | 24 | 34 | 52 | 64 | 104;
 const COCKPIT_WINDOW_LABEL: Record<RollingWindow, string> = {
   6: '未来 1 个月',
   8: '未来 2 个月',
@@ -258,6 +258,7 @@ const COCKPIT_WINDOW_LABEL: Record<RollingWindow, string> = {
   34: '未来 8 个月',
   52: '未来 12 个月',
   64: '未来一年',
+  104: '近2年（历史1年+预测1年）',
 };
 
 interface ChartPoint extends BalancePoint {
@@ -281,12 +282,12 @@ export default function CockpitPage() {
   const [metric, setMetric] = useState<Metric>(() => (searchParams.get('metric') === 'amount' ? 'amount' : 'qty'));
   const [granularityChoice, setGranularityChoice] = useState<GranularityChoice>(() => {
     const g = searchParams.get('gran');
-    return g === 'week' || g === 'month' || g === 'quarter' ? g : 'auto';
+    return g === 'auto' || g === 'week' || g === 'month' || g === 'quarter' ? g : 'month';
   });
   const [aggMode, setAggMode] = useState<AggregationMode>('weekly_avg');
   const [rollingWindow, setRollingWindow] = useState<RollingWindow>(() => {
     const w = Number(searchParams.get('win'));
-    return w === 6 || w === 8 || w === 12 || w === 17 || w === 24 || w === 34 || w === 52 || w === 64 ? w : 12;
+    return w === 6 || w === 8 || w === 12 || w === 17 || w === 24 || w === 34 || w === 52 || w === 64 || w === 104 ? w : 104;
   });
   const [dateStart, setDateStart] = useState(() => searchParams.get('from') || '');
   const [dateEnd, setDateEnd] = useState(() => searchParams.get('to') || '');
@@ -330,8 +331,8 @@ export default function CockpitPage() {
 
   const hasCustomFilters =
     metric !== 'qty' ||
-    granularityChoice !== 'auto' ||
-    rollingWindow !== 12 ||
+    granularityChoice !== 'month' ||
+    rollingWindow !== 104 ||
     Boolean(dateStart || dateEnd) ||
     category !== 'all' ||
     factory !== 'all' ||
@@ -339,8 +340,8 @@ export default function CockpitPage() {
 
   const resetFilters = () => {
     setMetric('qty');
-    setGranularityChoice('auto');
-    setRollingWindow(12);
+    setGranularityChoice('month');
+    setRollingWindow(104);
     setDateStart('');
     setDateEnd('');
     setCategory('all');
@@ -352,8 +353,8 @@ export default function CockpitPage() {
   useEffect(() => {
     const next = new URLSearchParams();
     if (metric !== 'qty') next.set('metric', metric);
-    if (granularityChoice !== 'auto') next.set('gran', granularityChoice);
-    if (rollingWindow !== 12) next.set('win', String(rollingWindow));
+    if (granularityChoice !== 'month') next.set('gran', granularityChoice);
+    if (rollingWindow !== 104) next.set('win', String(rollingWindow));
     if (dateStart) next.set('from', dateStart);
     if (dateEnd) next.set('to', dateEnd);
     if (category !== 'all') next.set('cat', category);
@@ -421,8 +422,8 @@ export default function CockpitPage() {
 
   const anchorWeek = data?.window_meta?.anchor_week || asOfDate;
   const anchorYear = Number(anchorWeek.slice(0, 4)) || 2026;
-  const histCount = data?.window_meta?.history_weeks ?? (rollingWindow <= 8 ? 2 : rollingWindow >= 56 ? 12 : rollingWindow >= 30 ? 8 : 4);
-  const futureCount = data?.window_meta?.future_weeks ?? (rollingWindow === 6 ? 4 : rollingWindow === 8 ? 6 : rollingWindow === 17 ? 13 : rollingWindow === 24 ? 20 : rollingWindow === 34 ? 26 : rollingWindow === 52 ? 44 : rollingWindow === 64 ? 52 : 8);
+  const histCount = data?.window_meta?.history_weeks ?? (rollingWindow === 104 ? 52 : rollingWindow <= 8 ? 2 : rollingWindow >= 56 ? 12 : rollingWindow >= 30 ? 8 : 4);
+  const futureCount = data?.window_meta?.future_weeks ?? (rollingWindow === 104 ? 52 : rollingWindow === 6 ? 4 : rollingWindow === 8 ? 6 : rollingWindow === 17 ? 13 : rollingWindow === 24 ? 20 : rollingWindow === 34 ? 26 : rollingWindow === 52 ? 44 : rollingWindow === 64 ? 52 : 8);
 
   // 小品类自适应精度：数量口径下若筛选结果峰值 < 0.5 万箱（5000 箱），自动切为「箱」整数刻度
   const peakRawQty = useMemo(() => {
@@ -566,19 +567,47 @@ export default function CockpitPage() {
   const inventoryPoints = useMemo(() => {
     if (!data) return [];
     const dec = useRawCases ? 0 : 2;
-    return data.inventory_trend.map((p) => ({
-      ...p,
-      axis: p.week,
-      inventory: p.inventory == null ? null : Number((p.inventory * chartFactor).toFixed(dec)),
-      safety_stock: p.safety_stock == null ? null : Number((p.safety_stock * chartFactor).toFixed(dec)),
-      prebuild_in_qty: p.prebuild_in_qty == null ? null : Number((p.prebuild_in_qty * chartFactor).toFixed(dec)),
-      prebuild_use_qty: p.prebuild_use_qty == null ? null : Number((p.prebuild_use_qty * chartFactor).toFixed(dec)),
-      prebuild_buffer_qty: p.prebuild_buffer_qty == null ? null : Number((p.prebuild_buffer_qty * chartFactor).toFixed(dec)),
-      network_dos_days: p.network_dos_days ?? null,
-      bottleneck_wh_dos_days: p.bottleneck_wh_dos_days ?? null,
-      target_dos_days: p.target_dos_days ?? null,
-    }));
-  }, [data, chartFactor, useRawCases, granularity, anchorYear]);
+    const raw = data.inventory_trend;
+    if (granularity === 'week') {
+      return raw.map((p) => ({
+        ...p,
+        axis: p.week,
+        inventory: p.inventory == null ? null : Number((p.inventory * chartFactor).toFixed(dec)),
+        safety_stock: p.safety_stock == null ? null : Number((p.safety_stock * chartFactor).toFixed(dec)),
+        prebuild_in_qty: p.prebuild_in_qty == null ? null : Number((p.prebuild_in_qty * chartFactor).toFixed(dec)),
+        prebuild_use_qty: p.prebuild_use_qty == null ? null : Number((p.prebuild_use_qty * chartFactor).toFixed(dec)),
+        prebuild_buffer_qty: p.prebuild_buffer_qty == null ? null : Number((p.prebuild_buffer_qty * chartFactor).toFixed(dec)),
+        network_dos_days: p.network_dos_days ?? null,
+        bottleneck_wh_dos_days: p.bottleneck_wh_dos_days ?? null,
+        target_dos_days: p.target_dos_days ?? null,
+      }));
+    }
+    const groups = new Map<string, typeof raw>();
+    raw.forEach((p) => {
+      const key = granularity === 'quarter' ? quarterKeyOf(p.week) : monthKeyOf(p.week);
+      groups.set(key, [...(groups.get(key) || []), p]);
+    });
+    return Array.from(groups.entries()).map(([key, rows]) => {
+      const endRow = rows[rows.length - 1];
+      const div = effectiveAgg === 'weekly_avg' ? Math.max(1, rows.length) : 1;
+      const sumFlow = (pick: (x: typeof endRow) => number | null | undefined) =>
+        Number(((rows.reduce((a, x) => a + Number(pick(x) || 0), 0) * chartFactor) / div).toFixed(dec));
+      return {
+        ...endRow,
+        week: granularity === 'quarter' ? key : `${key}-01`,
+        axis: key,
+        phase: rows.every((x) => x.phase === 'history') ? 'history' : 'forecast',
+        inventory: endRow.inventory == null ? null : Number((endRow.inventory * chartFactor).toFixed(dec)),
+        safety_stock: endRow.safety_stock == null ? null : Number((endRow.safety_stock * chartFactor).toFixed(dec)),
+        prebuild_in_qty: sumFlow((x) => x.prebuild_in_qty),
+        prebuild_use_qty: sumFlow((x) => x.prebuild_use_qty),
+        prebuild_buffer_qty: sumFlow((x) => x.prebuild_buffer_qty),
+        network_dos_days: endRow.network_dos_days ?? null,
+        bottleneck_wh_dos_days: endRow.bottleneck_wh_dos_days ?? null,
+        target_dos_days: endRow.target_dos_days ?? null,
+      };
+    });
+  }, [data, chartFactor, useRawCases, granularity, effectiveAgg, anchorYear]);
 
   const dosYAxisCfg = useMemo(() => {
     const vals: number[] = [];
@@ -960,7 +989,7 @@ export default function CockpitPage() {
           实单已锁 ¥{fmtNum(kpis.revenue_locked / 10000, 1)}万 · 准确率 {kpis.backtest_accuracy_pct}% · <TermTip term="WAPE" label="误差率" /> {kpis.wape_4w}%
         </>
       ),
-      footTag: '需求预测（未来 8 周滚动口径）',
+      footTag: futureCount >= 50 ? '需求预测（未来 1 年）' : `需求预测（未来 ${futureCount} 周）`,
       simulated: simDemandOn,
       hoverFormula: '预计销售金额 = ∑(未来 8 周各 SKU 共识需求 × 出厂销售单价)（固定 8 周经营滚动口径）',
       hoverRows: [
@@ -1095,10 +1124,11 @@ export default function CockpitPage() {
               setRollingWindow(Number(v) as RollingWindow);
             }}
           >
-            <option value="8">未来 2 个月</option>
-            <option value="12">近3个月（4周实绩+8周计划）</option>
-            <option value="24">未来 6 个月</option>
+            <option value="104">近2年（历史1年+预测1年）</option>
             <option value="52">未来 12 个月</option>
+            <option value="24">未来 6 个月</option>
+            <option value="12">近3个月（4周实绩+8周计划）</option>
+            <option value="8">未来 2 个月</option>
             {isCustomDateRange && <option value="custom">自定义区间</option>}
           </select>
           <input
@@ -1382,7 +1412,8 @@ export default function CockpitPage() {
                     ...(showSimLine ? [{ key: 'sim_forecast_need', cls: 'is-sim-curve', label: '推演对比需求' }] : []),
                   ]
               ).map((item) => {
-                const autoHiddenBar = view === 'balance' && shouldAutoHideBars(chartDataPoints.length) && (item.key === 'actual_output' || item.key === 'planned_output' || item.key === 'prebuild_in_qty');
+                const allowMonthlyBars = granularity === 'month' && chartDataPoints.length <= 26;
+                const autoHiddenBar = view === 'balance' && !allowMonthlyBars && shouldAutoHideBars(chartDataPoints.length) && (item.key === 'actual_output' || item.key === 'planned_output' || item.key === 'prebuild_in_qty');
                 const off = hiddenSeries.has(item.key) || autoHiddenBar;
                 return (
                   <button
@@ -1416,18 +1447,21 @@ export default function CockpitPage() {
         </div>
 
         {(() => {
-          const denseBarsHidden = view === 'balance' && shouldAutoHideBars(chartDataPoints.length);
+          const allowMonthlyBars = granularity === 'month' && chartDataPoints.length <= 26;
+          const denseBarsHidden = view === 'balance' && !allowMonthlyBars && shouldAutoHideBars(chartDataPoints.length);
           const visibleHolidayIdx = pickVisibleHolidayIndices(
             chartDataPoints.map((p) => p.season_anchor?.short),
             chartDataPoints.length,
           );
+          const axisMaxTicks = granularity === 'month' && chartDataPoints.length <= 26 ? 26 : 11;
+          const invMaxTicks = granularity === 'month' && inventoryPoints.length <= 26 ? 26 : 11;
           const balanceAxisLayout = computeDualLayerAxisLayout(
             chartDataPoints.map((p) => p.week),
-            11,
+            axisMaxTicks,
           );
           const invAxisLayout = computeDualLayerAxisLayout(
             inventoryPoints.map((p) => p.week),
-            11,
+            invMaxTicks,
           );
           const lastHistPoint = [...chartDataPoints].reverse().find((p) => p.phase === 'history') ?? null;
           const lastInvHistPoint = [...inventoryPoints].reverse().find((p) => p.phase === 'history') ?? null;
@@ -1868,7 +1902,7 @@ export default function CockpitPage() {
             const totalAvailH = fcRaw.reduce((a, x) => a + Number(x.available_hours || 0), 0);
             const peakLoad = Math.max(0, ...fcRaw.map((x) => Number(x.bottleneck_load_pct || 0)));
             const bnLine = fcRaw.map((x) => x.bottleneck_line || '').find((x) => x) || '—';
-            const scopeTag = `未来 ${fcWeeks} 周合计`;
+            const scopeTag = fcWeeks >= 50 ? '未来 1 年合计' : `未来 ${fcWeeks} 周合计`;
             return capView === 'hours' ? (
               <>
                 <span>标准工时视图 · {scopeTag}需求工时 <strong>{fmtNum(totalNeedH, 1)} h</strong></span>
@@ -1903,7 +1937,11 @@ export default function CockpitPage() {
                 minWidth: 108,
               }}
             >
-              {cockpitSeamFrac < 0.2 ? `历史（${histCount}周）` : `历史实绩（近 ${histCount} 周）`}
+              {cockpitSeamFrac < 0.2
+                ? `历史（${histCount >= 50 ? '1年' : `${histCount}周`}）`
+                : histCount >= 50
+                  ? '历史实绩（近 1 年 · 12 个月）'
+                  : `历史实绩（近 ${histCount} 周）`}
             </span>
           )}
           {futureCount > 0 && (
@@ -1914,7 +1952,11 @@ export default function CockpitPage() {
                 minWidth: 112,
               }}
             >
-              {1 - cockpitSeamFrac < 0.22 ? `预测（${futureCount}周）` : `未来预测与计划（未来 ${futureCount} 周）`}
+              {1 - cockpitSeamFrac < 0.22
+                ? `预测（${futureCount >= 50 ? '1年' : `${futureCount}周`}）`
+                : futureCount >= 50
+                  ? '未来预测与计划（未来 1 年 · 12 个月）'
+                  : `未来预测与计划（未来 ${futureCount} 周）`}
             </span>
           )}
         </div>

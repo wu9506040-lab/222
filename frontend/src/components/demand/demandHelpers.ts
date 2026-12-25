@@ -5,14 +5,14 @@ export const DEMAND_WINDOW_LABEL: Record<RollingWindow, string> = {
   8: '未来 2 个月',
   13: '未来 3 个月',
   26: '未来半年',
-  52: '未来一年',
+  52: '近2年（历史1年+预测1年）',
 };
 
 export function windowSplit(w: RollingWindow): { histN: number; futureN: number } {
   if (w === 4) return { histN: 4, futureN: 4 };
   if (w === 13) return { histN: 4, futureN: 13 };
   if (w === 26) return { histN: 8, futureN: 26 };
-  if (w === 52) return { histN: 12, futureN: 52 };
+  if (w === 52) return { histN: 52, futureN: 52 };
   return { histN: 4, futureN: 8 };
 }
 

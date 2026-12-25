@@ -105,7 +105,7 @@ def cockpit_overview(
     factory: str = Query(default="all"),
     category: str = Query(default="all"),
     mode: str = Query(default="adj"),
-    horizon_weeks: int = Query(default=12, ge=4, le=64),
+    horizon_weeks: int = Query(default=12, ge=4, le=104),
     start_date: str | None = Query(default=None),
     end_date: str | None = Query(default=None),
 ) -> Any:

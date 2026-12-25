@@ -56,14 +56,14 @@ def _anchor_monday(conn: sqlite3.Connection) -> date:
 
 
 def _resolve_window_split(horizon_weeks: int) -> tuple[int, int]:
-    """将滚动窗口总周数映射为 (历史周数, 未来周数)，支持 1个月/2个月/3个月/半年/一年 5 档视界并向后兼容旧档位。"""
-    h = max(4, min(64, int(horizon_weeks)))
+    """将滚动窗口总周数映射为 (历史周数, 未来周数)，默认支持 2年(52+52)、1个月/2个月/3个月/半年/一年 档位并向后兼容旧档位。"""
+    h = max(4, min(104, int(horizon_weeks)))
     if h == 6:
         return 2, 4   # 未来 1 个月
     if h == 8:
         return 2, 6   # 兼容旧 8 周档
     if h == 12:
-        return 4, 8   # 未来 2 个月（默认）
+        return 4, 8   # 近 3 个月（4周实绩+8周计划）
     if h == 16:
         return 4, 12  # 兼容旧 16 周档
     if h == 17:
@@ -72,6 +72,10 @@ def _resolve_window_split(horizon_weeks: int) -> tuple[int, int]:
         return 8, 26  # 未来半年
     if h == 64:
         return 12, 52 # 未来一年
+    if h == 104:
+        return 52, 52 # 历史 1 年 + 预测 1 年（合计 2 年 / 24 个月）
+    if h > 64:
+        return min(52, h - 52), 52
     hist_n = 2 if h <= 8 else (8 if h >= 30 and h < 56 else (12 if h >= 56 else 4))
     return hist_n, max(4, min(52, h - hist_n))
 
@@ -133,7 +137,7 @@ def get_cockpit_overview(
     """返回驾驶舱核心 KPI、历史+多周期预测趋势、工厂/产线负荷热力图、动态 Top 风险与动态行动建议。"""
     fac = factory or "all"
     cat = (category or "all").strip() or "all"
-    h = max(4, min(64, int(horizon_weeks)))
+    h = max(4, min(104, int(horizon_weeks)))
     sd = (start_date or "").strip()[:10] or None
     ed = (end_date or "").strip()[:10] or None
     return cached_read(
