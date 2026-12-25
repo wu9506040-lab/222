@@ -116,6 +116,30 @@ const MODE_BADGE_MAP: Record<string, { label: string; tone: string }> = {
   high_auto: { label: '高度自治模式', tone: 'pill-ok' },
 };
 
+const IMPACT_KEY_LABEL: Record<string, string> = {
+  demand: '需求影响',
+  service: '交付与齐套',
+  inventory: '库存水位',
+  waste: '临期与报废',
+  cost: '成本与加班',
+  schedule: '排产与负荷',
+};
+
+const CADENCE_LABEL: Record<string, string> = {
+  daily: '每天',
+  weekdays: '仅工作日',
+  weekly: '每周',
+  interval_hours: '按小时定间隔',
+};
+
+const OUTCOME_ACTION_LABEL: Record<string, string> = {
+  merged: '已确认合并',
+  auto_merged: '已自动合并',
+  rejected: '已驳回',
+  reverted: '已撤销',
+  forked: '已修订派生',
+};
+
 function formatCountdown(isoTarget: string, nowMs: number): string {
   if (!isoTarget) return '';
   const norm = isoTarget.replace(' ', 'T');
@@ -320,7 +344,7 @@ export default function AutonomyBranchPanel() {
           <span className={`pill ${modeBadge.tone}`}>{modeBadge.label}</span>
           {schedule && (
             <span className="sub-text">
-              定时 {schedule.is_enabled ? `${schedule.run_time} (${schedule.cadence})` : '已关闭'} · 通知 {schedule.notify_mode === 'immediate' ? '立即' : schedule.notify_time}
+              定时 {schedule.is_enabled ? `${schedule.run_time}（${CADENCE_LABEL[schedule.cadence] || schedule.cadence}）` : '已关闭'} · 通知 {schedule.notify_mode === 'immediate' ? '立即' : schedule.notify_time}
             </span>
           )}
         </div>
@@ -377,7 +401,7 @@ export default function AutonomyBranchPanel() {
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
                       {impactEntries.map(([k, v]) => (
                         <span key={k} style={{ fontSize: 11, background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 4, padding: '2px 6px', color: '#334155' }}>
-                          {k}: {String(v)}
+                          {IMPACT_KEY_LABEL[k] || k}：{String(v)}
                         </span>
                       ))}
                     </div>
@@ -469,7 +493,7 @@ export default function AutonomyBranchPanel() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {trust.recent_outcomes.slice(0, 3).map((oc) => (
                 <div key={oc.outcome_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 11.5, flexWrap: 'wrap' }}>
-                  <span>{oc.branch_id || oc.outcome_id} · {oc.action}</span>
+                  <span>{oc.branch_id || oc.outcome_id} · {OUTCOME_ACTION_LABEL[oc.action] || oc.action}</span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     {(['符合预期', '有偏差', '需纠偏'] as const).map((r) => (
                       <button
