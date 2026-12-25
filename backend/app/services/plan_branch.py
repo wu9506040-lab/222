@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import datetime, time as dt_time, timedelta
 from typing import Any
@@ -20,6 +22,9 @@ from backend.app.db.cache import bump_write_version
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.db.migrations import ensure_v15_stage1_schema
 from backend.app.services import snapshots
+
+# 单飞互斥锁：串行化 SQLite WAL 下并发 merge_branch 的乐观锁检查与原子写库
+_MERGE_LOCK = threading.Lock()
 
 
 class BranchConflictError(ValueError):
@@ -442,7 +447,539 @@ def _auto_merges_today(conn: sqlite3.Connection, today_prefix: str) -> int:
     return int(row["c"]) if row else 0
 
 
+def _publish_branch_version(
+    conn: sqlite3.Connection,
+    *,
+    domain: str,
+    branch_id: str,
+    title: str,
+    actor: str,
+    impact: dict[str, Any],
+) -> str:
+    """原子推进 plan_versions 当前激活版本号，确保每次 Merge 后乐观锁基线严格前进。"""
+    from backend.app.services import plan_versions
+
+    plan_versions.ensure_plan_versions_table(conn)
+    dom = domain if domain in plan_versions.VALID_DOMAINS else "demand"
+    ver_id = f"PV-{branch_id}-{uuid.uuid4().hex[:4].upper()}"
+    conn.execute("UPDATE plan_versions SET is_active = 0 WHERE domain = ?", (dom,))
+    conn.execute(
+        """
+        INSERT INTO plan_versions
+        (version_id, domain, version_tag, status, is_active, created_by, created_at, notes, kpi_summary_json, snapshot_payload_json)
+        VALUES (?,?,?, 'published', 1, ?, ?, ?, ?, '{}')
+        """,
+        (
+            ver_id,
+            dom,
+            f"br-{branch_id}",
+            actor or "计划主管",
+            now_iso(),
+            title,
+            json.dumps(impact or {}, ensure_ascii=False),
+        ),
+    )
+    return ver_id
+
+
+def _load_rule_for_kind(conn: sqlite3.Connection, kind: str) -> dict[str, Any]:
+    mapping = {
+        "safety_stock_change": "safety_stock_apply",
+        "forecast_adjust": "demand_publish",
+        "event_upsert": "event_apply",
+        "auto_full_plan": "demand_publish",
+        "peak_stress_preview": "aps_approve",
+        "capacity_change": "aps_approve",
+        "shelf_life_action": "expiry_action",
+    }
+    dt = mapping.get(kind, "demand_publish")
+    try:
+        row = conn.execute("SELECT * FROM autonomy_rules WHERE decision_type = ?", (dt,)).fetchone()
+        if row:
+            return dict(row)
+    except Exception:
+        pass
+    return {
+        "decision_type": dt,
+        "max_demand_delta_pct": 10.0,
+        "max_ot_cost_increase": 3000.0,
+        "max_inventory_value_delta": 150000.0,
+        "max_waste_cost_delta": 20000.0,
+        "owner_role": "需求计划员",
+    }
+
+
+def _load_shared_pol_safe(conn: sqlite3.Connection) -> dict[str, Any]:
+    try:
+        from backend.app.services import planning_policy
+
+        return dict(planning_policy.get_shared_policy(conn).get("policy") or {})
+    except Exception:
+        return {}
+
+
+def build_reverse_capacity_options(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    demand_scale_pct: float = 0.0,
+    sku_deltas: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """反向边（产能 → 共识需求）：仅针对 6 周 Pre-build 消化后仍剩余的净缺口生成 3 个代价选项。"""
+    from backend.app.services import capacity, forecasting
+
+    pol = _load_shared_pol_safe(conn)
+    pb_weeks = max(0, int(pol.get("peak_prebuild_weeks", 6)))
+    min_gap = max(1.0, float(pol.get("reverse_gap_min_trigger_cases", 50.0)))
+    ot_rate = float(pol.get("overtime_cost_per_hour", 1240.0))
+    sub_cost = float(pol.get("subcontract_cost_per_case", 40.0))
+    delay_cost = float(pol.get("delay_cost_per_case", 7.5))
+
+    fac = (factory or "all").strip() or "all"
+    ver = forecasting._resolve_version(conn, None)
+    three_rows = forecasting.get_three_layer_weekly_rows(conn, version=ver)
+    if fac != "all":
+        fac_skus = {
+            str(r["sku_id"])
+            for r in conn.execute("SELECT sku_id FROM skus WHERE factory_code = ?", (fac,)).fetchall()
+        }
+        three_rows = [r for r in three_rows if str(r.get("sku_id")) in fac_skus]
+
+    wks_8 = set(sorted({str(r["week_start"])[:10] for r in three_rows})[:8])
+    scale = max(0.1, 1.0 + float(demand_scale_pct or 0.0) / 100.0)
+    demands: list[dict[str, Any]] = []
+    for r in three_rows:
+        ws = str(r["week_start"])[:10]
+        if ws not in wks_8:
+            continue
+        sid = str(r["sku_id"])
+        qty = max(0.0, float(r.get("current_qty") or 0.0) * scale)
+        if sku_deltas and sid in sku_deltas:
+            qty = max(0.0, qty + float(sku_deltas[sid]) / max(1, len(wks_8)))
+        demands.append({"sku_id": sid, "week_start": ws, "qty": qty})
+
+    cap_res = capacity.compute_capacity(conn, demands, factory=fac, prebuild_weeks=pb_weeks)
+    pb_sum = cap_res.get("prebuild_summary") or {}
+    raw_gap = round(float(pb_sum.get("raw_total_gap") or 0.0), 1)
+    net_gap = round(float(pb_sum.get("net_gap_after_prebuild") or 0.0), 1)
+    prebuild_qty = round(float(pb_sum.get("total_prebuild_qty") or 0.0), 1)
+
+    bottleneck_weeks: list[dict[str, Any]] = []
+    for ws, wrow in sorted((cap_res.get("weeks") or {}).items()):
+        wg = float(wrow.get("net_gap_after_prebuild") or 0.0)
+        if wg >= min_gap:
+            bottleneck_weeks.append({
+                "week": ws,
+                "net_gap_after_prebuild": round(wg, 1),
+                "bottleneck_line": str(wrow.get("bottleneck_line") or ""),
+                "load_pct": round(float(wrow.get("bottleneck_load_pct") or 0.0), 1),
+            })
+
+    if net_gap < min_gap:
+        return {
+            "triggered": False,
+            "factory": fac,
+            "prebuild_weeks": pb_weeks,
+            "min_trigger_cases": min_gap,
+            "raw_total_gap": raw_gap,
+            "prebuild_absorbed_qty": prebuild_qty,
+            "net_gap_after_prebuild": net_gap,
+            "bottleneck_weeks": [],
+            "options": [],
+        }
+
+    est_ot_hours = round(net_gap / 85.0, 1)
+    est_ot_cost = round(est_ot_hours * ot_rate, 0)
+    est_sub_cost = round(net_gap * sub_cost, 0)
+    est_delay_cost = round(net_gap * delay_cost, 0)
+    options = [
+        {
+            "key": "overtime",
+            "label": f"方案A · 瓶颈周加班保交期（约 {est_ot_hours:.0f}h / 加班费 ¥{est_ot_cost:,.0f}）",
+            "cost_yuan": est_ot_cost,
+            "gap_covered_cases": net_gap,
+        },
+        {
+            "key": "subcontract_or_transfer",
+            "label": f"方案B · 外协/跨线分流（约 {net_gap:,.0f} 箱 / 外协成本 ¥{est_sub_cost:,.0f}）",
+            "cost_yuan": est_sub_cost,
+            "gap_covered_cases": net_gap,
+        },
+        {
+            "key": "demand_cap_or_delay",
+            "label": f"方案C · 压需求或协商晚交（沟通折扣成本 ¥{est_delay_cost:,.0f}，保留正班）",
+            "cost_yuan": est_delay_cost,
+            "gap_covered_cases": net_gap,
+        },
+    ]
+    return {
+        "triggered": True,
+        "factory": fac,
+        "prebuild_weeks": pb_weeks,
+        "min_trigger_cases": min_gap,
+        "raw_total_gap": raw_gap,
+        "prebuild_absorbed_qty": prebuild_qty,
+        "net_gap_after_prebuild": net_gap,
+        "bottleneck_weeks": bottleneck_weeks,
+        "options": options,
+    }
+
+
+def _compute_fast_branch_preview(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    payload: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]], str, str, str]:
+    """轻量增量试算（目标 <500ms）：不写正式库，返回 (impact, diff_summary, options, risk_level, default_title, default_owner)。"""
+    from backend.app.services import forecasting
+
+    rule = _load_rule_for_kind(conn, kind)
+    default_owner = str(rule.get("owner_role") or "需求计划员")
+    pol = _load_shared_pol_safe(conn)
+    pb_weeks = max(0, int(pol.get("peak_prebuild_weeks", 6)))
+
+    if kind == "safety_stock_change":
+        is_bulk = bool(payload.get("bulk"))
+        old_ss = 0.0
+        new_ss = 0.0
+        val_delta = 0.0
+        affected = 0
+        dos_delta = 0.0
+        line_load_delta = 0.0
+
+        if is_bulk:
+            scope_type = str(payload.get("scope_type") or "category")
+            scope_val = str(payload.get("scope_value") or "")
+            target_days = payload.get("target_days")
+            delta_pct = float(payload.get("delta_pct") or 0.0)
+            fac = str(payload.get("factory") or "all")
+            rows = conn.execute(
+                """
+                SELECT w.sku_id, w.warehouse_code, w.safety_stock, s.unit_cost, s.category, s.factory_code
+                FROM warehouse_sku_stock w
+                JOIN skus s ON s.sku_id = w.sku_id
+                WHERE (? = 'all' OR s.factory_code = ?)
+                """,
+                (fac, fac),
+            ).fetchall()
+            matched = []
+            for r in rows:
+                if scope_type == "category" and scope_val and str(r["category"]) != scope_val:
+                    continue
+                if scope_type == "sku" and scope_val and str(r["sku_id"]) != scope_val:
+                    continue
+                matched.append(r)
+            affected = len(matched)
+            for r in matched:
+                cur_q = float(r["safety_stock"] or 0.0)
+                if target_days is not None:
+                    nxt_q = round(max(0.0, float(target_days) * max(1.0, cur_q / 14.0)), 1)
+                elif delta_pct != 0.0:
+                    nxt_q = round(max(0.0, cur_q * (1.0 + delta_pct / 100.0)), 1)
+                else:
+                    nxt_q = float(payload.get("safety_stock_qty") or cur_q)
+                old_ss += cur_q
+                new_ss += nxt_q
+                val_delta += (nxt_q - cur_q) * float(r["unit_cost"] or 45.0)
+            title = f"批量安全库存调整预览（{scope_type}={scope_val or '全范围'} · {affected} 仓品）"
+        else:
+            sid = str(payload.get("sku_id") or "")
+            wh = str(payload.get("warehouse_code") or "")
+            row = conn.execute(
+                """
+                SELECT w.safety_stock, w.on_hand, s.sku_name, s.unit_cost, s.main_line
+                FROM warehouse_sku_stock w
+                JOIN skus s ON s.sku_id = w.sku_id
+                WHERE w.sku_id = ? AND w.warehouse_code = ?
+                """,
+                (sid, wh),
+            ).fetchone()
+            sku_name = str(row["sku_name"]) if row else sid
+            old_ss = float(row["safety_stock"] or 0.0) if row else 0.0
+            unit_cost = float(row["unit_cost"] or 45.0) if row else 45.0
+            line_code = str(row["main_line"] or "") if row else ""
+            if payload.get("safety_stock_qty") is not None:
+                new_ss = max(0.0, float(payload["safety_stock_qty"]))
+            elif payload.get("target_days") is not None:
+                ver = forecasting._resolve_version(conn, None)
+                fc_row = conn.execute(
+                    "SELECT AVG(baseline_qty) AS avg_w FROM forecast_baseline WHERE version = ? AND sku_id = ?",
+                    (ver, sid),
+                ).fetchone()
+                avg_d = max(1.0, float(fc_row["avg_w"] or 0.0) / 7.0) if fc_row else max(1.0, old_ss / 14.0)
+                new_ss = round(float(payload["target_days"]) * avg_d, 1)
+            else:
+                new_ss = old_ss
+            affected = 1
+            val_delta = (new_ss - old_ss) * unit_cost
+            if line_code:
+                lr = conn.execute("SELECT net_rate FROM production_lines WHERE line_code = ?", (line_code,)).fetchone()
+                rate = float(lr["net_rate"] or 60.0) if lr else 60.0
+                line_load_delta = round(((new_ss - old_ss) / max(1.0, rate)) / 168.0 * 100.0, 2)
+            title = f"安全库存调整预览：{sku_name}@{wh}（{old_ss:,.0f} → {new_ss:,.0f} 箱）"
+
+        delta_ss = round(new_ss - old_ss, 1)
+        dos_delta = round(delta_ss / max(20.0, old_ss / 14.0), 1) if old_ss > 0 else 0.0
+        val_delta = round(val_delta, 0)
+        is_high = abs(val_delta) > float(rule.get("max_inventory_value_delta") or 150000.0) or abs(delta_ss) > 2000.0
+        risk = "high" if is_high else "low"
+        impact = {
+            "demand": "不改变终端预测需求",
+            "service": f"可售安全垫 {dos_delta:+.1f} 天",
+            "inventory": f"安全库存 {delta_ss:+,.0f} 箱（资金 ¥{val_delta:+,.0f}）",
+            "waste": "短保需复核效期上限" if delta_ss > 500 else "无明显临期增量",
+            "cost": f"资金占用变动 ¥{val_delta:+,.0f}",
+            "schedule": f"净需求补产 {delta_ss:+,.0f} 箱（负荷 {line_load_delta:+.2f}%）",
+        }
+        diff = {
+            "old_ss_total": round(old_ss, 1),
+            "new_ss_total": round(new_ss, 1),
+            "delta_ss_qty": delta_ss,
+            "inventory_value_delta": val_delta,
+            "dos_delta_days": dos_delta,
+            "net_req_delta_qty": delta_ss,
+            "line_load_delta_pct": line_load_delta,
+            "affected_count": affected,
+        }
+        opts = [
+            {"key": "merge", "label": "确认合并并同步更新安全库存红线（推荐）"},
+            {"key": "reject", "label": "驳回调整，维持当前水位"},
+        ]
+        return impact, diff, opts, risk, title, "需求计划员"
+
+    if kind == "forecast_adjust":
+        fac = str(payload.get("factory") or "all")
+        cat = str(payload.get("category") or "all")
+        delta_pct = float(payload.get("delta_pct") or 0.0)
+        sid = str(payload.get("sku_id") or "")
+        ver = forecasting._resolve_version(conn, None)
+        three_rows = forecasting.get_three_layer_weekly_rows(conn, version=ver)
+        wks_8 = set(sorted({str(r["week_start"])[:10] for r in three_rows})[:8])
+        scoped = [r for r in three_rows if str(r["week_start"])[:10] in wks_8]
+        if fac != "all":
+            f_skus = {str(r["sku_id"]) for r in conn.execute("SELECT sku_id FROM skus WHERE factory_code = ?", (fac,)).fetchall()}
+            scoped = [r for r in scoped if str(r["sku_id"]) in f_skus]
+        if cat != "all":
+            c_skus = {str(r["sku_id"]) for r in conn.execute("SELECT sku_id FROM skus WHERE category = ?", (cat,)).fetchall()}
+            scoped = [r for r in scoped if str(r["sku_id"]) in c_skus]
+        if sid:
+            scoped = [r for r in scoped if str(r["sku_id"]) == sid]
+
+        base_8w = sum(float(r.get("current_qty") or 0.0) for r in scoped)
+        if payload.get("delta_qty") is not None:
+            delta_qty = float(payload["delta_qty"])
+            eff_pct = round(delta_qty / base_8w * 100.0, 2) if base_8w > 0 else delta_pct
+        else:
+            delta_qty = round(base_8w * delta_pct / 100.0, 1)
+            eff_pct = round(delta_pct, 2)
+
+        avg_p_row = conn.execute("SELECT AVG(unit_price) AS p FROM skus WHERE unit_price > 0").fetchone()
+        avg_price = float(avg_p_row["p"] or 80.0) if avg_p_row else 80.0
+        rev_delta = round(delta_qty * avg_price, 0)
+        ss_delta = round(delta_qty * 0.12, 1)
+
+        rev_cap = build_reverse_capacity_options(conn, factory=fac, demand_scale_pct=eff_pct)
+        risk = "high" if (abs(eff_pct) > float(rule.get("max_demand_delta_pct") or 10.0) or rev_cap["triggered"]) else "low"
+        opts = rev_cap["options"] if rev_cap["triggered"] else [
+            {"key": "merge", "label": "确认合并预测调整进主分支（推荐）"},
+            {"key": "reject", "label": "驳回本次调整，维持基线预测"},
+        ]
+        impact = {
+            "demand": f"8周预测 {eff_pct:+.1f}%（{delta_qty:+,.0f} 箱 / 收入 ¥{rev_delta:+,.0f}）",
+            "service": f"Pre-build({pb_weeks}周)后净缺口 {rev_cap['net_gap_after_prebuild']:,.0f} 箱" if rev_cap["triggered"] else "6周提前备库可完全消化",
+            "inventory": f"联动安全库存约 {ss_delta:+,.0f} 箱",
+            "waste": "需求上调降低临期风险" if delta_qty > 0 else "需关注周转放缓与临期",
+            "cost": f"备选处置最低 ¥{min((o['cost_yuan'] for o in rev_cap['options']), default=0):,.0f}" if rev_cap["triggered"] else "无需额外加班/外协",
+            "schedule": f"触发 {len(rev_cap['options'])} 个反向产能选项" if rev_cap["triggered"] else "常规产能池可覆盖",
+        }
+        diff = {
+            "base_8w_qty": round(base_8w, 1),
+            "new_8w_qty": round(base_8w + delta_qty, 1),
+            "delta_qty": round(delta_qty, 1),
+            "delta_pct": eff_pct,
+            "revenue_delta_yuan": rev_delta,
+            "ss_delta_qty": ss_delta,
+            "reverse_gap_triggered": rev_cap["triggered"],
+            "net_gap_after_prebuild": rev_cap["net_gap_after_prebuild"],
+            "raw_total_gap": rev_cap["raw_total_gap"],
+        }
+        title = f"预测需求调整预览（{fac}/{cat} {eff_pct:+.1f}% · {delta_qty:+,.0f} 箱）"
+        return impact, diff, opts, risk, title, "需求计划员"
+
+    if kind == "event_upsert":
+        fac = str(payload.get("factory") or "all")
+        uplift_ovr = payload.get("uplift_override_pct")
+        try:
+            ver = forecasting._resolve_version(conn, None)
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n, COUNT(DISTINCT sku_id) AS skus, COALESCE(SUM(delta_qty), 0) AS dq
+                FROM weather_demand_adjustments
+                WHERE version = ? AND (? = 'all' OR factory_code = ?)
+                """,
+                (ver, fac, fac),
+            ).fetchone()
+            affected_skus = int(row["skus"] or 0) if row else 0
+            dq = round(float(row["dq"] or 0.0), 1) if row else 0.0
+        except Exception:
+            affected_skus, dq = 0, 0.0
+        if uplift_ovr is not None:
+            dq = round(dq + float(uplift_ovr) * 120.0, 1)
+        is_high = abs(dq) > 3000.0
+        risk = "high" if is_high else "low"
+        impact = {
+            "demand": f"天气/事件修正约 {dq:+,.0f} 箱（覆盖 {affected_skus} 款 SKU）",
+            "service": "待合并后联动重新评估齐套",
+            "inventory": f"备库需求联动约 {round(dq * 0.15, 0):+,.0f} 箱",
+            "waste": "短保冰品/饮品需核对效期",
+            "cost": "暂不直接改写排产成本",
+            "schedule": "合并后触发 APS 负荷重核",
+        }
+        diff = {
+            "factory": fac,
+            "affected_skus": affected_skus,
+            "delta_qty": dq,
+            "uplift_override_pct": float(uplift_ovr or 0.0),
+        }
+        title = f"天气/事件信号刷新预览（工厂={fac}）"
+        opts = [
+            {"key": "merge", "label": "确认应用天气/事件修正并重算下游（推荐）"},
+            {"key": "reject", "label": "暂不应用，保持线上预测不变"},
+        ]
+        return impact, diff, opts, risk, title, "需求计划员"
+
+    title = str(payload.get("title") or f"计划变更分支（{kind}）")
+    impact = {
+        "demand": "按分支参数重算",
+        "service": "合并前正式库零改动",
+        "inventory": "合并前正式库零改动",
+        "waste": "待精算确认",
+        "cost": "待精算确认",
+        "schedule": "合并后发布新版本",
+    }
+    diff = {"kind": kind}
+    opts = [
+        {"key": "merge", "label": "确认合并进主分支（推荐）"},
+        {"key": "reject", "label": "驳回并保持线上不变"},
+    ]
+    return impact, diff, opts, "low", title, default_owner
+
+
+def create_and_compute(
+    conn: sqlite3.Connection,
+    kind: str,
+    payload: dict[str, Any],
+    *,
+    parent_branch_id: str = "main",
+    source: str = "planner",
+    owner_role: str | None = None,
+    actor: str = "计划主管",
+    precision: str = "fast",
+    title: str | None = None,
+    trigger_reason: str = "",
+) -> dict[str, Any]:
+    """在独立计划分支内执行增量快算(fast)或全量校验(full)，产出 6 项影响账单，零污染 main。"""
+    t0 = time.perf_counter()
+    norm_precision = "full" if str(precision).lower() == "full" else "fast"
+    impact, diff, opts, risk, default_title, default_owner = _compute_fast_branch_preview(
+        conn, kind=kind, payload=dict(payload or {}),
+    )
+    if norm_precision == "full" and kind in ("safety_stock_change", "event_upsert"):
+        rev = build_reverse_capacity_options(conn, factory=str(payload.get("factory") or "all"))
+        diff["full_net_gap_after_prebuild"] = rev["net_gap_after_prebuild"]
+        if rev["triggered"]:
+            opts = rev["options"]
+            risk = "high"
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    diff["precision"] = norm_precision
+    diff["elapsed_ms"] = elapsed_ms
+
+    return create_branch(
+        conn,
+        kind=kind,
+        title=title or default_title,
+        source=source,
+        parent_branch_id=parent_branch_id or "main",
+        risk_level=risk,
+        owner_role=owner_role or default_owner,
+        trigger_reason=trigger_reason or f"{source} 触发 {kind}（{norm_precision} 模式试算耗时 {elapsed_ms}ms）",
+        payload=dict(payload or {}),
+        options=opts,
+        impact=impact,
+        diff_summary=diff,
+        status="awaiting_confirm",
+        actor=actor,
+    )
+
+
+def fork_branch(
+    conn: sqlite3.Connection,
+    branch_id: str,
+    patch_payload: dict[str, Any],
+    *,
+    actor: str = "计划主管",
+    precision: str = "fast",
+) -> dict[str, Any]:
+    """人工在待审分支微调参数 → 原分支标 forked，自动切出子分支并重算下游形成新一本账。"""
+    ensure_v15_stage1_schema(conn)
+    parent = get_branch(conn, branch_id)
+    if not parent:
+        raise ValueError(f"未找到计划分支：{branch_id}")
+    if parent["status"] not in ("awaiting_confirm", "forked"):
+        raise ValueError(f"分支 {branch_id} 状态为「{parent['status']}」，不支持 Fork 修订")
+
+    merged_payload = dict(parent.get("payload") or {})
+    merged_payload.update(dict(patch_payload or {}))
+    conn.execute("UPDATE plan_branches SET status = 'forked' WHERE branch_id = ?", (branch_id,))
+
+    child = create_and_compute(
+        conn,
+        kind=str(parent["kind"]),
+        payload=merged_payload,
+        parent_branch_id=branch_id,
+        source=str(parent["source"]),
+        owner_role=str(parent["owner_role"]),
+        actor=actor,
+        precision=precision,
+        title=f"{str(parent['title']).replace('（修订）', '')}（修订）",
+        trigger_reason=f"基于 {branch_id} 人工微调参数并自动重算下游",
+    )
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="计划分支 Fork 重算",
+        target_obj=child["branch_id"],
+        before_val=f"parent={branch_id}",
+        after_val=f"status=awaiting_confirm, elapsed={child['diff_summary'].get('elapsed_ms', 0)}ms",
+        approval_status="待确认",
+        notes=child["title"],
+    )
+    return {"parent_branch_id": branch_id, "branch": child}
+
+
 def merge_branch(
+    conn: sqlite3.Connection,
+    branch_id: str,
+    *,
+    expected_base_version_id: str | None = None,
+    chosen_option: str = "",
+    actor: str = "计划主管",
+    auto: bool = False,
+) -> dict[str, Any]:
+    with _MERGE_LOCK:
+        return _merge_branch_locked(
+            conn,
+            branch_id,
+            expected_base_version_id=expected_base_version_id,
+            chosen_option=chosen_option,
+            actor=actor,
+            auto=auto,
+        )
+
+
+def _merge_branch_locked(
     conn: sqlite3.Connection,
     branch_id: str,
     *,
@@ -478,7 +1015,16 @@ def merge_branch(
 
     kind = str(br["kind"] or "")
     payload = br.get("payload") or {}
-    snap_domain = "aps" if kind in ("peak_stress_preview", "aps_change") else "demand"
+    if kind in ("peak_stress_preview", "aps_change"):
+        snap_domain = "aps"
+        ver_domain = "aps"
+    elif kind == "safety_stock_change":
+        snap_domain = "sop_inventory"
+        ver_domain = "mps"
+    else:
+        snap_domain = "demand"
+        ver_domain = "demand"
+
     snap_id = ""
     try:
         snap_id = snapshots.create_snapshot(
@@ -499,6 +1045,86 @@ def merge_branch(
 
         toggle_peak_stress_mode(conn, enable=True, actor=actor)
         apply_notes.append("已切换至旺季满载压测模式 (85%–95%)")
+    elif kind == "safety_stock_change":
+        from backend.app.services import sop
+
+        if payload.get("bulk"):
+            sop.bulk_update_safety_stock(
+                conn,
+                scope_type=str(payload.get("scope_type") or "sku"),
+                scope_value=str(payload.get("scope_value") or ""),
+                target_days=payload.get("target_days"),
+                safety_stock_qty=payload.get("safety_stock_qty"),
+                delta_pct=payload.get("delta_pct"),
+                effective_from=str(payload.get("effective_from") or ""),
+                effective_to=str(payload.get("effective_to") or ""),
+                reason=str(payload.get("reason") or br["title"]),
+                factory=str(payload.get("factory") or "all"),
+                actor=actor,
+            )
+            apply_notes.append("已批量更新安全库存红线")
+        elif payload.get("sku_id") and payload.get("warehouse_code"):
+            res_ss = sop.update_warehouse_safety_stock(
+                conn,
+                sku_id=str(payload.get("sku_id") or ""),
+                warehouse_code=str(payload.get("warehouse_code") or ""),
+                safety_stock_qty=payload.get("safety_stock_qty"),
+                target_days=payload.get("target_days"),
+                reason=str(payload.get("reason") or br["title"]),
+                factory=str(payload.get("factory") or "all"),
+                actor=actor,
+                effective_from=str(payload.get("effective_from") or ""),
+                effective_to=str(payload.get("effective_to") or ""),
+                auto_generate_wo=bool(payload.get("auto_generate_wo", False)),
+            )
+            apply_notes.append(
+                f"{payload.get('sku_id')}@{payload.get('warehouse_code')} 安全库存 {res_ss.get('old_safety_stock')} → {res_ss.get('new_safety_stock')}"
+            )
+        else:
+            apply_notes.append("无具体 SKU 明细的安全库存变更分支已归档生效")
+    elif kind == "forecast_adjust":
+        from backend.app.services import consensus, forecasting
+
+        ver = forecasting._resolve_version(conn, None)
+        if payload.get("sku_id") and payload.get("week_start") and payload.get("consensus_qty") is not None:
+            consensus.upsert_consensus(
+                conn,
+                version=ver,
+                week_start=str(payload["week_start"]),
+                consensus_qty=float(payload["consensus_qty"]),
+                actor=actor,
+                sku_id=str(payload["sku_id"]),
+                note=str(payload.get("reason") or br["title"]),
+                confirm_freeze=True,
+                confirm_threshold=True,
+            )
+            apply_notes.append(f"已更新单品共识预测 {payload['sku_id']}@{payload['week_start']}")
+        else:
+            delta_pct = float(payload.get("delta_pct") or 0.0)
+            factor = max(0.1, 1.0 + delta_pct / 100.0)
+            fac = str(payload.get("factory") or "all")
+            cat = str(payload.get("category") or "all")
+            conn.execute(
+                """
+                UPDATE forecast_baseline
+                SET baseline_qty = ROUND(baseline_qty * ?, 1)
+                WHERE version = ?
+                  AND sku_id IN (
+                    SELECT sku_id FROM skus
+                    WHERE (? = 'all' OR factory_code = ?) AND (? = 'all' OR category = ?)
+                  )
+                """,
+                (factor, ver, fac, fac, cat, cat),
+            )
+            apply_notes.append(f"已按 {delta_pct:+.1f}% 缩放预测基线（{ver} / {fac} / {cat}）")
+    elif kind == "event_upsert":
+        if str(payload.get("source_type") or "") == "weather":
+            from backend.app.services import weather
+
+            weather.get_business_context(conn, factory=str(payload.get("factory") or "all"), force=True)
+            apply_notes.append("已刷新并应用天气需求修正")
+        else:
+            apply_notes.append("已记录事件变更")
     elif kind == "auto_full_plan":
         from backend.app.services import (
             aps_orchestrator,
@@ -540,6 +1166,16 @@ def merge_branch(
                 apply_notes.append(f"APS 排产草案 {aps_id} 已落库")
             except Exception as exc:
                 apply_notes.append(f"APS 草案跳过：{exc}")
+
+    # 原子发布新激活 plan_versions 记录，确保并发同基线 Merge 第 2 笔必然触发 409 Conflict
+    merged_version_id = _publish_branch_version(
+        conn,
+        domain=ver_domain,
+        branch_id=branch_id,
+        title=br["title"],
+        actor=actor,
+        impact=br.get("impact") or {},
+    )
 
     new_status = "auto_merged" if auto else "merged"
     options = br.get("options") or []
@@ -664,6 +1300,16 @@ def revert_branch(
             detail = f"快照回滚跳过：{exc}"
 
     conn.execute("UPDATE plan_branches SET status = 'reverted' WHERE branch_id = ?", (branch_id,))
+    # 同步回退 plan_versions 激活指针
+    merged_vid = str(br.get("merged_version_id") or "")
+    base_vid = str(br.get("base_version_id") or "")
+    if merged_vid:
+        try:
+            conn.execute("UPDATE plan_versions SET is_active = 0 WHERE version_id = ?", (merged_vid,))
+            if base_vid:
+                conn.execute("UPDATE plan_versions SET is_active = 1 WHERE version_id = ?", (base_vid,))
+        except Exception:
+            pass
     bump_write_version(conn)
     _record_outcome(
         conn,

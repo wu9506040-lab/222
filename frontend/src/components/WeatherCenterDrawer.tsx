@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { apiGet, apiPost, fmtNum } from '../api/client';
 import { useAppContext } from '../store/AppContext';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from './PlanBranchDiffModal';
 import { SlideDrawer } from './SlideDrawer';
 
 interface WeatherLocation {
@@ -217,6 +218,7 @@ export default function WeatherCenterDrawer({
   const [ctxLoading, setCtxLoading] = useState(false);
   const [ctxError, setCtxError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [weatherBranch, setWeatherBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [importing, setImporting] = useState(false);
 
   const loadCurrent = useCallback(
@@ -311,18 +313,23 @@ export default function WeatherCenterDrawer({
   }, [open, factory, factoryCity]);
 
   const handleRefreshWeather = async () => {
-    if (!window.confirm('确认刷新实时天气并将天气修正写入未来周预测？（将记录审计日志，未确认前仅只读预览）')) {
-      return;
-    }
     setRefreshing(true);
     try {
-      await apiPost('/weather/refresh', { factory });
-      pushToast('ok', '已刷新天气数据并重新核验预测/排产天气修正');
-      await Promise.all([
-        loadCurrent(locationInput || factoryCity, true),
-        loadContext(true),
-        runQuery(queryLocation || locationInput || factoryCity, startDate, endDate, true),
-      ]);
+      const res = await apiPost<{ via_branch?: boolean; branch?: PlanBranchDiffRecord }>('/weather/refresh', {
+        factory,
+        via_branch: true,
+      });
+      if (res.branch) {
+        setWeatherBranch(res.branch);
+        pushToast('ok', `已生成天气刷新预览分支 ${res.branch.branch_id}（主分支未改动，请查看对比后确认合并）`);
+      } else {
+        pushToast('ok', '已刷新天气数据并重新核验预测/排产天气修正');
+        await Promise.all([
+          loadCurrent(locationInput || factoryCity, true),
+          loadContext(true),
+          runQuery(queryLocation || locationInput || factoryCity, startDate, endDate, true),
+        ]);
+      }
     } catch (err) {
       pushToast('warn', `实时刷新未完成，已保留本地缓存并继续降级：${err instanceof Error ? err.message : '外部源暂不可用'}`);
       await loadCurrent(locationInput || factoryCity);
@@ -775,6 +782,19 @@ export default function WeatherCenterDrawer({
           )}
         </section>
       </div>
+      <PlanBranchDiffModal
+        open={Boolean(weatherBranch)}
+        branch={weatherBranch}
+        onClose={() => setWeatherBranch(null)}
+        onBranchChange={(next) => setWeatherBranch(next)}
+        onMerged={() => {
+          void Promise.all([
+            loadCurrent(locationInput || factoryCity, true),
+            loadContext(true),
+            runQuery(queryLocation || locationInput || factoryCity, startDate, endDate, true),
+          ]);
+        }}
+      />
     </SlideDrawer>
   );
 }

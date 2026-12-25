@@ -51,6 +51,7 @@ class SafetyStockUpdateReq(BaseModel):
     effective_from: str = ""
     effective_to: str = ""
     auto_generate_wo: bool = False
+    via_branch: bool = False
 
 
 class SafetyStockBulkReq(BaseModel):
@@ -64,6 +65,7 @@ class SafetyStockBulkReq(BaseModel):
     reason: str = ""
     factory: str = "all"
     actor: str = "库存计划员"
+    via_branch: bool = False
 
 
 class DrpApproveReq(BaseModel):
@@ -164,6 +166,35 @@ def sop_update_safety_stock(
 ) -> Any:
     try:
         with db_session() as conn:
+            if body.via_branch:
+                from backend.app.services import plan_branch
+
+                br = plan_branch.create_and_compute(
+                    conn,
+                    kind="safety_stock_change",
+                    payload={
+                        "sku_id": body.sku_id,
+                        "warehouse_code": body.warehouse_code,
+                        "safety_stock_qty": body.safety_stock_qty,
+                        "target_days": body.target_days,
+                        "reason": body.reason,
+                        "factory": body.factory,
+                        "effective_from": body.effective_from,
+                        "effective_to": body.effective_to,
+                        "auto_generate_wo": body.auto_generate_wo,
+                    },
+                    source="planner",
+                    actor=body.actor,
+                    precision="fast",
+                )
+                return ok({
+                    "via_branch": True,
+                    "main_untouched": True,
+                    "branch_id": br["branch_id"],
+                    "branch": br,
+                    "impact": br["impact"],
+                    "diff_summary": br["diff_summary"],
+                })
             return ok(
                 sop.update_warehouse_safety_stock(
                     conn,
@@ -190,6 +221,36 @@ def sop_bulk_update_safety_stock(
 ) -> Any:
     try:
         with db_session() as conn:
+            if body.via_branch:
+                from backend.app.services import plan_branch
+
+                br = plan_branch.create_and_compute(
+                    conn,
+                    kind="safety_stock_change",
+                    payload={
+                        "bulk": True,
+                        "scope_type": body.scope_type,
+                        "scope_value": body.scope_value,
+                        "target_days": body.target_days,
+                        "safety_stock_qty": body.safety_stock_qty,
+                        "delta_pct": body.delta_pct,
+                        "effective_from": body.effective_from,
+                        "effective_to": body.effective_to,
+                        "reason": body.reason,
+                        "factory": body.factory,
+                    },
+                    source="planner",
+                    actor=body.actor,
+                    precision="fast",
+                )
+                return ok({
+                    "via_branch": True,
+                    "main_untouched": True,
+                    "branch_id": br["branch_id"],
+                    "branch": br,
+                    "impact": br["impact"],
+                    "diff_summary": br["diff_summary"],
+                })
             return ok(
                 sop.bulk_update_safety_stock(
                     conn,

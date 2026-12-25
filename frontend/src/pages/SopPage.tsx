@@ -9,6 +9,7 @@ import { apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { computeDualLayerAxisLayout, formatCalendarTickLabel, shouldShowBrush, validateDateRange } from '../utils/timeSeries';
 import { TermTip } from '../components/TermTip';
 import InventoryWorkbench from '../components/InventoryWorkbench';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from '../components/PlanBranchDiffModal';
 import { useAppContext, useUnitConfig } from '../store/AppContext';
 import { downloadCsv } from '../utils/csv';
 import type {
@@ -83,6 +84,7 @@ export default function SopPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedAlertId, setSelectedAlertId] = useState<string>('');
   const [editingSsKey, setEditingSsKey] = useState<string>('');
+  const [ssBranch, setSsBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [editingSsVal, setEditingSsVal] = useState<string>('');
   const [savingSs, setSavingSs] = useState<boolean>(false);
   const [overridingMid, setOverridingMid] = useState<string>('');
@@ -255,18 +257,31 @@ export default function SopPage() {
     }
     setSavingSs(true);
     try {
-      const res = await apiPut<{ old_safety_stock: number; new_safety_stock: number; health: InventoryHealthResponse }>('/sop/safety-stock', {
+      const res = await apiPut<{
+        via_branch?: boolean;
+        branch?: PlanBranchDiffRecord;
+        old_safety_stock?: number;
+        new_safety_stock?: number;
+        health?: InventoryHealthResponse;
+      }>('/sop/safety-stock', {
         sku_id: skuId,
         warehouse_code: warehouseCode,
         safety_stock_qty: qty,
         factory,
         actor: currentUser.display_name,
         reason: '库存健康页人工调整安全库存红线',
+        via_branch: true,
       });
+      if (res.branch) {
+        setSsBranch(res.branch);
+        setEditingSsKey('');
+        pushToast('ok', `已生成安全库存调整分支 ${res.branch.branch_id}（主分支未改动，请查看影响账单后合并）`);
+        return;
+      }
       if (res.health) setHealth(res.health);
       setEditingSsKey('');
       refreshAll();
-      pushToast('ok', `已将 ${skuId}@${warehouseCode} 安全库存从 ${fmtNum(res.old_safety_stock, 0)} 调整为 ${fmtNum(res.new_safety_stock, 0)} ${_uom}（支持撤销）`);
+      pushToast('ok', `已将 ${skuId}@${warehouseCode} 安全库存从 ${fmtNum(res.old_safety_stock ?? 0, 0)} 调整为 ${fmtNum(res.new_safety_stock ?? qty, 0)} ${_uom}（支持撤销）`);
     } catch (e: unknown) {
       pushToast('err', `安全库存保存失败：${e instanceof Error ? e.message : '未知错误'}`);
     } finally {
@@ -1672,6 +1687,15 @@ export default function SopPage() {
           </div>
         </div>
       )}
+      <PlanBranchDiffModal
+        open={Boolean(ssBranch)}
+        branch={ssBranch}
+        onClose={() => setSsBranch(null)}
+        onBranchChange={(next) => setSsBranch(next)}
+        onMerged={() => {
+          refreshAll();
+        }}
+      />
     </div>
   );
 }

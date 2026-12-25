@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiPost, apiPut } from '../api/client';
+import PlanBranchDiffModal, { type PlanBranchDiffRecord } from './PlanBranchDiffModal';
 import { SlideDrawer } from './SlideDrawer';
 import { useAppContext } from '../store/AppContext';
 
@@ -137,6 +138,7 @@ export default function AutonomyBranchPanel() {
   const [busyId, setBusyId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [diffBranch, setDiffBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadData = useCallback(async () => {
@@ -392,6 +394,14 @@ export default function AutonomyBranchPanel() {
                       {br.auto_merge_paused ? '恢复倒计时' : '暂停自动合并'}
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    disabled={busyId === br.branch_id}
+                    onClick={() => setDiffBranch(br as PlanBranchDiffRecord)}
+                  >
+                    白盒对比 / 微调
+                  </button>
                   <button
                     type="button"
                     className="btn btn-xs"
@@ -682,6 +692,22 @@ export default function AutonomyBranchPanel() {
           </div>
         )}
       </SlideDrawer>
+
+      <PlanBranchDiffModal
+        open={Boolean(diffBranch)}
+        branch={diffBranch}
+        onClose={() => setDiffBranch(null)}
+        onBranchChange={(next) => {
+          setDiffBranch(next);
+          void loadData();
+        }}
+        onMerged={() => {
+          void loadData();
+        }}
+        onRejected={() => {
+          void loadData();
+        }}
+      />
     </section>
   );
 }

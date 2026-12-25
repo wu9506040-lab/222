@@ -104,6 +104,12 @@ DEFAULT_POLICY: dict[str, Any] = {
     "extra_shift_hours_per_day": 4.0,
     "extra_shift_weekly_cost": 8500.0,
     "changeover_downtime_cost_per_hour": 380.0,
+    # --- v15.1 Stage 2 / WP-02: Plan Branch 触发防抖、反向产能门槛与治理参数 ---
+    "branch_forecast_deadband_pct": 1.0,
+    "branch_ss_deadband_cases": 20.0,
+    "reverse_gap_min_trigger_cases": 50.0,
+    "branch_archive_days": 90,
+    "reverse_cap_options_order": "overtime,subcontract,transfer,delay",
 }
 
 # 全站唯一行业默认预设：仅作为「一键帮填默认规则值」的快捷助手，所有字段仍写入同一份 planning_policies 单一权威存储

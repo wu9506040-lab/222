@@ -189,11 +189,11 @@ def test_wp06_source_cleanup_and_frontend_guards() -> None:
         for pat in banned_patterns:
             assert not re.search(pat, text), f"Banned pattern {pat!r} found in {path.name}"
 
-    # Verify CockpitPage handles 8/12/24/52 windows without undefined
+    # Verify CockpitPage handles 8/12/24/52 windows without undefined (v14.6: month-facing labels)
     cockpit_tsx = (REPO_ROOT / "frontend" / "src" / "pages" / "CockpitPage.tsx").read_text(encoding="utf-8")
-    assert "8: '未来 8 周'" in cockpit_tsx
-    assert "24: '未来 24 周'" in cockpit_tsx
-    assert "52: '未来 52 周'" in cockpit_tsx
+    assert "8: '未来 2 个月'" in cockpit_tsx
+    assert "24: '未来 6 个月'" in cockpit_tsx
+    assert "52: '未来 12 个月'" in cockpit_tsx
 
     # Verify DecisionCenterPage dedup regex & no hardcoded 6800 / || 68
     dec_tsx = (REPO_ROOT / "frontend" / "src" / "pages" / "DecisionCenterPage.tsx").read_text(encoding="utf-8")

@@ -50,6 +50,30 @@ class AutonomyRuleReq(BaseModel):
     actor: str = "管理员"
 
 
+class BranchComputeReq(BaseModel):
+    kind: str
+    payload: dict[str, Any] = {}
+    parent_branch_id: str = "main"
+    source: str = "planner"
+    owner_role: str | None = None
+    precision: str = "fast"
+    title: str | None = None
+    trigger_reason: str = ""
+    actor: str = "计划主管"
+
+
+class BranchForkReq(BaseModel):
+    patch_payload: dict[str, Any] = {}
+    precision: str = "fast"
+    actor: str = "计划主管"
+
+
+class WeatherRefreshReq(BaseModel):
+    factory: str = "all"
+    via_branch: bool = True
+    actor: str = "计划主管"
+
+
 class BranchMergeReq(BaseModel):
     expected_base_version_id: str | None = None
     chosen_option: str = ""
@@ -171,14 +195,42 @@ def weather_business_context(factory: str = "all", force: bool = False) -> Any:
 
 @router.post("/weather/refresh")
 def weather_refresh(
+    body: WeatherRefreshReq | None = None,
     factory: str = "all",
+    via_branch: bool = True,
     _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
 ) -> Any:
+    eff_fac = (body.factory if body else factory) or "all"
+    eff_via_branch = body.via_branch if body is not None else via_branch
+    eff_actor = (body.actor if body else None) or str(_user.get("display_name") or "计划主管")
     try:
         with db_session() as conn:
-            ctx = weather.get_business_context(conn, factory=factory, force=True)
-            cur = weather.current_weather(conn, factory=factory, force=True)
-            return ok({"business_context": ctx, "current": cur})
+            if eff_via_branch:
+                from backend.app.services import plan_branch
+
+                ctx = weather.get_business_context(conn, factory=eff_fac, force=False)
+                cur = weather.current_weather(conn, factory=eff_fac, force=False)
+                br = plan_branch.create_and_compute(
+                    conn,
+                    kind="event_upsert",
+                    payload={"source_type": "weather", "factory": eff_fac},
+                    source="weather",
+                    actor=eff_actor,
+                    precision="fast",
+                    trigger_reason="刷新实时天气信号并预览对未来周需求/安全库存影响（主分支未改动）",
+                )
+                return ok({
+                    "via_branch": True,
+                    "main_untouched": True,
+                    "branch_id": br["branch_id"],
+                    "branch": br,
+                    "impact": br["impact"],
+                    "business_context": ctx,
+                    "current": cur,
+                })
+            ctx = weather.get_business_context(conn, factory=eff_fac, force=True)
+            cur = weather.current_weather(conn, factory=eff_fac, force=True)
+            return ok({"via_branch": False, "business_context": ctx, "current": cur})
     except ValueError as exc:
         return err("WEATHER_REFRESH_ERROR", str(exc), 422)
 
@@ -381,6 +433,66 @@ def plan_branches_badge_api(owner_role: str = Query(default="all")) -> dict[str,
 
     with db_session() as conn:
         return ok(plan_branch.get_pending_badge_count(conn, owner_role=owner_role))
+
+
+@router.get("/plan-branches/reverse-capacity-options")
+def reverse_capacity_options_api(
+    factory: str = Query(default="all"),
+    demand_scale_pct: float = Query(default=0.0, ge=-80.0, le=200.0),
+) -> dict[str, Any]:
+    from backend.app.services import plan_branch
+
+    with db_session() as conn:
+        return ok(plan_branch.build_reverse_capacity_options(conn, factory=factory, demand_scale_pct=demand_scale_pct))
+
+
+@router.post("/plan-branches/compute")
+def compute_plan_branch_api(
+    body: BranchComputeReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            br = plan_branch.create_and_compute(
+                conn,
+                kind=body.kind,
+                payload=body.payload,
+                parent_branch_id=body.parent_branch_id,
+                source=body.source,
+                owner_role=body.owner_role,
+                actor=body.actor,
+                precision=body.precision,
+                title=body.title,
+                trigger_reason=body.trigger_reason,
+            )
+            return ok(br)
+    except ValueError as exc:
+        return err("BRANCH_COMPUTE_ERROR", str(exc), 422)
+
+
+@router.post("/plan-branches/{branch_id}/fork")
+def fork_plan_branch_api(
+    branch_id: str,
+    body: BranchForkReq,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+) -> Any:
+    from backend.app.services import plan_branch
+
+    try:
+        with db_session() as conn:
+            return ok(
+                plan_branch.fork_branch(
+                    conn,
+                    branch_id,
+                    body.patch_payload,
+                    actor=body.actor,
+                    precision=body.precision,
+                )
+            )
+    except ValueError as exc:
+        return err("BRANCH_FORK_ERROR", str(exc), 422)
 
 
 @router.get("/plan-branches/{branch_id}")
