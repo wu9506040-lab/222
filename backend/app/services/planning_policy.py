@@ -110,6 +110,20 @@ DEFAULT_POLICY: dict[str, Any] = {
     "reverse_gap_min_trigger_cases": 50.0,
     "branch_archive_days": 90,
     "reverse_cap_options_order": "overtime,subcontract,transfer,delay",
+    # --- v15.1 Stage 3 / WP-04 & WP-05: 模型安全库存与运行时保质期/FEFO 策略 ---
+    "ss_sl_a_pct": 95.0,
+    "ss_sl_b_pct": 90.0,
+    "ss_sl_c_pct": 85.0,
+    "ss_shelf_buffer_days": 2,
+    "ss_error_lookback_weeks": 12,
+    "ss_manual_default_ttl_days": 30,
+    "ss_recompute_deadband_pct": 5.0,
+    "in_transit_buffer_days_ambient": 1,
+    "in_transit_buffer_days_cold": 2,
+    "in_transit_buffer_days_qms": 2,
+    "near_expiry_warn_days": 30,
+    "near_expiry_critical_days": 15,
+    "aps_shelf_life_soft_penalty": 5000,
 }
 
 # 全站唯一行业默认预设：仅作为「一键帮填默认规则值」的快捷助手，所有字段仍写入同一份 planning_policies 单一权威存储

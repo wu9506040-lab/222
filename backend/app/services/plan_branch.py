@@ -1018,7 +1018,7 @@ def _merge_branch_locked(
     if kind in ("peak_stress_preview", "aps_change"):
         snap_domain = "aps"
         ver_domain = "aps"
-    elif kind == "safety_stock_change":
+    elif kind in ("safety_stock_change", "safety_stock_model_recompute"):
         snap_domain = "sop_inventory"
         ver_domain = "mps"
     else:
@@ -1082,6 +1082,19 @@ def _merge_branch_locked(
             )
         else:
             apply_notes.append("无具体 SKU 明细的安全库存变更分支已归档生效")
+    elif kind == "safety_stock_model_recompute":
+        from backend.app.services import safety_stock_engine
+
+        res_m = safety_stock_engine.recompute_all(
+            conn,
+            factory=str(payload.get("factory") or "all"),
+            horizon_weeks=int(payload.get("horizon_weeks") or 8),
+            via_branch=False,
+            as_of=str(payload.get("as_of") or "") or None,
+            actor=actor,
+        )
+        s = res_m.get("summary") or {}
+        apply_notes.append(f"模型重算安全库存 {s.get('model_rows_computed', 0)} 条，总变动 {s.get('delta_ss_qty', 0):+,.0f} 箱")
     elif kind == "forecast_adjust":
         from backend.app.services import consensus, forecasting
 

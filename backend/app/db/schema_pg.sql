@@ -1583,11 +1583,44 @@ CREATE TABLE IF NOT EXISTS safety_stock_schedules (
     safety_stock_qty REAL NOT NULL,
     effective_from   TEXT NOT NULL,
     effective_to     TEXT NOT NULL,
+    source           TEXT NOT NULL DEFAULT 'model',
+    calc_json        TEXT NOT NULL DEFAULT '{}',
+    expires_at       TEXT NOT NULL DEFAULT '',
     reason           TEXT NOT NULL DEFAULT '',
     actor            TEXT NOT NULL DEFAULT '',
     created_at       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_ss_sched_sku_wh ON safety_stock_schedules(sku_id, warehouse_code);
+
+CREATE TABLE IF NOT EXISTS event_calendar (
+    event_id        TEXT PRIMARY KEY,
+    event_name      TEXT NOT NULL,
+    event_type      TEXT NOT NULL DEFAULT 'holiday',
+    start_date      TEXT NOT NULL,
+    end_date        TEXT NOT NULL,
+    uplift_pct      REAL NOT NULL DEFAULT 25.0,
+    dip_pct         REAL NOT NULL DEFAULT 0.0,
+    lead_weeks      INTEGER NOT NULL DEFAULT 4,
+    tail_weeks      INTEGER NOT NULL DEFAULT 2,
+    categories_json TEXT NOT NULL DEFAULT '["all"]',
+    is_enabled      INTEGER NOT NULL DEFAULT 1,
+    notes           TEXT NOT NULL DEFAULT '',
+    updated_at      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS material_lots (
+    lot_id         TEXT PRIMARY KEY,
+    material_id    TEXT NOT NULL,
+    batch_no       TEXT NOT NULL,
+    warehouse_code TEXT NOT NULL DEFAULT 'DG-RM',
+    mfg_date       TEXT NOT NULL,
+    expire_date    TEXT NOT NULL,
+    qty            REAL NOT NULL DEFAULT 0.0,
+    qc_status      TEXT NOT NULL DEFAULT 'released',
+    storage_type   TEXT NOT NULL DEFAULT 'ambient',
+    updated_at     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_material_lots_mat_exp ON material_lots(material_id, expire_date ASC);
 
 CREATE TABLE IF NOT EXISTS material_alternates (
     material_id       TEXT PRIMARY KEY,

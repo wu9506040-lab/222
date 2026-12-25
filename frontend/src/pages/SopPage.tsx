@@ -1406,6 +1406,29 @@ export default function SopPage() {
                     <button
                       type="button"
                       className="btn btn-sm"
+                      data-testid="v15-model-ss-recompute-btn"
+                      onClick={async () => {
+                        try {
+                          const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/safety-stock/recompute', {
+                            factory,
+                            horizon_weeks: 8,
+                            via_branch: true,
+                            actor: currentUser.display_name,
+                          });
+                          if (res.branch) {
+                            setSsBranch(res.branch);
+                            pushToast('ok', `已生成模型安全库存重算分支 ${res.branch.branch_id}（主分支未改动）`);
+                          }
+                        } catch (err) {
+                          pushToast('err', err instanceof Error ? err.message : '模型重算安全线失败');
+                        }
+                      }}
+                    >
+                      模型重算安全线
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
                       data-testid="v142-batch-auto-schedule-btn"
                       disabled={autoSchedBusy}
                       style={{ background: '#fffbeb', borderColor: '#f59e0b', color: '#92400e', fontWeight: 600 }}

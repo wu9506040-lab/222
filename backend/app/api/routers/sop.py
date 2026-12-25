@@ -270,6 +270,38 @@ def sop_bulk_update_safety_stock(
         return err("SAFETY_STOCK_BULK_ERROR", str(exc), 400)
 
 
+@router.get("/safety-stock/model")
+def get_safety_stock_model_api(
+    factory: str = Query(default="all"),
+    limit: int = Query(default=120, ge=10, le=500),
+) -> dict[str, Any]:
+    from backend.app.services import safety_stock_engine
+
+    with db_session() as conn:
+        return ok(safety_stock_engine.get_model_overview(conn, factory=factory, limit=limit))
+
+
+@router.post("/safety-stock/recompute")
+def recompute_safety_stock_model_api(
+    body: dict[str, Any] | None = None,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE)),
+) -> dict[str, Any]:
+    from backend.app.services import safety_stock_engine
+
+    p = body or {}
+    with db_session() as conn:
+        return ok(
+            safety_stock_engine.recompute_all(
+                conn,
+                factory=str(p.get("factory") or "all"),
+                horizon_weeks=int(p.get("horizon_weeks") or 8),
+                via_branch=bool(p.get("via_branch", False)),
+                as_of=str(p.get("as_of") or "") or None,
+                actor=str(p.get("actor") or _user.get("display_name") or "安全库存引擎"),
+            )
+        )
+
+
 @router.get("/sop/drp/plan")
 def sop_drp_plan(factory: str = Query(default="all")) -> dict[str, Any]:
     with db_session() as conn:

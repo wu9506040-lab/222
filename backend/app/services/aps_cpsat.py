@@ -607,6 +607,7 @@ def optimize_line_order_cpsat(
     tou_weight: float = 0.04,
     tou_tariff: dict[str, float] | None = None,
     day_start_hour: float = 8.0,
+    shelf_life_weight: int = 5000,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """使用 Google OR-Tools CP-SAT 对单产线非冻结工单执行数学规划寻优：
     - AddCircuit 相邻序列换线变量（精准计算真实相邻换线/CIP）；
@@ -824,12 +825,24 @@ def optimize_line_order_cpsat(
     w_makespan = 1 if tou_cost_vars else max(1, w_setup // 5)
     total_setup_expr = sum(setup_terms) if setup_terms else 0
     total_tou_expr = sum(tou_cost_vars) if tou_cost_vars else 0
+    shelf_slack_vars: list[Any] = []
+    shelf_deadlines: dict[int, int] = {}
+    for i, job in enumerate(jobs):
+        dl_raw = job.get("shelf_life_deadline_tenths")
+        if dl_raw is not None:
+            dl_v = max(0, int(dl_raw))
+            shelf_deadlines[i] = dl_v
+            sl_v = model.NewIntVar(0, horizon, f"shelf_sl_{i}")
+            model.Add(sl_v >= ends[i] - dl_v)
+            shelf_slack_vars.append(sl_v)
+    total_shelf_expr = sum(shelf_slack_vars) if shelf_slack_vars else 0
     model.Minimize(
         w_due * 10 * sum(tardiness_vars)
         + w_setup * 10 * total_setup_expr
         + w_makespan * makespan
         + dev_penalty
         + w_tou * total_tou_expr
+        + max(0, int(shelf_life_weight)) * total_shelf_expr
     )
 
     solver = cp_model.CpSolver()
@@ -866,6 +879,8 @@ def optimize_line_order_cpsat(
             jcopy["cpsat_start_hour"] = cal_info["start_hour"]
             jcopy["cpsat_end_hour"] = cal_info["end_hour"]
             jcopy["cpsat_day_usage"] = cal_info["day_usage"]
+            if idx in shelf_deadlines:
+                jcopy["shelf_life_risk"] = bool(en_t > shelf_deadlines[idx])
             ordered_jobs.append(jcopy)
 
         return ordered_jobs, {
@@ -1393,11 +1408,21 @@ def optimize_cross_line_precedence_cpsat(
     w_setup = max(1, int(round(setup_weight * 100)))
     total_setup_expr = sum(setup_terms) if setup_terms else 0
     total_tou_expr = sum(tou_cost_vars) if tou_cost_vars else 0
+    x_shelf_vars: list[Any] = []
+    for i in range(len(flat_jobs)):
+        dl_raw = flat_jobs[i][2].get("shelf_life_deadline_tenths")
+        if dl_raw is not None:
+            dl_v = max(0, int(dl_raw))
+            sl_v = model.NewIntVar(0, horizon, f"xshelf_sl_{i}")
+            model.Add(sl_v >= ends[i] - dl_v)
+            x_shelf_vars.append(sl_v)
+    total_xshelf_expr = sum(x_shelf_vars) if x_shelf_vars else 0
     model.Minimize(
         w_due * 10 * sum(tardiness)
         + w_setup * 10 * total_setup_expr
         + max(1, w_setup // 5) * makespan
         + w_tou * total_tou_expr
+        + 5000 * total_xshelf_expr
     )
 
     # 为所有跨线工单提供按线 EDF 可行热启动提示，确保重负载下也能在 <50ms 内锁定 FEASIBLE 绝不误超时

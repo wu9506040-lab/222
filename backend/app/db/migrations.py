@@ -103,6 +103,10 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("ai_clarifications", "branch_id", "TEXT NOT NULL DEFAULT ''"),
     ("ai_clarifications", "impact_json", "TEXT NOT NULL DEFAULT '{}'"),
     ("ai_clarifications", "auto_option", "TEXT NOT NULL DEFAULT ''"),
+    # v15.1 Stage 3: WP-04 模型安全库存 & WP-05 原料批次 FEFO
+    ("safety_stock_schedules", "source", "TEXT NOT NULL DEFAULT 'model'"),
+    ("safety_stock_schedules", "calc_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("safety_stock_schedules", "expires_at", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 INDEX_STATEMENTS: list[str] = [
@@ -269,6 +273,7 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     _ensure_v3_phase3_schema(conn)
     _ensure_v32_ssot_and_kb_seeds(conn)
     ensure_v15_stage1_schema(conn)
+    ensure_v15_stage3_schema(conn)
     try:
         from backend.app.services import consensus, planning_policy
 
@@ -366,6 +371,59 @@ def ensure_v15_stage1_schema(conn: Any) -> None:
             conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}")
         except Exception as exc:
             _LOG.warning("ensure_v15_stage1_schema skip %s.%s: %s", tbl, col, exc)
+
+
+def ensure_v15_stage3_schema(conn: Any) -> None:
+    """v15.1 Stage 3 幂等建表与列补齐（event_calendar / material_lots / safety_stock_schedules 溯源列）。"""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS event_calendar (
+            event_id        TEXT PRIMARY KEY,
+            event_name      TEXT NOT NULL,
+            event_type      TEXT NOT NULL DEFAULT 'holiday',
+            start_date      TEXT NOT NULL,
+            end_date        TEXT NOT NULL,
+            uplift_pct      REAL NOT NULL DEFAULT 25.0,
+            dip_pct         REAL NOT NULL DEFAULT 0.0,
+            lead_weeks      INTEGER NOT NULL DEFAULT 4,
+            tail_weeks      INTEGER NOT NULL DEFAULT 2,
+            categories_json TEXT NOT NULL DEFAULT '["all"]',
+            is_enabled      INTEGER NOT NULL DEFAULT 1,
+            notes           TEXT NOT NULL DEFAULT '',
+            updated_at      TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS material_lots (
+            lot_id         TEXT PRIMARY KEY,
+            material_id    TEXT NOT NULL,
+            batch_no       TEXT NOT NULL,
+            warehouse_code TEXT NOT NULL DEFAULT 'DG-RM',
+            mfg_date       TEXT NOT NULL,
+            expire_date    TEXT NOT NULL,
+            qty            REAL NOT NULL DEFAULT 0.0,
+            qc_status      TEXT NOT NULL DEFAULT 'released',
+            storage_type   TEXT NOT NULL DEFAULT 'ambient',
+            updated_at     TEXT NOT NULL DEFAULT ''
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_material_lots_mat_exp ON material_lots(material_id, expire_date ASC)")
+
+    ss_cols = _table_columns(conn, "safety_stock_schedules")
+    if ss_cols:
+        for col, col_def in (
+            ("source", "TEXT NOT NULL DEFAULT 'model'"),
+            ("calc_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("expires_at", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col not in ss_cols:
+                try:
+                    conn.execute(f"ALTER TABLE safety_stock_schedules ADD COLUMN {col} {col_def}")
+                except Exception as exc:
+                    _LOG.warning("ensure_v15_stage3_schema skip safety_stock_schedules.%s: %s", col, exc)
 
 
 def _ensure_v3_phase3_schema(conn: Any) -> None:

@@ -100,6 +100,13 @@ export default function InventoryKittingPage() {
   const [qmsLots, setQmsLots] = useState<QmsLot[]>([]);
   const [invRows, setInvRows] = useState<InventoryRow[]>([]);
   const [matRows, setMatRows] = useState<MaterialRiskRow[]>([]);
+  const [truthSummary, setTruthSummary] = useState<{
+    in_transit_covered_count: number;
+    true_shortage_count: number;
+    qms_blocked_mo_count: number;
+    scheduled_kitted_eta_conflict_count: number;
+    fefo_enabled: boolean;
+  } | null>(null);
   const [stockPage, setStockPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [kitFilter, setKitFilter] = useState<'all' | 'shortage' | 'partial' | 'ok'>('all');
@@ -108,7 +115,7 @@ export default function InventoryKittingPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [apsRes, expRes, healthRes, matRes] = await Promise.all([
+      const [apsRes, expRes, healthRes, matRes, truthRes] = await Promise.all([
         apiGet<{
           active_plan?: {
             items?: KittingJob[];
@@ -151,8 +158,18 @@ export default function InventoryKittingPage() {
           }>('/sop/overview', { factory }).catch(() => ({})),
         ),
         apiGet<{ materials?: MaterialRiskRow[] }>('/sop/materials-v3', { factory }).catch(() => ({ materials: [] })),
+        apiGet<{
+          summary?: {
+            in_transit_covered_count: number;
+            true_shortage_count: number;
+            qms_blocked_mo_count: number;
+            scheduled_kitted_eta_conflict_count: number;
+            fefo_enabled: boolean;
+          };
+        }>('/inventory-truth/kitting', { factory }).catch(() => ({ summary: undefined })),
       ]);
       setMatRows(matRes?.materials || []);
+      setTruthSummary(truthRes?.summary || null);
       setJobs(apsRes?.active_plan?.items || []);
       const exp = expRes as { summary?: { near_expiry_total_qty?: number; at_risk_expiry_qty?: number; clearance_recovery_wan?: number }; items?: ExpiryRow[]; rows?: ExpiryRow[] };
       const eItems = exp?.items || exp?.rows || [];
@@ -285,6 +302,34 @@ export default function InventoryKittingPage() {
           </button>
         </div>
       </div>
+
+      {truthSummary && (
+        <div
+          data-testid="v15-kitting-truth-strip"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+            padding: '6px 12px',
+            marginBottom: 8,
+            borderRadius: 8,
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            fontSize: 12,
+            color: '#334155',
+          }}
+        >
+          <strong>运行时真值齐套核验：</strong>
+          <span className="pill pill-ok">在途覆盖 {truthSummary.in_transit_covered_count} 项</span>
+          <span className={`pill ${truthSummary.true_shortage_count > 0 ? 'pill-warn' : 'pill-ok'}`}>真缺料 {truthSummary.true_shortage_count} 项</span>
+          <span className={`pill ${truthSummary.qms_blocked_mo_count > 0 ? 'pill-err' : 'pill-ok'}`}>QMS 隔离拦截 {truthSummary.qms_blocked_mo_count} 单</span>
+          <span className={`pill ${truthSummary.scheduled_kitted_eta_conflict_count === 0 ? 'pill-ok' : 'pill-err'}`}>
+            ETA 冲突 {truthSummary.scheduled_kitted_eta_conflict_count} 单
+          </span>
+          {truthSummary.fefo_enabled && <span className="pill pill-info">原料 FEFO 先到期先领已启用</span>}
+        </div>
+      )}
 
       <section className="v136-kpi-grid-4">
         <div className="v136-kpi-card">

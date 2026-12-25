@@ -423,3 +423,48 @@ def api_v127_allocation_simulate(
                 channel_demands=payload.get("channel_demands"),
             )
         )
+
+
+@router.get("/inventory-truth/kitting")
+def api_inventory_truth_kitting(factory: str = Query(default="all")) -> dict[str, Any]:
+    from backend.app.services import inventory_truth
+
+    with db_session() as conn:
+        return ok(inventory_truth.evaluate_wo_kitting(conn, factory=factory))
+
+
+@router.get("/inventory-truth/fefo/{material_id}")
+def api_inventory_truth_fefo(
+    material_id: str,
+    required_qty: float = Query(default=100.0, ge=0.0),
+) -> dict[str, Any]:
+    from backend.app.services import inventory_truth
+
+    with db_session() as conn:
+        return ok(inventory_truth.allocate_material_fefo(conn, material_id, required_qty=required_qty))
+
+
+@router.get("/inventory-truth/shelf-life-risks")
+def api_inventory_truth_shelf_life_risks() -> dict[str, Any]:
+    from backend.app.services import inventory_truth
+
+    with db_session() as conn:
+        return ok(inventory_truth.scan_near_expiry_branches(conn, create_branches=False))
+
+
+@router.post("/inventory-truth/near-expiry/scan")
+def api_inventory_truth_near_expiry_scan(
+    payload: dict[str, Any] | None = None,
+    _user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE)),
+) -> dict[str, Any]:
+    from backend.app.services import inventory_truth
+
+    p = payload or {}
+    with db_session() as conn:
+        return ok(
+            inventory_truth.scan_near_expiry_branches(
+                conn,
+                create_branches=bool(p.get("create_branches", True)),
+                actor=str(p.get("actor") or _user.get("display_name") or "临期闭环引擎"),
+            )
+        )
