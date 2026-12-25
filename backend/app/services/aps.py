@@ -3022,12 +3022,23 @@ def get_aps_overview(
             if _lsku and _lsku not in _sub_by_sku:
                 _sub_by_sku[_lsku] = _info
 
+        _sku_price_map: dict[str, float] = {}
+        for _sr in conn.execute("SELECT sku_id, category, unit_price FROM skus").fetchall():
+            _p = float(_sr["unit_price"] or 0.0)
+            if _p <= 0:
+                _p = 148.0 if "礼盒" in str(_sr["category"] or "") else 68.0
+            _sku_price_map[str(_sr["sku_id"])] = round(_p, 2)
+
         for _it in (active_plan.get("items") or []):
             _mid_key = str(_it.get("mo_id") or "")
             _sid_key = str(_it.get("sku_id") or "")
             _qinfo = _sku_qms_map.get(_sid_key)
             _it["qms_quarantined_qty"] = round(float(_qinfo["qty"]), 1) if _qinfo else 0.0
             _it["qms_quarantined_item"] = f"{_qinfo['material_id']} {_qinfo['name']} ({_qinfo['batch_no']})" if _qinfo else ""
+            _it["qms_blocked"] = bool(_it["qms_quarantined_qty"] > 0)
+            _up = _sku_price_map.get(_sid_key, 68.0)
+            _it["unit_price"] = _up
+            _it["revenue_yuan"] = round(float(_it.get("plan_qty") or 0.0) * _up, 2)
             _it["secondary_conflict_names"] = _sec_conflicts_by_mo.get(_mid_key, [])
             _sinfo = _sub_by_mo.get(_mid_key) or _sub_by_sku.get(_sid_key)
             _it["subcontract_linked_qty"] = round(float(_sinfo["qty"]), 1) if _sinfo else 0.0

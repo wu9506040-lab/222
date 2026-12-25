@@ -217,3 +217,26 @@ def test_sop_page3_remediation_truth_filter_and_ss_source():
         wl0 = ih["alerts"][0]["warehouse_levels"][0]
         assert wl0.get("ss_source") in ("model", "manual", "default")
         assert "ss_expires_at" in wl0
+
+
+def test_mps_page4_remediation_real_price_and_qms_flag():
+    """验证第四页 MPS 主生产计划修复：真实 SKU 单价/涉险销售额、qms_blocked 标志及建议补产预览。"""
+    from backend.app.services import aps, sop
+
+    with connection.db_session() as conn:
+        ov = aps.get_aps_overview(conn, factory="all", horizon_days=14)
+        items = (ov.get("active_plan") or {}).get("items") or []
+        assert items, "expected APS/MPS work orders"
+        for it in items:
+            assert float(it.get("unit_price") or 0) > 0
+            expected_rev = round(float(it.get("plan_qty") or 0) * float(it["unit_price"]), 2)
+            assert abs(float(it.get("revenue_yuan") or 0) - expected_rev) <= 0.02
+            assert isinstance(it.get("qms_blocked"), bool)
+        qms_items = [it for it in items if float(it.get("qms_quarantined_qty") or 0) > 0]
+        if qms_items:
+            assert all(it["qms_blocked"] is True for it in qms_items)
+
+        # MPS 净需求建议工单预览结构有效
+        preview = sop.preview_mps_work_orders(conn, factory="all", horizon_weeks=2)
+        assert isinstance(preview.get("items"), list)
+        assert "total_suggested_orders" in preview
