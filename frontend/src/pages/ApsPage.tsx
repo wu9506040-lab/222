@@ -2648,7 +2648,7 @@ export default function ApsPage() {
                   data-freeze-broken={job.freeze_broken_by_downtime ? '1' : '0'}
                   data-editable={canEditGantt && !frozen ? '1' : '0'}
                   data-split-segments={isSplitBar ? String(visualSegs.length) : '1'}
-                  className={`v3-gantt-job is-${tone} ${isNarrow ? 'is-narrow' : ''} ${isUltraNarrow ? 'is-ultra-narrow' : ''} ${!canEditGantt && !frozen ? 'is-readonly' : ''} ${rippleMoIds.has(job.mo_id) ? 'is-ripple' : ''} ${rippled ? 'is-live-rippled' : ''} ${isSplitBar ? 'is-split-bar' : ''} ${isSel ? 'is-selected' : ''} ${highlightMoId === job.mo_id ? 'v3-deep-highlight' : ''} ${draggingMoId === job.mo_id ? 'is-dragging' : ''}`}
+                  className={`v3-gantt-job is-${tone} ${(job.order_type === 'planned_forecast' || String(job.mo_id).startsWith('PL-')) ? 'is-planned-forecast' : ''} ${isNarrow ? 'is-narrow' : ''} ${isUltraNarrow ? 'is-ultra-narrow' : ''} ${!canEditGantt && !frozen ? 'is-readonly' : ''} ${rippleMoIds.has(job.mo_id) ? 'is-ripple' : ''} ${rippled ? 'is-live-rippled' : ''} ${isSplitBar ? 'is-split-bar' : ''} ${isSel ? 'is-selected' : ''} ${highlightMoId === job.mo_id ? 'v3-deep-highlight' : ''} ${draggingMoId === job.mo_id ? 'is-dragging' : ''}`}
                   style={{
                     left: `${effLeftPct}%`,
                     width: `${effWidthPct}%`,
@@ -2697,6 +2697,9 @@ export default function ApsPage() {
                     </span>
                   )}
                   {tone === 'locked' && <LockIcon size={10} />}
+                  {(job.order_type === 'planned_forecast' || String(job.mo_id).startsWith('PL-')) && (
+                    <span className="v3-v5-tag" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px dashed #60a5fa', fontWeight: 700 }} title="月度预测滚动预排单（未下发车间，可自由拖拽调整）">预排</span>
+                  )}
                   {tone === 'sim' && <span className="v3-sim-badge">沙箱</span>}
                   {(() => {
                     const diffItem = woDiffByMo.get(job.mo_id);

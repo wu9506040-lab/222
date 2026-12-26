@@ -277,6 +277,9 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
               { label: '当前齐套率', value: `${fmtNum(matKpis?.kitting_rate_pct ?? 0, 1)}%（基线 ${fmtNum(matKpis?.base_kitting_rate_pct ?? 0, 1)}%）`, bold: true },
               { label: '已启用替代料', value: `${matKpis?.active_alternate_count ?? 0} 项 · 释放 ${matKpis?.released_wo_count ?? 0} 单` },
               { label: '参与校验工单', value: `${matKpis?.total_work_orders ?? 0} 笔（未来 14 天）` },
+              ...(matKpis?.kitting_reconciliation?.one_line_summary
+                ? [{ label: '跨页统一对账', value: matKpis.kitting_reconciliation.one_line_summary, tone: 'warn' as const }]
+                : []),
             ]}
           >
             <div>

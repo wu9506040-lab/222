@@ -1754,6 +1754,17 @@ def _get_materials_v3_uncached(
             "active_alternate_count": active_alt_count,
             "total_alt_available_qty": round(total_alt_avail, 0),
             "total_work_orders": total_wo,
+            "kitting_reconciliation": {
+                "gross_shortage_materials": shortage_cnt,
+                "in_transit_covered_materials": in_transit_cov_cnt,
+                "net_true_shortage_materials": true_shortage_cnt,
+                "qms_hold_blocked_mos": int(truth_summary_raw.get("qms_blocked_mo_count") or 0),
+                "bom_blocked_mos": len(blocked_mos_eff),
+                "one_line_summary": (
+                    f"毛缺口 {shortage_cnt} 项（{in_transit_cov_cnt} 项在途覆盖，净真缺料 {true_shortage_cnt} 项）；"
+                    f"质检待放行 {int(truth_summary_raw.get('qms_blocked_mo_count') or 0)} 单，BOM 阻塞 {len(blocked_mos_eff)} 单"
+                ),
+            },
             "truth_summary": {
                 "true_shortage_count": true_shortage_cnt,
                 "in_transit_covered_count": in_transit_cov_cnt,

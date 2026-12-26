@@ -149,6 +149,15 @@ interface CockpitV3 {
     capacity_gap_units: number;
     net_gap_after_prebuild?: number;
     prebuild_resolved_units?: number;
+    kitting_reconciliation?: {
+      gross_shortage_materials?: number;
+      in_transit_covered_materials?: number;
+      net_true_shortage_materials?: number;
+      qms_hold_blocked_mos?: number;
+      bom_blocked_mos?: number;
+      aps_blocked_mos?: number;
+      one_line_summary?: string;
+    };
     kitting_truth_summary?: {
       in_transit_covered_count?: number;
       true_shortage_count?: number;
@@ -976,8 +985,34 @@ export default function CockpitPage() {
   const gaugeDash = Number((gaugeArcLen * otifRatio).toFixed(1));
   const gaugeColor = fillRate >= kpis.fill_target_pct ? '#10b981' : fillRate >= kpis.fill_target_pct - 6 ? '#f59e0b' : '#ef4444';
 
+  const [visibleKpis, setVisibleKpis] = useState<string[]>(() => {
+    try {
+      const saved = window.localStorage.getItem('cockpit_visible_kpis_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(String);
+      }
+    } catch {
+      // ignore storage read error
+    }
+    return ['sales', 'inventory', 'production', 'delivery'];
+  });
+  const [kpiPickerOpen, setKpiPickerOpen] = useState(false);
+  const toggleKpiKey = (k: string) => {
+    setVisibleKpis((prev) => {
+      const exists = prev.includes(k);
+      const next = exists ? (prev.length > 1 ? prev.filter((x) => x !== k) : prev) : [...prev, k];
+      try {
+        window.localStorage.setItem('cockpit_visible_kpis_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage write error
+      }
+      return next;
+    });
+  };
+
   const kpiCards: {
-    key: 'sales' | 'inventory' | 'production' | 'delivery';
+    key: 'sales' | 'inventory' | 'production' | 'delivery' | 'prebuild' | 'forecast_quality';
     label: string;
     labelNode?: ReactNode;
     value: string;
@@ -1034,6 +1069,9 @@ export default function CockpitPage() {
         { label: '成品低库存/缺货单品', value: `${kpis.low_inventory_skus} 款（${kpis.low_inventory_sku_wh_pairs ?? kpis.low_inventory_skus} 个仓项）`, bold: true, tone: kpis.low_inventory_skus > 15 ? 'warn' : 'ok' },
         { label: '全网在库现货 / 在途', value: `${fmtNum(kpis.inventory_on_hand_qty, 0)} / ${fmtNum(kpis.inventory_transit_qty, 0)} ${_uom}` },
         { label: '临期风险 (<1/3 效期)', value: `${fmtNum(kpis.inventory_slow_qty, 0)} ${_uom}（¥${fmtNum(kpis.inventory_slow_value / 10000, 1)} 万）`, tone: kpis.inventory_slow_qty > 0 ? 'warn' : 'ok' },
+        ...(kpis.kitting_reconciliation?.one_line_summary
+          ? [{ label: '跨页统一对账口径', value: kpis.kitting_reconciliation.one_line_summary, tone: 'warn' as const }]
+          : []),
         { label: '全网成品库存货值', value: `¥${fmtNum(inventoryValue / 10000, 1)} 万` },
       ],
       hoverBullets: ['点击进入「产销平衡」可查看 6 仓余量调拨或一键生成缺货补产工单自动排产。'],
@@ -1099,6 +1137,51 @@ export default function CockpitPage() {
       hoverBullets: fillMoBullets.length > 0 ? fillMoBullets : ['当前 14 天排程无延期或缺料异常工单。'],
       hoverRoute: '/aps',
     },
+    {
+      key: 'prebuild',
+      label: '缓冲端 · 旺季提前备库化解',
+      value: `${fmtNum(kpis.prebuild_resolved_units ?? 0, 0)} ${_uom}`,
+      pillText: (kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units) <= 0 ? '全化解' : '仍余净缺口',
+      pillTone: (kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units) <= 0 ? 'ok' : 'warn',
+      subLine: `备库前原缺口 ${fmtNum(kpis.capacity_gap_units, 0)} ${_uom} · 备库后净缺口 ${fmtNum(kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units, 0)} ${_uom}`,
+      footTag: '淡季蓄水 · 削峰填谷',
+      simulated: Boolean(simState.active && simState.affected.aps),
+      hoverFormula: '净缺口 = 原始产能缺口 − 提前备库已化解量',
+      hoverRows: [
+        { label: '提前备库化解量', value: `${fmtNum(kpis.prebuild_resolved_units ?? 0, 0)} ${_uom}`, bold: true, tone: 'ok' },
+        { label: '备库前原始缺口', value: `${fmtNum(kpis.capacity_gap_units, 0)} ${_uom}` },
+        { label: '备库后净缺口', value: `${fmtNum(kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units, 0)} ${_uom}`, tone: (kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units) > 0 ? 'warn' : 'ok' },
+      ],
+      hoverBullets: ['旺季产能不足时，系统自动在前方空闲周提前多做一部分，用库存缓冲替代临时加班。'],
+      hoverRoute: '/sop',
+    },
+    {
+      key: 'forecast_quality',
+      label: '预测端 · 准确度与系统偏差',
+      value: `${kpis.backtest_accuracy_pct}%`,
+      pillText: kpis.bias_state || '平稳',
+      pillTone: kpis.backtest_accuracy_pct >= 90 ? 'ok' : kpis.backtest_accuracy_pct >= 80 ? 'warn' : 'risk',
+      subLine: `近 4 周误差率 ${kpis.wape_4w}% · 偏差 ${kpis.bias_4w > 0 ? '+' : ''}${kpis.bias_4w}%`,
+      footTag: '历史回测体检',
+      simulated: simDemandOn,
+      hoverFormula: '预测准确率 = 100% − 近 4 周加权绝对误差率',
+      hoverRows: [
+        { label: '近 4 周预测准确率', value: `${kpis.backtest_accuracy_pct}%`, bold: true },
+        { label: '近 4 周预测误差率', value: `${kpis.wape_4w}%` },
+        { label: '预测偏差方向', value: `${kpis.bias_4w > 0 ? '+' : ''}${kpis.bias_4w}%（${kpis.bias_state}）` },
+      ],
+      hoverBullets: ['正偏差说明预测偏高（易积压），负偏差说明预测偏低（易断货）。'],
+      hoverRoute: '/demand',
+    },
+  ];
+  const activeKpiCards = kpiCards.filter((c) => visibleKpis.includes(c.key));
+  const kpiPickerOptions: { key: string; label: string }[] = [
+    { key: 'sales', label: '预计销售金额' },
+    { key: 'inventory', label: '齐套率与库存健康' },
+    { key: 'production', label: '瓶颈产线负荷' },
+    { key: 'delivery', label: '14天准时交付率' },
+    { key: 'prebuild', label: '旺季提前备库化解' },
+    { key: 'forecast_quality', label: '预测准确度与偏差' },
   ];
 
   return (
@@ -1191,6 +1274,41 @@ export default function CockpitPage() {
             <option value="all">全部品类</option>
             {data.filter_meta.categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              data-kpi-picker-btn="1"
+              onClick={() => setKpiPickerOpen((v) => !v)}
+              title="自由勾选本经营总览要盯的核心指标"
+            >
+              自定义指标 ({activeKpiCards.length})
+            </button>
+            {kpiPickerOpen && (
+              <div
+                style={{
+                  position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 60,
+                  background: '#fff', border: '1px solid #cbd5e1', borderRadius: 10,
+                  boxShadow: '0 10px 28px rgba(15,23,42,0.14)', padding: '10px 12px', minWidth: 185,
+                }}
+              >
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#334155', marginBottom: 6 }}>勾选要展示的指标卡片</div>
+                {kpiPickerOptions.map((opt) => (
+                  <label key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#0f172a', padding: '3px 0', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={visibleKpis.includes(opt.key)}
+                      onChange={() => toggleKpiKey(opt.key)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+                <button type="button" className="btn btn-xs btn-ghost" style={{ marginTop: 6, width: '100%' }} onClick={() => setKpiPickerOpen(false)}>
+                  收起
+                </button>
+              </div>
+            )}
+          </div>
           {hasCustomFilters && (
             <button type="button" className="btn btn-xs btn-ghost" data-reset-filters="1" onClick={resetFilters} title="恢复默认筛选条件">
               重置筛选
@@ -1201,7 +1319,7 @@ export default function CockpitPage() {
       </section>
 
       <section className="v3-kpi-chain" data-testid="v135-cockpit-kpi-chain">
-        {kpiCards.map((c, idx) => (
+        {activeKpiCards.map((c, idx) => (
           <Fragment key={c.key}>
             <div className="v3-kpi-chain-slot">
               <RichHoverCard
@@ -1344,7 +1462,7 @@ export default function CockpitPage() {
                 </article>
               </RichHoverCard>
             </div>
-            {idx < kpiCards.length - 1 && (
+            {idx < activeKpiCards.length - 1 && (
               <div className="v3-kpi-arrow" aria-hidden="true">→</div>
             )}
           </Fragment>
@@ -1894,7 +2012,7 @@ export default function CockpitPage() {
                 <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="ss_yellow_trigger" name="黄区触发带" stroke="#f59e0b" strokeWidth={1.6} strokeDasharray="5 4" fill="#fef3c7" fillOpacity={0.28} dot={false} activeDot={false} connectNulls />
                 <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="ss_red_min" name="红区底线" stroke="#ef4444" strokeWidth={1.2} strokeDasharray="3 3" fill="#fee2e2" fillOpacity={0.35} dot={false} activeDot={false} connectNulls />
                 <Area yAxisId="left" isAnimationActive={false} type="monotone" dataKey="inventory" name="预计库存" stroke="#2563eb" strokeWidth={2.4} fill="#dbeafe" fillOpacity={0.55} activeDot={{ r: 4, fill: '#2563eb', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
-                <Line yAxisId="left" isAnimationActive={false} type="monotone" dataKey="safety_stock" name="静态安全参考" stroke="#d97706" strokeWidth={1.1} strokeDasharray="6 4" dot={false} activeDot={false} connectNulls />
+                <Line yAxisId="left" isAnimationActive={false} type="monotone" dataKey="safety_stock" name="动态安全库存线" stroke="#d97706" strokeWidth={1.3} strokeDasharray="6 4" dot={false} activeDot={false} connectNulls />
                 <Line yAxisId="right" isAnimationActive={false} type="monotone" dataKey="network_dos_days" name="全网 DOS (天)" stroke="#059669" strokeWidth={2.0} dot={false} activeDot={{ r: 3.5, fill: '#059669', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
                 <Line yAxisId="right" isAnimationActive={false} type="monotone" dataKey="bottleneck_wh_dos_days" name="瓶颈仓 DOS (天)" stroke="#e11d48" strokeWidth={1.8} strokeDasharray="4 3" dot={false} activeDot={{ r: 3.5, fill: '#e11d48', stroke: '#fff', strokeWidth: 1.5 }} connectNulls />
                 {firstInvForecast && lastInvForecast && (

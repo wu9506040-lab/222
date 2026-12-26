@@ -1529,7 +1529,7 @@ export default function DemandPage() {
             ],
           }}
         >
-          <span>近 4 周预测误差 (<TermTip term="WAPE" label="WAPE" />)</span><strong>{scopeWape}%</strong>
+          <span>近 4 周<TermTip term="WAPE" label="预测误差率" /></span><strong>{scopeWape}%</strong>
         </RichHoverCard>
         <RichHoverCard
           as="div"
@@ -1561,7 +1561,7 @@ export default function DemandPage() {
             ],
           }}
         >
-          <span>事件与共识贡献 (<TermTip term="FVA" label="FVA" />)</span><strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pp` : '待核验'}</strong>
+          <span>人工调优增益 (<TermTip term="FVA" label="增益" />)</span><strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pp` : '待核验'}</strong>
         </RichHoverCard>
         <button type="button" className="v3-scope-item is-action" onClick={() => void openEvents()}>
           <span>待确认商业活动</span><strong>{scopePending} 条 <i>→</i></strong>
@@ -2886,8 +2886,8 @@ export default function DemandPage() {
             <div className="v3-ledger-formula">{ledgerFormulaPlain}（未来 {activeFutureN} 周 · 与顶部 KPI、共识矩阵合计一致）</div>
             <div className="v3-ledger-meta">
               <span>优选模型 <strong>{scopedRow.selected_model || 'LightGBM'}</strong></span>
-              <span>预测误差 (<TermTip term="WAPE" label="WAPE" />) <strong>{scopedRow.wape_with_events ?? scopedRow.wape_baseline ?? '—'}%</strong></span>
-              <span>人工贡献 (<TermTip term="FVA" label="FVA" />) <strong>{scopedRow.fva != null ? `${scopedRow.fva >= 0 ? '+' : ''}${scopedRow.fva} pt` : '待核验'}</strong></span>
+              <span><TermTip term="WAPE" label="预测误差率" /> <strong>{scopedRow.wape_with_events ?? scopedRow.wape_baseline ?? '—'}%</strong></span>
+              <span><TermTip term="FVA" label="调优增益" /> <strong>{scopedRow.fva != null ? `${scopedRow.fva >= 0 ? '+' : ''}${scopedRow.fva} pt` : '待核验'}</strong></span>
             </div>
             <div className="v3-ledger-section">
               <h4>历史异常峰值过滤与缺货还原记录（白盒清洗审计）</h4>
@@ -2920,8 +2920,8 @@ export default function DemandPage() {
             <div className="v3-ledger-meta">
               <span>审阅范围 <strong>{scopedLabel}</strong></span>
               <span>SKU <strong>{ledgerRows.length}</strong></span>
-              <span>预测误差 (<TermTip term="WAPE" label="WAPE" />) <strong>{scopeWape}%</strong></span>
-              <span>人工贡献 (<TermTip term="FVA" label="FVA" />) <strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pt` : '待核验'}</strong></span>
+              <span><TermTip term="WAPE" label="预测误差率" /> <strong>{scopeWape}%</strong></span>
+              <span><TermTip term="FVA" label="调优增益" /> <strong>{summary.fva != null ? `${summary.fva >= 0 ? '+' : ''}${summary.fva} pt` : '待核验'}</strong></span>
             </div>
             <div className="v3-ledger-section">
               <h4>Top 3 贡献 SKU</h4>

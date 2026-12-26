@@ -12,7 +12,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { apiPost, apiPut, fmtNum } from '../api/client';
+import { apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { BRAND } from '../brand';
 import { formatQtyAxis } from './ChartUtils';
 import { useAppContext } from '../store/AppContext';
@@ -397,6 +397,8 @@ export default function AiSidebar() {
   const [simulatingId, setSimulatingId] = useState<string | null>(null);
   const [applyingDraftId, setApplyingDraftId] = useState<string | null>(null);
   const [appliedDraftIds, setAppliedDraftIds] = useState<Record<string, boolean>>({});
+  const [appliedSnapIds, setAppliedSnapIds] = useState<Record<string, string>>({});
+  const [undoingDraftId, setUndoingDraftId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const speechSupported = typeof window !== 'undefined' && Boolean(
@@ -601,18 +603,58 @@ export default function AiSidebar() {
         ...rawBody,
         actor: (rawBody.actor as string) || currentUser?.display_name || 'AI 助手确认执行',
       };
+      let applyResp: { snapshot_id?: string } | null = null;
       if (method === 'PUT') {
-        await apiPut(endpoint, payload);
+        applyResp = await apiPut<{ snapshot_id?: string }>(endpoint, payload);
       } else {
-        await apiPost(endpoint, payload);
+        applyResp = await apiPost<{ snapshot_id?: string }>(endpoint, payload);
+      }
+      let snapId = String(applyResp?.snapshot_id || '');
+      if (!snapId) {
+        try {
+          const snaps = await apiGet<{ items?: { snapshot_id?: string }[] }>('/snapshots?limit=1');
+          snapId = String(snaps?.items?.[0]?.snapshot_id || '');
+        } catch {
+          snapId = '';
+        }
       }
       setAppliedDraftIds((prev) => ({ ...prev, [messageId]: true }));
+      if (snapId) {
+        setAppliedSnapIds((prev) => ({ ...prev, [messageId]: snapId }));
+      }
       refreshAll();
-      pushToast('ok', `已执行生效：${draft.title}`);
+      pushToast('ok', `已执行生效：${draft.title}${snapId ? '（可一键撤销）' : ''}`);
     } catch (e) {
       pushToast('err', `执行失败：${e instanceof Error ? e.message : '请检查权限或参数后重试'}`);
     } finally {
       setApplyingDraftId(null);
+    }
+  };
+
+  const handleUndoDraft = async (messageId: string) => {
+    const snapId = appliedSnapIds[messageId];
+    if (!snapId || undoingDraftId) return;
+    setUndoingDraftId(messageId);
+    try {
+      await apiPost(`/snapshots/${encodeURIComponent(snapId)}/rollback`, {
+        actor: currentUser?.display_name || 'AI 助手一键撤销',
+      });
+      setAppliedDraftIds((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      setAppliedSnapIds((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      refreshAll();
+      pushToast('ok', '已回滚撤销本次 AI 助手执行的操作');
+    } catch (e) {
+      pushToast('err', `撤销失败：${e instanceof Error ? e.message : '请前往变更记录核查'}`);
+    } finally {
+      setUndoingDraftId(null);
     }
   };
 
@@ -867,19 +909,32 @@ export default function AiSidebar() {
                       {simulatingId === m.id ? '推演中…' : '一键入沙箱推演'}
                     </button>
                     {(m.meta.action_draft.apply_payload?.endpoint || m.meta.action_draft.endpoint) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        data-ai-draft-apply="1"
-                        disabled={applyingDraftId === m.id || Boolean(appliedDraftIds[m.id])}
-                        onClick={() => void handleApplyDraft(m.id, m.meta!.action_draft!)}
-                      >
-                        {appliedDraftIds[m.id]
-                          ? '✓ 已确认执行生效'
-                          : applyingDraftId === m.id
-                            ? '执行中…'
-                            : '确认执行生效'}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          data-ai-draft-apply="1"
+                          disabled={applyingDraftId === m.id || Boolean(appliedDraftIds[m.id])}
+                          onClick={() => void handleApplyDraft(m.id, m.meta!.action_draft!)}
+                        >
+                          {appliedDraftIds[m.id]
+                            ? '✓ 已确认执行生效'
+                            : applyingDraftId === m.id
+                              ? '执行中…'
+                              : '确认执行生效'}
+                        </button>
+                        {appliedDraftIds[m.id] && appliedSnapIds[m.id] && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-soft"
+                            data-ai-draft-undo="1"
+                            disabled={undoingDraftId === m.id}
+                            onClick={() => void handleUndoDraft(m.id)}
+                          >
+                            {undoingDraftId === m.id ? '撤销中…' : '撤销本次执行'}
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

@@ -362,3 +362,58 @@ def test_law_13_pg15_schema_parity_and_zero_forbidden_sqlite_idioms():
                 if forbidden in src:
                     offenders.append(f"{folder}/{fp.name}: {forbidden}")
     assert not offenders, f"残留禁止的 SQLite 专有语法: {offenders}"
+
+
+# ── Law 14: DDMRP 动态安全库存线与受限产能补货防掉零定律 ──────────────────────
+def test_law_14_cockpit_ddmrp_replenishment_never_zeros_and_dynamic_ss():
+    """两年预测跨度下，全公司及三厂安全库存线随需求动态波动且库存结余不掉零；富余厂(FS)低水位周数 <= 1。"""
+    with connection.db_read_session() as conn:
+        for fac in ("all", "DG", "FS", "SZ"):
+            for hw in (12, 104):
+                ov = cockpit.get_cockpit_overview(conn, factory=fac, horizon_weeks=hw)
+                inv_fut = [x for x in (ov.get("inventory_trend") or []) if x.get("phase") == "forecast"]
+                assert len(inv_fut) >= 8
+                ss_set = {round(float(x["safety_stock"]), 1) for x in inv_fut}
+                assert len(ss_set) > 1, f"{fac} ({hw}w) safety_stock 仍是死直线: {ss_set}"
+                min_inv = min(float(x["inventory"]) for x in inv_fut)
+                assert min_inv > 0.0, f"{fac} ({hw}w) 预测库存掉零: min={min_inv}"
+                if fac == "FS":
+                    below_cnt = sum(1 for x in inv_fut if float(x["inventory"]) < float(x["safety_stock"]))
+                    assert below_cnt <= 1, f"富余厂 FS ({hw}w) 跌破安全库存周数过多: {below_cnt}"
+
+
+# ── Law 15: APS 30 天滚动预测预排单（纯只读无写库）────────────────────────────
+def test_law_15_aps_30day_rolling_forecast_pre_scheduling():
+    """30 天排程窗在只读会话下自动生成滚动预测预排单(PL-*)，覆盖第 25 天后且全厂负荷 >= 50%。"""
+    from datetime import date, timedelta
+
+    with connection.db_read_session() as conn:
+        ov30 = aps.get_aps_overview(conn, factory="all", horizon_days=30, include_alternatives=False)
+        ap30 = ov30["active_plan"]
+        start_d = date.fromisoformat(str(ov30["start_date"])[:10])
+        items = ap30.get("items") or []
+        planned_items = [it for it in items if it.get("order_type") == "planned_forecast" or str(it.get("mo_id") or "").startswith("PL-")]
+        assert len(planned_items) > 0, "30 天窗口未生成滚动预测预排单(PL-*)"
+        sched_ends = [str(it.get("end_date") or "")[:10] for it in items if it.get("status") == "已排产" and it.get("end_date")]
+        assert sched_ends, "30 天窗口无已排产工单"
+        assert max(sched_ends) >= (start_d + timedelta(days=24)).isoformat(), f"30 天窗口尾部空转: last_end={max(sched_ends)}, start={start_d}"
+        assert float(ap30.get("load_pct") or 0.0) >= 50.0, f"30 天窗口全厂负荷偏低: {ap30.get('load_pct')}%"
+
+
+# ── Law 16: 跨页面齐套统一对账账本 SSOT ──────────────────────────────────────
+def test_law_16_cross_page_kitting_reconciliation_ssot():
+    """经营总览、产销物料页与 APS 排产页的齐套对账数字必须 100% 同源一致。"""
+    with connection.db_read_session() as conn:
+        ck = cockpit.get_cockpit_overview(conn, factory="all")
+        mv = sop.get_materials_v3(conn, factory="all")
+        ap = aps.get_aps_overview(conn, factory="all", horizon_days=14, include_alternatives=False)["active_plan"]
+
+        ck_rec = ck["kpis"].get("kitting_reconciliation") or {}
+        mv_rec = mv["kpis"].get("kitting_reconciliation") or {}
+        assert ck_rec and mv_rec
+        assert ck_rec["gross_shortage_materials"] == mv_rec["gross_shortage_materials"]
+        assert ck_rec["in_transit_covered_materials"] == mv_rec["in_transit_covered_materials"]
+        assert ck_rec["net_true_shortage_materials"] == mv_rec["net_true_shortage_materials"]
+        assert ck_rec["qms_hold_blocked_mos"] == mv_rec["qms_hold_blocked_mos"]
+        assert ck_rec["aps_blocked_mos"] == int(ap.get("shortage_jobs") or 0)
+        assert ck_rec.get("one_line_summary") and mv_rec.get("one_line_summary")

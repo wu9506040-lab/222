@@ -934,7 +934,7 @@ export default function SopPage() {
           </div>
           <div className="card v3-kpi-card">
             <div className="v3-kpi-head">
-              <span>QMS 质量隔离拦截</span>
+              <span>质检隔离拦截</span>
               <span className={`pill ${(matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0 ? 'pill-risk' : 'pill-ok'}`}>
                 {(matKpis?.truth_summary?.qms_blocked_mo_count ?? 0) > 0 ? '严禁排产放行' : '无隔离'}
               </span>

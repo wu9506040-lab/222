@@ -2475,6 +2475,136 @@ def get_aps_overview(
     )
 
 
+def _build_rolling_planned_orders(
+    conn: Any,
+    *,
+    factory: str,
+    week_start: date,
+    eff_horizon: int,
+    existing_wos: list[dict[str, Any]],
+    lines: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """当排程窗口 > 14 天时，纯只读从共识/基线预测按周生成滚动预排计划单（PL-*），避免第 3~4 周全厂空转。"""
+    if eff_horizon <= 14 or not lines:
+        return []
+    horizon_end_iso = (week_start + timedelta(days=eff_horizon - 1)).isoformat()
+    max_existing_due = max(
+        (str(w.get("due_date") or "")[:10] for w in existing_wos if str(w.get("due_date") or "").strip()),
+        default=week_start.isoformat(),
+    )
+    if max_existing_due >= horizon_end_iso:
+        return []
+    try:
+        from backend.app.services import forecasting
+
+        ver = forecasting._resolve_version(conn, None)
+    except Exception:
+        ver_row = conn.execute(
+            "SELECT version FROM forecast_baseline ORDER BY week_start DESC LIMIT 1"
+        ).fetchone()
+        ver = str(ver_row["version"]) if ver_row else ""
+    if not ver:
+        return []
+
+    rate_map: dict[tuple[str, str], float] = {}
+    try:
+        for rr in conn.execute("SELECT sku_id, line_code, net_rate, eff_factor FROM sku_line_rates WHERE COALESCE(is_enabled, 1) = 1").fetchall():
+            nr = float(rr["net_rate"] or 0.0) * float(rr["eff_factor"] or 1.0)
+            if nr > 0:
+                rate_map[(str(rr["sku_id"]), str(rr["line_code"]))] = nr
+    except Exception as exc:
+        _LOG.warning("_build_rolling_planned_orders sku_line_rates read failed: %s", exc)
+
+    fc_rows = conn.execute(
+        """
+        SELECT f.sku_id, f.week_start, f.baseline_qty,
+               s.sku_name, s.category, s.main_line, s.factory_code
+        FROM forecast_baseline f
+        JOIN skus s ON s.sku_id = f.sku_id
+        WHERE f.version = ?
+          AND substr(f.week_start, 1, 10) > ?
+          AND substr(f.week_start, 1, 10) <= ?
+          AND (? = 'all' OR s.factory_code = ?)
+          AND COALESCE(s.status, '在售') != '停产'
+          AND COALESCE(f.baseline_qty, 0) > 0
+        ORDER BY f.week_start, f.baseline_qty DESC
+        """,
+        (ver, max_existing_due, horizon_end_iso, factory or "all", factory or "all"),
+    ).fetchall()
+    if not fc_rows:
+        return []
+
+    ov_map: dict[tuple[str, str], float] = {}
+    try:
+        for r_ov in conn.execute(
+            "SELECT sku_id, week_start, override_qty FROM sku_consensus_overrides WHERE version = ?",
+            (ver,),
+        ).fetchall():
+            ov_map[(str(r_ov["sku_id"]), str(r_ov["week_start"])[:10])] = float(r_ov["override_qty"] or 0.0)
+    except Exception as exc:
+        _LOG.warning("_build_rolling_planned_orders overrides read failed: %s", exc)
+
+    by_wk_line: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in fc_rows:
+        lc = str(r["main_line"] or "")
+        if lc not in lines:
+            continue
+        wk = str(r["week_start"])[:10]
+        sid = str(r["sku_id"])
+        qty = ov_map.get((sid, wk), float(r["baseline_qty"] or 0.0))
+        if qty <= 0:
+            continue
+        by_wk_line[(wk, lc)].append(
+            {
+                "sku_id": sid,
+                "sku_name": str(r["sku_name"] or sid),
+                "category": str(r["category"] or ""),
+                "factory_code": str(r["factory_code"] or lines[lc].get("factory_code") or ""),
+                "qty": qty,
+            }
+        )
+
+    planned_out: list[dict[str, Any]] = []
+    for (wk, lc), cands in sorted(by_wk_line.items()):
+        cands.sort(key=lambda x: x["qty"], reverse=True)
+        wk_date = date.fromisoformat(wk)
+        due_d = min(date.fromisoformat(horizon_end_iso), wk_date + timedelta(days=4)).isoformat()
+        line_info = lines[lc]
+        line_name = str(line_info.get("line_name") or lc)
+        wk_compact = wk.replace("-", "")[2:]
+        for idx, c in enumerate(cands[:3], start=1):
+            base_rate = rate_map.get((c["sku_id"], lc)) or float(line_info.get("net_rate") or 80.0)
+            net_rate = max(10.0, float(base_rate))
+            qty = round(float(c["qty"]), 0)
+            plan_hours = round(max(1.0, min(28.0, qty / net_rate)), 2)
+            eff_qty = round(plan_hours * net_rate, 0)
+            planned_out.append(
+                {
+                    "mo_id": f"PL-{wk_compact}-{lc}-{idx:02d}",
+                    "sku_id": c["sku_id"],
+                    "sku_name": c["sku_name"],
+                    "category": c["category"],
+                    "line_code": lc,
+                    "line_name": line_name,
+                    "factory_code": c["factory_code"],
+                    "plan_qty": eff_qty,
+                    "plan_hours": plan_hours,
+                    "setup_hours": 0.5,
+                    "net_rate": round(net_rate, 2),
+                    "due_date": due_d,
+                    "pinned_start_date": wk,
+                    "priority": "中",
+                    "is_frozen": 0,
+                    "kitting_status": "齐套",
+                    "shortage_detail": "",
+                    "exec_status": "未开工",
+                    "order_type": "planned_forecast",
+                    "notes": "月度预测滚动预排单（未下发车间）",
+                }
+            )
+    return planned_out
+
+
 def _get_aps_overview_uncached(
     conn: sqlite3.Connection,
     *,
@@ -2567,6 +2697,17 @@ def _get_aps_overview_uncached(
         ).fetchall()
     ]
     _normalize_wo_rates_and_hours(conn, work_orders, lines)
+    if eff_horizon > 14:
+        _rolling_wos = _build_rolling_planned_orders(
+            conn,
+            factory=factory or "all",
+            week_start=week_start,
+            eff_horizon=eff_horizon,
+            existing_wos=work_orders,
+            lines=lines,
+        )
+        if _rolling_wos:
+            work_orders.extend(_rolling_wos)
     frozen_locks = _load_frozen_locks(conn)
     line_avail_h = {
         str(r["line_code"]): float(r["available_hours"])
@@ -2840,6 +2981,11 @@ def _get_aps_overview_uncached(
     wo_by_id = {str(w["mo_id"]): w for w in work_orders}
     for item in active_plan.get("items") or []:
         w_ref = wo_by_id.get(str(item.get("mo_id") or "")) or {}
+        if "order_type" not in item:
+            item["order_type"] = str(
+                w_ref.get("order_type")
+                or ("planned_forecast" if str(item.get("mo_id") or "").startswith("PL-") else "firm")
+            )
         if "station_slot" not in item:
             item["station_slot"] = max(1, int(w_ref.get("station_slot") or 1))
         if "overlap_ratio" not in item:

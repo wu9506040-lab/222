@@ -271,6 +271,14 @@ export interface MaterialsV3Response {
     active_alternate_count: number;
     total_alt_available_qty: number;
     total_work_orders: number;
+    kitting_reconciliation?: {
+      gross_shortage_materials: number;
+      in_transit_covered_materials: number;
+      net_true_shortage_materials: number;
+      qms_hold_blocked_mos: number;
+      bom_blocked_mos: number;
+      one_line_summary: string;
+    };
     truth_summary?: MaterialTruthSummary;
   };
   materials: MaterialItemV3[];

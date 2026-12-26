@@ -557,7 +557,7 @@ export default function InventoryKittingPage() {
           <div className="v136-kpi-sub">按 KA 2/3 拒收线核算（与总览/产销页 1/3 物理临期互补）</div>
         </div>
         <div className="v136-kpi-card">
-          <div className="v136-kpi-label"><TermTip term="QMS" label="QMS" /> 质量隔离批次</div>
+          <div className="v136-kpi-label"><TermTip term="QMS" label="质检放行" /> 隔离批次</div>
           <div className="v136-kpi-val tnum" style={{ color: activeQms.length > 0 ? '#b91c1c' : '#15803d' }}>
             {activeQms.length} 批
           </div>
@@ -682,7 +682,7 @@ export default function InventoryKittingPage() {
                     <th className="num">安全库存</th>
                     <th className="num">真实净缺口</th>
                     <th>真相状态</th>
-                    <th>FEFO / 处置</th>
+                    <th>先到期先出 / 处置</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -851,7 +851,7 @@ export default function InventoryKittingPage() {
                       <th>商品 / 仓库</th>
                       <th className="num">现有库存</th>
                       <th className="num">安全库存</th>
-                      <th className="num">可售天数 (<TermTip term="DOS" label="DOS" />)</th>
+                      <th className="num"><TermTip term="DOS" label="可售天数" /></th>
                       <th>健康状态</th>
                       <th style={{ textAlign: 'right' }}>操作</th>
                     </tr>

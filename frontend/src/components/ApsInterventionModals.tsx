@@ -36,6 +36,7 @@ export interface ApsJob {
   pinned_start_hour?: number | null;
   stage_label?: string;
   order_level?: string;
+  order_type?: string;
   station_slot?: number;
   overlap_ratio?: number;
   stage_segments?: StageSegment[];
