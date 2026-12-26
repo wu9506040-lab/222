@@ -455,7 +455,7 @@ export default function InventoryKittingPage() {
   };
 
   if (loading && jobs.length === 0) {
-    return <div className="banner banner-info">正在汇总工单齐套、成品库存与 QMS 质检隔离数据...</div>;
+    return <div className="banner banner-info">正在汇总工单齐套、成品库存与质检隔离数据...</div>;
   }
 
   return (
@@ -518,7 +518,7 @@ export default function InventoryKittingPage() {
           <span className={`pill ${truthSummary.scheduled_kitted_eta_conflict_count === 0 ? 'pill-ok' : 'pill-err'}`}>
             ETA 冲突 {truthSummary.scheduled_kitted_eta_conflict_count} 单
           </span>
-          {truthSummary.fefo_enabled && <span className="pill pill-info">原料 FEFO 先到期先领已启用</span>}
+          {truthSummary.fefo_enabled && <span className="pill pill-info">原料先到期先领已启用</span>}
           <button type="button" className="btn btn-sm" style={{ marginLeft: 'auto', fontSize: 11.5 }} onClick={() => void openFefoPreview()}>
             查看 FEFO 批次
           </button>
@@ -831,7 +831,7 @@ export default function InventoryKittingPage() {
                     );
                   })}
                   {qmsLots.length === 0 && (
-                    <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>暂无 QMS 质量隔离记录</td></tr>
+                    <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>暂无质检隔离记录</td></tr>
                   )}
                 </tbody>
               </table>
@@ -927,7 +927,7 @@ export default function InventoryKittingPage() {
             {matRows.length === 0 && <option value="M-021">M-021 · 礼盒内托</option>}
           </select>
         </div>
-        {fefoLoading && <div className="empty-state">加载 FEFO 批次中…</div>}
+        {fefoLoading && <div className="empty-state">加载先到期先出批次中…</div>}
         {!fefoLoading && (
           <table className="data-table" style={{ fontSize: 12 }}>
             <thead>

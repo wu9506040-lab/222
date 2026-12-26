@@ -4154,7 +4154,7 @@ export default function ApsPage() {
                   return qQty > 0 ? (
                     <div className="v3-wo-alert is-risk" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <div>
-                        <strong>🧪 QMS 质量隔离拦截</strong>{' '}
+                        <strong>🧪 质检隔离拦截</strong>{' '}
                         <span>{qItem || '关联物料'} 隔离 {fmtNum(qQty, 0)}，放行前禁止开工投料。</span>
                       </div>
                       <button type="button" className="btn btn-xs btn-soft" onClick={() => navigate('/inventory?tab=qms')}>

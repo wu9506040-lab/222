@@ -401,7 +401,7 @@ export default function InventoryWorkbench({ factory, refreshKey }: { factory: s
               <th>健康状态</th>
               <th className="num">在库 / 安全线</th>
               <th className="num">在途</th>
-              <th className="num">DOS</th>
+              <th className="num">可售天数</th>
               <th className="num">库存金额</th>
               <th>补货参数</th>
               <th>操作</th>

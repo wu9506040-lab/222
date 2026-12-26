@@ -97,7 +97,7 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
         title={`全网库存 5 色健康度判定标准（共 ${healthTotal} 个 SKU×仓组合）`}
         badge="点击色段联动筛选"
         badgeTone="brand"
-        formula="逐仓×逐SKU 实时判定：临期(<1/3保质期) > 缺货(<安全线或DOS<7天) > 偏低(DOS<14天) > 积压(DOS>42天) > 健康"
+        formula="逐仓×逐SKU 实时判定：临期(<1/3保质期) > 缺货(<安全线或可售<7天) > 偏低(可售<14天) > 积压(可售>42天) > 健康"
         rows={(kpis?.health_buckets ?? []).map((b) => ({
           label: b.label,
           value: `${b.pct}% · ${b.count} / ${healthTotal} 个 SKU×仓`,

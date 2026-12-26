@@ -1287,7 +1287,7 @@ export default function CockpitPage() {
             {kpiPickerOpen && (
               <div
                 style={{
-                  position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 60,
+                  position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 200,
                   background: '#fff', border: '1px solid #cbd5e1', borderRadius: 10,
                   boxShadow: '0 10px 28px rgba(15,23,42,0.14)', padding: '10px 12px', minWidth: 185,
                 }}
@@ -1318,7 +1318,7 @@ export default function CockpitPage() {
         <span className="v3-updated tnum" data-cockpit-updated-at="1">实绩截至 · {data.filter_meta.updated_at || '—'}</span>
       </section>
 
-      <section className="v3-kpi-chain" data-testid="v135-cockpit-kpi-chain">
+      <section className={`v3-kpi-chain ${activeKpiCards.length > 4 ? 'is-multi' : ''}`} data-testid="v135-cockpit-kpi-chain">
         {activeKpiCards.map((c, idx) => (
           <Fragment key={c.key}>
             <div className="v3-kpi-chain-slot">
@@ -1453,6 +1453,40 @@ export default function CockpitPage() {
                           </svg>
                         );
                       })()}
+                      {c.key === 'prebuild' && (() => {
+                        const rawGap = Math.max(0, Number(kpis.capacity_gap_units || 0));
+                        const resolved = Math.max(0, Number(kpis.prebuild_resolved_units || 0));
+                        const ratio = rawGap > 0 ? Math.min(100, (resolved / rawGap) * 100) : 100;
+                        const fillW = Number(((ratio / 100) * 68).toFixed(1));
+                        const barColor = ratio >= 95 ? '#10b981' : ratio >= 50 ? '#0d9488' : '#f59e0b';
+                        return (
+                          <svg width="76" height="34" viewBox="0 0 76 34" fill="none">
+                            <text x="4" y="10" fontSize="8.5" fontWeight="600" fill="#64748b">化解率</text>
+                            <text x="72" y="10" fontSize="9" fontWeight="700" fill={barColor} textAnchor="end">{ratio.toFixed(0)}%</text>
+                            <rect x="4" y="15" width="68" height="8" rx="4" fill="#e2e8f0" />
+                            <rect x="4" y="15" width={Math.max(4, fillW)} height="8" rx="4" fill={barColor} />
+                            <text x="4" y="32" fontSize="7.5" fill="#94a3b8">0%</text>
+                            <text x="72" y="32" fontSize="7.5" fill="#94a3b8" textAnchor="end">全化解</text>
+                          </svg>
+                        );
+                      })()}
+                      {c.key === 'forecast_quality' && (() => {
+                        const acc = Math.max(0, Math.min(100, Number(kpis.backtest_accuracy_pct || 0)));
+                        const fillW = Number(((acc / 100) * 68).toFixed(1));
+                        const barColor = acc >= 90 ? '#10b981' : acc >= 80 ? '#f59e0b' : '#ef4444';
+                        const targetX = Number((4 + 0.9 * 68).toFixed(1));
+                        return (
+                          <svg width="76" height="34" viewBox="0 0 76 34" fill="none">
+                            <text x="4" y="10" fontSize="8.5" fontWeight="600" fill="#64748b">准确率</text>
+                            <text x="72" y="10" fontSize="9" fontWeight="700" fill={barColor} textAnchor="end">{acc.toFixed(0)}%</text>
+                            <rect x="4" y="15" width="68" height="8" rx="4" fill="#e2e8f0" />
+                            <rect x="4" y="15" width={Math.max(4, fillW)} height="8" rx="4" fill={barColor} />
+                            <line x1={targetX} y1="13" x2={targetX} y2="25" stroke="#475569" strokeWidth="1.2" strokeDasharray="1.5 1.5" />
+                            <text x="4" y="32" fontSize="7.5" fill="#94a3b8">0%</text>
+                            <text x="72" y="32" fontSize="7.5" fill="#94a3b8" textAnchor="end">目标90%</text>
+                          </svg>
+                        );
+                      })()}
                     </div>
                   </div>
                   <div className="v3-kpi-subline">{c.subLine}</div>
@@ -1462,7 +1496,7 @@ export default function CockpitPage() {
                 </article>
               </RichHoverCard>
             </div>
-            {idx < activeKpiCards.length - 1 && (
+            {activeKpiCards.length <= 4 && idx < activeKpiCards.length - 1 && (
               <div className="v3-kpi-arrow" aria-hidden="true">→</div>
             )}
           </Fragment>

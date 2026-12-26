@@ -181,7 +181,7 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
                     <th style={{ padding: '3px 4px' }}>商品 (SKU)</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>AI 误差</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>人工调后</th>
-                    <th style={{ padding: '3px 4px', textAlign: 'right' }}>FVA</th>
+                    <th style={{ padding: '3px 4px', textAlign: 'right' }}>调优增益</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>未来周策略</th>
                   </tr>
                 </thead>
@@ -259,7 +259,7 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
                     <th style={{ padding: '3px 4px' }}>商品 (SKU)</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>AI 误差</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>人工调后</th>
-                    <th style={{ padding: '3px 4px', textAlign: 'right' }}>FVA</th>
+                    <th style={{ padding: '3px 4px', textAlign: 'right' }}>调优增益</th>
                     <th style={{ padding: '3px 4px', textAlign: 'right' }}>采纳结论</th>
                   </tr>
                 </thead>

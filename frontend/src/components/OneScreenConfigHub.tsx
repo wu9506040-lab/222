@@ -678,7 +678,7 @@ export default function OneScreenConfigHub({ onOpenDeepTab }: { onOpenDeepTab?: 
                 {wizardStep >= 3 && wBacktest && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }}>
                     <div style={{ padding: 10, background: '#fff', borderRadius: 6, border: '1px solid #e2e8f0' }}>
-                      <div>基准 WAPE：<strong>{wBacktest.baseline_wape_pct}%</strong> → 影子 WAPE：<strong>{wBacktest.shadow_wape_pct}%</strong></div>
+                      <div>基准误差率：<strong>{wBacktest.baseline_wape_pct}%</strong> → 影子误差率：<strong>{wBacktest.shadow_wape_pct}%</strong></div>
                       <div>改善幅度：<strong>{wBacktest.wape_gain_pct >= 0 ? '+' : ''}{wBacktest.wape_gain_pct} pp</strong>（最低门槛 {wBacktest.min_required_gain_pct} pp）</div>
                       <div style={{ marginTop: 4 }}>
                         <span className={`pill ${wBacktest.recommended_publish ? 'pill-ok' : 'pill-warn'}`}>
