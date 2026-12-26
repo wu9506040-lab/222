@@ -314,7 +314,17 @@ _KEY_ALIASES: dict[str, str] = {
 }
 
 
+_POLICY_ENSURED_DBS: set[str] = set()
+
+
 def ensure_planning_policy_seeded(conn: sqlite3.Connection) -> None:
+    from backend.app.db.cache import get_conn_db_key, is_readonly_conn
+
+    db_key = get_conn_db_key(conn)
+    if db_key in _POLICY_ENSURED_DBS:
+        return
+    if is_readonly_conn(conn):
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS planning_policies (
@@ -332,6 +342,7 @@ def ensure_planning_policy_seeded(conn: sqlite3.Connection) -> None:
             "INSERT INTO planning_policies (id, template_code, policy_json, updated_by, updated_at) VALUES (1, ?, ?, ?, ?)",
             ("fmcg_standard", json.dumps(DEFAULT_POLICY, ensure_ascii=False), "系统默认", now_iso()),
         )
+    _POLICY_ENSURED_DBS.add(db_key)
 
 
 def _sync_downstream_tables(conn: sqlite3.Connection, policy: dict[str, Any], actor: str) -> None:
@@ -430,52 +441,59 @@ def _sync_downstream_tables(conn: sqlite3.Connection, policy: dict[str, Any], ac
 
 
 def get_shared_policy(conn: sqlite3.Connection) -> dict[str, Any]:
-    """读取当前 L1/L2 分层统一计划策略（含前端字段兼容映射）。"""
-    ensure_planning_policy_seeded(conn)
-    row = conn.execute("SELECT template_code, policy_json, updated_by, updated_at FROM planning_policies WHERE id = 1").fetchone()
-    merged = dict(DEFAULT_POLICY)
-    if row and row["policy_json"]:
-        try:
-            stored = json.loads(str(row["policy_json"]))
-            if isinstance(stored, dict):
-                merged.update(stored)
-        except Exception:
-            pass
-# 补充前端直接使用的便捷派生别名（保持双向一致）
-    merged["demand_fence_days"] = merged["demand_time_fence_days"]
-    merged["planning_fence_days"] = merged["planning_time_fence_days"]
-    merged["consumption_window_days"] = merged["planning_time_fence_days"]
-    merged["horizon_days"] = merged["aps_horizon_days"]
-    merged["safety_stock_days"] = merged["default_safety_stock_days"]
-    merged["transit_lead_days"] = merged["default_transit_lead_days"]
-    merged["process_scrap_rate"] = round(float(merged["process_scrap_pct"]) / 100.0, 4)
-    merged["release_window_days"] = merged["wo_release_fence_days"]
-    merged["cip_allergen_hours"] = round(float(merged["allergen_cip_minutes"]) / 60.0, 2)
-    merged["same_family_setup_min"] = merged["standard_changeover_minutes"]
-    merged["drp_transfer_priority"] = bool(merged["prefer_drp_transfer"])
+    """读取当前 L1/L2 分层统一计划策略（含版本感知缓存，消除高频循环内 500+ 次 DDL/SELECT）。"""
+    from backend.app.db.cache import cached_read
 
-    templates_out = [
-        {
-            "code": t["template_code"],
-            "name": t["template_name"],
-            "template_code": t["template_code"],
-            "template_name": t["template_name"],
-            "description": t["description"],
-            "highlights": t.get("highlights") or [],
+    def _load() -> dict[str, Any]:
+        ensure_planning_policy_seeded(conn)
+        try:
+            row = conn.execute("SELECT template_code, policy_json, updated_by, updated_at FROM planning_policies WHERE id = 1").fetchone()
+        except Exception:
+            row = None
+        merged = dict(DEFAULT_POLICY)
+        if row and row["policy_json"]:
+            try:
+                stored = json.loads(str(row["policy_json"]))
+                if isinstance(stored, dict):
+                    merged.update(stored)
+            except Exception:
+                pass
+        merged["demand_fence_days"] = merged["demand_time_fence_days"]
+        merged["planning_fence_days"] = merged["planning_time_fence_days"]
+        merged["consumption_window_days"] = merged["planning_time_fence_days"]
+        merged["horizon_days"] = merged["aps_horizon_days"]
+        merged["safety_stock_days"] = merged["default_safety_stock_days"]
+        merged["transit_lead_days"] = merged["default_transit_lead_days"]
+        merged["process_scrap_rate"] = round(float(merged["process_scrap_pct"]) / 100.0, 4)
+        merged["release_window_days"] = merged["wo_release_fence_days"]
+        merged["cip_allergen_hours"] = round(float(merged["allergen_cip_minutes"]) / 60.0, 2)
+        merged["same_family_setup_min"] = merged["standard_changeover_minutes"]
+        merged["drp_transfer_priority"] = bool(merged["prefer_drp_transfer"])
+
+        templates_out = [
+            {
+                "code": t["template_code"],
+                "name": t["template_name"],
+                "template_code": t["template_code"],
+                "template_name": t["template_name"],
+                "description": t["description"],
+                "highlights": t.get("highlights") or [],
+            }
+            for t in INDUSTRY_TEMPLATES.values()
+        ]
+        return {
+            "active_template": str(row["template_code"]) if row else "fmcg_standard",
+            "policy": merged,
+            "updated_by": str(row["updated_by"]) if row else "系统默认",
+            "updated_at": str(row["updated_at"]) if row else "",
+            "groups": POLICY_GROUPS,
+            "l0_workflow_groups": [],
+            "l1_kernel_groups": POLICY_GROUPS[:3],
+            "l2_fmcg_groups": POLICY_GROUPS[3:],
+            "templates": templates_out,
         }
-        for t in INDUSTRY_TEMPLATES.values()
-    ]
-    return {
-        "active_template": str(row["template_code"]) if row else "fmcg_standard",
-        "policy": merged,
-        "updated_by": str(row["updated_by"]) if row else "系统默认",
-        "updated_at": str(row["updated_at"]) if row else "",
-        "groups": POLICY_GROUPS,
-        "l0_workflow_groups": [],
-        "l1_kernel_groups": POLICY_GROUPS[:3],
-        "l2_fmcg_groups": POLICY_GROUPS[3:],
-        "templates": templates_out,
-    }
+
+    return cached_read(conn, "planning_policy", (), _load, ttl_sec=300.0)
 
 
 def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:

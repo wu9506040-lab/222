@@ -43,15 +43,7 @@ SUPPORTED_NODE_TYPES: tuple[str, ...] = (
 )
 
 
-def _safe_json(raw: Any, default: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return default
-    try:
-        return json.loads(str(raw))
-    except Exception:
-        return default
+from backend.app.core.utils import safe_json as _safe_json
 
 
 def _parse_ref(ref: str | None, node_type: str | None, node_id: str | None, version_id: str | None) -> tuple[str, str, str]:
@@ -67,16 +59,6 @@ def _parse_ref(ref: str | None, node_type: str | None, node_id: str | None, vers
 def _default_sku(conn: sqlite3.Connection) -> str:
     row = conn.execute("SELECT sku_id FROM skus WHERE status != '停产' ORDER BY sku_id ASC LIMIT 1").fetchone()
     return str(row["sku_id"]) if row else "SKU-1001"
-
-
-def _active_batch(conn: sqlite3.Connection) -> str:
-    try:
-        row = conn.execute("SELECT active_batch_id FROM enterprise_config WHERE id = 1").fetchone()
-        if row and row["active_batch_id"]:
-            return str(row["active_batch_id"])
-    except Exception:
-        pass
-    return "B20261207-03"
 
 
 def _active_forecast_version(conn: sqlite3.Connection) -> str:

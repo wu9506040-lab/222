@@ -99,6 +99,23 @@ DEFAULT_ALLOCATION_CHANNELS: tuple[tuple[str, int, float], ...] = (
 )
 
 
+
+def _refresh_aps_after_mutation(
+    conn: sqlite3.Connection,
+    factory: str = "all",
+    *,
+    plan_id: str = "方案C",
+    horizon_days: int = 14,
+) -> dict[str, Any]:
+    """统一清理 APS 生效缓存、递增写版本号并重算最新总览。"""
+    from backend.app.services import aps
+
+    conn.execute("DELETE FROM active_aps_meta")
+    conn.execute("DELETE FROM active_aps_schedule")
+    bump_write_version(conn)
+    return aps.get_aps_overview(conn, factory=factory, plan_id=plan_id, horizon_days=horizon_days)
+
+
 def _snapshot_before_aps_mutation(conn: sqlite3.Connection, action_label: str, target_ref: str, actor: str) -> str:
     from backend.app.services import snapshots as snapshot_service
 
@@ -357,11 +374,7 @@ def update_line_capacity(
         (ratio, ratio, lc),
     )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -408,11 +421,7 @@ def update_downtime_window(
         "UPDATE downtime_events SET start_date = ?, end_date = ?, impact_h = ? WHERE id = ?",
         (new_sd, new_sd, new_h, int(downtime_id)),
     )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -1114,10 +1123,7 @@ def apply_wo_intervention(
     else:
         raise ValueError(f"不支持的干预动作：{action}")
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     return {
         "mo_id": mo_id,
         "action": act,
@@ -1159,11 +1165,7 @@ def unfreeze_work_order(
         """,
         (note_txt, mo_id),
     )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=horizon_days)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=horizon_days)
     append_audit(
         conn,
         actor=actor,
@@ -1339,11 +1341,7 @@ def drag_move_work_order(
         """,
         (t_lc, str(lrow["line_name"]), str(lrow["factory_code"]), new_rate, new_hours, sd_clean, snapped_h, new_due, mo_id),
     )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    after_ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    after_ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     squeezed: list[dict[str, Any]] = []
     moved_item = None
     for it in (after_ov.get("active_plan", {}).get("items") or []):
@@ -1438,10 +1436,7 @@ def update_work_order_qty_or_lock(
         "UPDATE work_orders SET plan_qty = ?, plan_hours = ?, net_rate = ?, is_locked = ? WHERE mo_id = ?",
         (eff_qty, new_hours, rate_val, eff_locked, mo_id),
     )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -1552,11 +1547,7 @@ def update_sku_line_rate(
             (avg_line_rate, avg_line_rate, avg_line_rate, lc, wk_start_iso),
         )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -1662,11 +1653,7 @@ def update_line_daily_calendar(
             (delta_h, round(delta_h * rate, 1), round(delta_h * rate, 1), lc, wk_start),
         )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -1775,10 +1762,7 @@ def update_line_daily_calendar_batch(
                 (delta_h, round(delta_h * rate, 1), round(delta_h * rate, 1), lc, wk_start),
             )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -1900,11 +1884,7 @@ def create_downtime_event(
         )
     new_id = int(cur.lastrowid or 0)
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    after_ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    after_ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     pushed: list[dict[str, Any]] = []
     for it in (after_ov.get("active_plan", {}).get("items") or []):
         mid = str(it["mo_id"])
@@ -2011,11 +1991,7 @@ def update_downtime_lifecycle(
     else:
         raise ValueError(f"不支持的设备处置动作：{action}")
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -2054,11 +2030,7 @@ def delete_downtime_event(
 
     snap_id = _snapshot_before_aps_mutation(conn, f"取消检修窗口：#{downtime_id} ({row['line_code']})", str(downtime_id), actor)
     conn.execute("DELETE FROM downtime_events WHERE id = ?", (int(downtime_id),))
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -2133,11 +2105,7 @@ def create_work_order_managed(
             (new_mo_id, queue_note, actor, now_iso()),
         )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    after_ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    after_ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     squeezed: list[dict[str, Any]] = []
     for it in (after_ov.get("active_plan", {}).get("items") or []):
         mid = str(it["mo_id"])
@@ -2187,11 +2155,7 @@ def cancel_work_order(
     snap_id = _snapshot_before_aps_mutation(conn, f"取消工单：{mo_id} ({wo['sku_name']})", mo_id, actor)
     conn.execute("DELETE FROM work_orders WHERE mo_id = ?", (mo_id,))
     conn.execute("DELETE FROM aps_wo_interventions WHERE mo_id = ?", (mo_id,))
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -2287,11 +2251,7 @@ def split_work_order(
             f"由 {mo_id} 拆分出批次（{q2:,.0f}箱，齐套校验 {kit2['kitting_status']}）",
         ),
     )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -2378,11 +2338,7 @@ def merge_work_orders(
         conn.execute("DELETE FROM work_orders WHERE mo_id = ?", (dmo,))
         conn.execute("DELETE FROM aps_wo_interventions WHERE mo_id = ?", (dmo,))
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -3053,10 +3009,7 @@ def update_line_calendar_policy(
             (delta_wk_h, round(delta_wk_h * rate, 1), lc, cur_wk),
         )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -3257,10 +3210,7 @@ def parallel_add_sku_to_line(
             ),
         )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -3325,10 +3275,7 @@ def update_wo_overlap_and_station(
             "UPDATE production_lines SET parallel_stations = MAX(COALESCE(parallel_stations, 1), ?) WHERE line_code = ?",
             (new_slot, lc),
         )
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -3539,10 +3486,7 @@ def apply_safety_stock_balance(
         total_borrowed += borrow_q
         total_hours_freed += max(0.0, old_h - new_h)
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,
@@ -3648,10 +3592,7 @@ def apply_partial_delivery(
         ),
     )
 
-    conn.execute("DELETE FROM active_aps_meta")
-    conn.execute("DELETE FROM active_aps_schedule")
-    bump_write_version(conn)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = _refresh_aps_after_mutation(conn, factory=factory, horizon_days=14)
     append_audit(
         conn,
         actor=actor,

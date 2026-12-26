@@ -274,21 +274,6 @@ def ensure_lots_seeded(conn: sqlite3.Connection) -> None:
         )
 
 
-def get_qa_hold_qty_map(conn: sqlite3.Connection, sku_id: str | None = None) -> dict[str, float]:
-    """返回各 SKU 当前处于放行门禁（qc_hold）尚未可发的库存数量。"""
-    ensure_lots_seeded(conn)
-    if sku_id:
-        rows = conn.execute(
-            "SELECT sku_id, COALESCE(SUM(qty), 0) AS q FROM inventory_lots WHERE qc_status IN ('qc_hold', '待检', '待放行') AND sku_id = ? GROUP BY sku_id",
-            (sku_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT sku_id, COALESCE(SUM(qty), 0) AS q FROM inventory_lots WHERE qc_status IN ('qc_hold', '待检', '待放行') GROUP BY sku_id"
-        ).fetchall()
-    return {str(r["sku_id"]): float(r["q"] or 0.0) for r in rows}
-
-
 def get_lot_lifecycle_overview(
     conn: sqlite3.Connection,
     *,

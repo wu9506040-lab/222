@@ -29,6 +29,9 @@ def get_connection(db_path: Path | str | None = None) -> Any:
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    from backend.app.db.cache import register_conn_db_key
+
+    register_conn_db_key(conn, str(target.resolve()))
     return conn
 
 
@@ -52,7 +55,7 @@ def init_db(db_path: Path | str | None = None) -> Path:
 
 @contextmanager
 def db_session(db_path: Path | str | None = None) -> Iterator[Any]:
-    from backend.app.db.cache import bump_write_version
+    from backend.app.db.cache import bump_write_version, unregister_conn_db_key
 
     conn = get_connection(db_path)
     before_changes = conn.total_changes
@@ -65,6 +68,7 @@ def db_session(db_path: Path | str | None = None) -> Iterator[Any]:
         conn.rollback()
         raise
     finally:
+        unregister_conn_db_key(conn)
         conn.close()
 
 
@@ -86,21 +90,32 @@ def get_read_connection(db_path: Path | str | None = None) -> Any:
 
 @contextmanager
 def db_read_session(db_path: Path | str | None = None) -> Iterator[Any]:
+    from backend.app.db.cache import unregister_conn_db_key
+
     conn = get_read_connection(db_path)
     try:
         yield conn
     finally:
+        unregister_conn_db_key(conn)
         conn.close()
 
 
 def get_as_of_date(conn: Any, fallback: str | None = None) -> str:
-    """全站唯一计划基准日读取函数：优先读 enterprise_config.as_of_date，其次环境变量/今日。"""
-    try:
-        row = conn.execute("SELECT as_of_date FROM enterprise_config WHERE id = 1").fetchone()
-        if row and str(row["as_of_date"] or "").strip():
-            return str(row["as_of_date"])[:10]
-    except Exception:
-        pass
+    """全站唯一计划基准日读取函数：优先读 enterprise_config.as_of_date（带版本号轻量缓存），其次环境变量/今日。"""
+    from backend.app.db.cache import cached_fast
+
+    def _load() -> str:
+        try:
+            row = conn.execute("SELECT as_of_date FROM enterprise_config WHERE id = 1").fetchone()
+            if row and str(row["as_of_date"] or "").strip():
+                return str(row["as_of_date"])[:10]
+        except Exception:
+            pass
+        return ""
+
+    found = cached_fast(conn, "as_of_date", (), _load)
+    if found:
+        return found
     if fallback:
         return str(fallback)[:10]
     env_d = get_settings().default_as_of_date

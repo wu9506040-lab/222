@@ -651,10 +651,6 @@ def _climate_reference_segment(conn: Any, loc: dict[str, Any], start: date, end:
     return [], {"status": "offline", "message": "历史气候参考源不可达"}
 
 
-def _fallback_days(lat: float, start: date, end: date) -> list[dict[str, Any]]:
-    return [_estimate_climate_day(lat, start + timedelta(days=i)) for i in range((end - start).days + 1)]
-
-
 def _pick_kind(days: list[dict[str, Any]]) -> str:
     kinds = {str(d.get("data_kind") or "") for d in days}
     if not kinds:
@@ -1757,7 +1753,3 @@ def weather_preset_for_sandbox(conn: Any, *, location: str, start_date: str, end
     }
 
 
-def current_badge(conn: Any, *, factory: str = "all", force: bool = False) -> dict[str, Any]:
-    """顶栏天气胶囊数据。"""
-    cur = current_weather(conn, factory=factory, force=force)
-    return cur

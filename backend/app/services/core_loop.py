@@ -45,8 +45,16 @@ def _anchor_date(conn: sqlite3.Connection) -> date:
         return date.today()
 
 
+_V8_ENSURED_DBS: set[str] = set()
+
+
 def ensure_v8_schema(conn: sqlite3.Connection) -> None:
-    """幂等建表/加列：工艺副资源、执行进度、成品批次、出货、报工、客户效期红线与类比映射。"""
+    """幂等建表/加列：工艺副资源、执行进度、成品批次、出货、报工、客户效期红线与类比映射（只读连接安全跳过）。"""
+    from backend.app.db.cache import get_conn_db_key, is_readonly_conn
+
+    db_key = get_conn_db_key(conn)
+    if db_key in _V8_ENSURED_DBS or is_readonly_conn(conn):
+        return
     # 工艺路线：最大等待时限、班组/模具副资源、主备标记
     _add_col(conn, "routing_operations", "max_wait_hours", "REAL NOT NULL DEFAULT 0.0")
     _add_col(conn, "routing_operations", "crew_count", "INTEGER NOT NULL DEFAULT 0")
@@ -164,6 +172,7 @@ def ensure_v8_schema(conn: sqlite3.Connection) -> None:
 
     _ensure_default_routes(conn)
     _seed_customer_rules(conn)
+    _V8_ENSURED_DBS.add(db_key)
 
 
 def _ensure_default_routes(conn: sqlite3.Connection) -> int:

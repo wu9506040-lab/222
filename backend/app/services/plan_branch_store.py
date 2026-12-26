@@ -20,15 +20,7 @@ class BranchConflictError(ValueError):
     """乐观锁冲突：切出分支时的基线版本已过期（路由层映射为 HTTP 409）。"""
 
 
-def _safe_json(raw: Any, default: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return default
-    try:
-        return json.loads(str(raw))
-    except Exception:
-        return default
+from backend.app.core.utils import safe_json as _safe_json
 
 
 def _parse_hhmm(raw: str, fallback: tuple[int, int]) -> dt_time:

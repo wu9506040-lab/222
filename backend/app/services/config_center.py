@@ -64,7 +64,15 @@ def _mark_done(conn: sqlite3.Connection, key: str) -> None:
         _LOG.warning("_mark_done(%s) failed: %s", key, exc)
 
 
+_CFG_ENSURED_DBS: set[str] = set()
+
+
 def ensure_config_center_schema(conn: sqlite3.Connection) -> None:
+    from backend.app.db.cache import get_conn_db_key, is_readonly_conn
+
+    db_key = get_conn_db_key(conn)
+    if db_key in _CFG_ENSURED_DBS or is_readonly_conn(conn):
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sku_unit_conversions (
@@ -196,6 +204,7 @@ def ensure_config_center_schema(conn: sqlite3.Connection) -> None:
         planning_policy._sync_downstream_tables(conn, pol, "系统同步")
     except Exception as exc:
         _LOG.warning("ensure_config_center_schema sync planning_policy skipped: %s", exc)
+    _CFG_ENSURED_DBS.add(db_key)
 
 
 # ============================================================================
@@ -317,17 +326,6 @@ def to_base_qty(conn: sqlite3.Connection, sku_id: str, qty: float, unit: str | N
     if row is None:
         raise ValueError(f"单位「{u}」未在 SKU {sku_id} 换算表中配置（基础单位：{base}）")
     return round(float(qty) * float(row["factor_to_base"] or 1.0), 4)
-
-
-def unit_summary_text(conn: sqlite3.Connection, sku_id: str) -> str:
-    base = _sku_base_unit(conn, sku_id)
-    rows = conn.execute(
-        "SELECT unit_name, factor_to_base FROM sku_unit_conversions WHERE sku_id = ? AND is_base = 0 ORDER BY factor_to_base",
-        (sku_id,),
-    ).fetchall()
-    if not rows:
-        return f"基础单位 {base}"
-    return f"基础单位 {base}（" + "；".join(f"1{r['unit_name']}={float(r['factor_to_base']):g}{base}" for r in rows[:6]) + "）"
 
 
 # ============================================================================
@@ -1240,7 +1238,8 @@ def save_reconciliation(conn: sqlite3.Connection, actor: str = "系统") -> dict
 
 
 def get_reconciliation(conn: sqlite3.Connection) -> dict[str, Any]:
-    today_snap = save_reconciliation(conn, actor="系统")
+    """纯只读账实对账查询（严禁在 GET 路径调用 save_reconciliation 偷写 gov_recon_daily 与 audit_logs）。"""
+    today_snap = compute_reconciliation(conn)
     rows = [
         dict(r)
         for r in conn.execute(

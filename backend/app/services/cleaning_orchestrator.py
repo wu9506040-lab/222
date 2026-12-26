@@ -210,13 +210,7 @@ DEFAULT_CLEANING_PLAYBOOKS: list[dict[str, Any]] = [
 ]
 
 
-def _safe_json(raw: str | None, default: Any) -> Any:
-    if not raw:
-        return copy.deepcopy(default)
-    try:
-        return json.loads(raw)
-    except Exception:
-        return copy.deepcopy(default)
+from backend.app.core.utils import safe_json as _safe_json
 
 
 def ensure_cleaning_seeded(conn: sqlite3.Connection) -> None:

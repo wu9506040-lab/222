@@ -31,13 +31,7 @@ def _has_allergen(sku_name: str, category: str = "") -> bool:
     return bool(_ALLERGEN_RE.search(f"{sku_name} {category}"))
 
 
-def _load_policy(conn: sqlite3.Connection) -> dict[str, Any]:
-    try:
-        from backend.app.services import planning_policy
-
-        return dict(planning_policy.get_shared_policy(conn).get("policy") or {})
-    except Exception:
-        return {}
+from backend.app.core.utils import load_policy_dict as _load_policy
 
 
 def evaluate_smart_batching(

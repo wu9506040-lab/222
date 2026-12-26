@@ -197,31 +197,6 @@ def compute_tou_interval_cost(
     return total
 
 
-def compute_tou_slot_penalty_table(
-    duration_tenths: int,
-    day_len_tenths: int,
-    *,
-    day_start_hour: float = 8.0,
-    tariff: dict[str, float] | None = None,
-    schedule: tuple[tuple[float, float, str], ...] = DEFAULT_TOU_SCHEDULE,
-    energy_scale: float = 1.0,
-) -> list[int]:
-    """为 CP-SAT AddElement 构建按日内开工时刻索引的真实峰谷电价超出谷电基线的整数惩罚表。"""
-    tmap = tariff or DEFAULT_TOU_TARIFF
-    valley_rate = float(tmap.get("valley", 0.45))
-    dur_h = max(0.1, min(duration_tenths, max(day_len_tenths, 10)) / 10.0)
-    valley_base = dur_h * valley_rate
-    table: list[int] = []
-    scale = max(0.1, float(energy_scale))
-    for tod in range(max(1, day_len_tenths)):
-        st_h = float(day_start_hour) + (tod / 10.0)
-        actual_cost = compute_tou_interval_cost(st_h, dur_h, tariff=tmap, schedule=schedule)
-        excess = max(0.0, actual_cost - valley_base)
-        # 转换为整数分（乘以 100）以保留峰/平/谷梯度精度
-        table.append(int(round(excess * 100.0 * scale)))
-    return table
-
-
 def _is_blocking_downtime_event(ev: dict[str, Any]) -> bool:
     status = str(ev.get("status") or "active").strip().lower()
     if status == "recovered":
@@ -323,51 +298,6 @@ def build_line_working_calendar(
         )
         cum_start += cap_tenths
     return cal
-
-
-def _build_wall_clock_tables(
-    cal_days: list[dict[str, Any]],
-    max_working_tenths: int,
-    step: int = 1,
-) -> tuple[list[int], list[int]]:
-    """构造工作时间坐标 -> 真实日历绝对时钟（自 week_start 00:00 起的 0.1h 单位）的起点/终点查找表。"""
-    n_entries = (max_working_tenths // step) + 2
-    start_tbl = [0] * n_entries
-    end_tbl = [0] * n_entries
-
-    # 定位每个工作时刻所在日历日
-    working_days = [d for d in cal_days if d["cap_tenths"] > 0]
-    if not working_days:
-        for idx in range(n_entries):
-            w = idx * step
-            start_tbl[idx] = w
-            end_tbl[idx] = w
-        return start_tbl, end_tbl
-
-    w_idx = 0
-    for idx in range(n_entries):
-        t = idx * step
-        # 起点映射：t == cum_end 时落入下一个工作日的开工时刻
-        while w_idx + 1 < len(working_days) and t >= working_days[w_idx]["cum_end_tenths"]:
-            w_idx += 1
-        d_s = working_days[w_idx]
-        off_s = max(0, t - d_s["cum_start_tenths"])
-        start_tbl[idx] = d_s["day_offset"] * 240 + int(round(d_s["day_start_hour"] * 10.0)) + off_s
-
-    e_idx = 0
-    for idx in range(n_entries):
-        t = idx * step
-        if t == 0:
-            end_tbl[idx] = start_tbl[0]
-            continue
-        # 终点映射：t == cum_end 时仍属于当日收工时刻（不跨到次日）
-        while e_idx + 1 < len(working_days) and t > working_days[e_idx]["cum_end_tenths"]:
-            e_idx += 1
-        d_e = working_days[e_idx]
-        off_e = max(0, t - d_e["cum_start_tenths"])
-        end_tbl[idx] = d_e["day_offset"] * 240 + int(round(d_e["day_start_hour"] * 10.0)) + off_e
-
-    return start_tbl, end_tbl
 
 
 def map_working_interval_to_calendar(

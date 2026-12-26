@@ -31,10 +31,6 @@ V74_INTEGRITY_FLAG = "v74_integrity_clean_v1"
 TARGET_HISTORY_WEEKS = 104
 
 
-def _week_dates(start: date) -> list[date]:
-    return [start + timedelta(days=7 * i) for i in range(TARGET_HISTORY_WEEKS)]
-
-
 def ensure_two_year_history(conn: sqlite3.Connection) -> dict[str, int]:
     """将 sales_history 补齐到 104 个完整自然周（保留已有记录 100% 不动）。"""
     stats_row = conn.execute(

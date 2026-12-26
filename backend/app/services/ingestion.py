@@ -1676,7 +1676,7 @@ def suggest_unit_conversions_from_names(
     base_uom: str = "箱",
 ) -> list[dict[str, Any]]:
     """从品名规格（如 `245ml×24瓶/箱`、`12PCS/套`）自动提取单位换算建议，零硬编码。"""
-    pattern = re.compile(r"(\d+(?:\.\d+)?)\s*(瓶|盒|袋|听|支|罐|件|个|包|PCS|pcs|片|套)\s*/\s*(箱|套|托|打|组)")
+    pattern = re.compile(r"(\d+(?:\.\d+)?)\s*(瓶|盒|袋|听|支|罐|件|个|包|PCS|pcs|片|套)\s*/\s*(箱|套|托|打|组|盒|提|包|板)")
     seen: set[tuple[str, str]] = set()
     suggestions: list[dict[str, Any]] = []
     for r in rows:

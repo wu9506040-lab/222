@@ -13,7 +13,7 @@ from backend.app.api.auth_guard import (
 )
 from backend.app.api.deps import err, ok
 from backend.app.api.routers._common import _ensure_plan_version_writable, _validate_date_range, _validate_factory
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import consensus, forecasting
 
 router = APIRouter()
@@ -177,7 +177,7 @@ def demand_consensus(
 ) -> Any:
     if (bad := _validate_date_range(start_date, end_date)) is not None:
         return bad
-    with db_session() as conn:
+    with db_read_session() as conn:
         if (bad_f := _validate_factory(conn, factory)) is not None:
             return bad_f
         return ok(

@@ -2436,6 +2436,56 @@ def get_aps_overview(
     end_date: str | None = None,
     solver_mode: str | None = None,
 ) -> dict[str, Any]:
+    """实时求解或读取生效排程表（带写版本号感知缓存，消除重复 CP-SAT 求解）。"""
+    from backend.app.db.cache import cached_read
+
+    ck = (
+        str(factory or "all"),
+        str(plan_id or ""),
+        allow_overtime,
+        optimize_changeover,
+        enforce_freeze,
+        bool(enforce_kitting),
+        horizon_days,
+        str(start_date or ""),
+        str(end_date or ""),
+        str(solver_mode or ""),
+    )
+    return cached_read(
+        conn,
+        "aps:overview",
+        ck,
+        lambda: _get_aps_overview_uncached(
+            conn,
+            factory=factory,
+            plan_id=plan_id,
+            allow_overtime=allow_overtime,
+            optimize_changeover=optimize_changeover,
+            enforce_freeze=enforce_freeze,
+            enforce_kitting=enforce_kitting,
+            horizon_days=horizon_days,
+            start_date=start_date,
+            end_date=end_date,
+            solver_mode=solver_mode,
+        ),
+        ttl_sec=180.0,
+    )
+
+
+def _get_aps_overview_uncached(
+    conn: sqlite3.Connection,
+    *,
+    factory: str | None = None,
+    plan_id: str | None = None,
+    allow_overtime: bool | None = None,
+    optimize_changeover: bool | None = None,
+    enforce_freeze: bool | None = None,
+    enforce_kitting: bool = True,
+    horizon_days: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    solver_mode: str | None = None,
+) -> dict[str, Any]:
     """实时求解方案 A/B/C 或读取唯一生效排程表，支持 3~90 天任意排程跨度、自定义起始日期与 CP-SAT / 启发式求解器切换。"""
     import copy
     from backend.app.services import planning_policy

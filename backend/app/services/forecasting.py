@@ -1193,48 +1193,6 @@ def _impute_stockout_series(
     return imputed, imputed_cnt
 
 
-def _apply_promo_pull_and_hangover(
-    base_vec: np.ndarray,
-    promo_lifts: list[float],
-    *,
-    pull_ratio: float = 0.15,
-    hangover_ratio: float = 0.28,
-) -> tuple[np.ndarray, dict[str, Any]]:
-    """P1-2 促销前吸与促后透支回落（Hangover）：当某周存在显著促销拉升时，前 1 周小幅透支（观望/蓄水），后 1~2 周出现自然消化回落，确保净增量口径真实可控。"""
-    vec = np.array(base_vec, dtype=float).copy()
-    n = len(vec)
-    total_lift = 0.0
-    total_pull = 0.0
-    total_hangover = 0.0
-    affected_weeks: list[int] = []
-    for i in range(min(n, len(promo_lifts))):
-        lift = float(promo_lifts[i] or 0.0)
-        if lift <= 1.0:
-            continue
-        affected_weeks.append(i)
-        total_lift += lift
-        vec[i] += lift
-        if i - 1 >= 0:
-            pull = min(vec[i - 1] * 0.18, lift * pull_ratio)
-            vec[i - 1] = max(0.0, vec[i - 1] - pull)
-            total_pull += pull
-        if i + 1 < n:
-            h1 = min(vec[i + 1] * 0.25, lift * hangover_ratio * 0.68)
-            vec[i + 1] = max(0.0, vec[i + 1] - h1)
-            total_hangover += h1
-        if i + 2 < n:
-            h2 = min(vec[i + 2] * 0.15, lift * hangover_ratio * 0.32)
-            vec[i + 2] = max(0.0, vec[i + 2] - h2)
-            total_hangover += h2
-    return np.maximum(0.0, vec), {
-        "promo_weeks": affected_weeks,
-        "gross_lift_qty": round(total_lift, 1),
-        "pull_forward_qty": round(total_pull, 1),
-        "hangover_dip_qty": round(total_hangover, 1),
-        "net_incremental_qty": round(total_lift - total_pull - total_hangover, 1),
-    }
-
-
 def run_demand_pipeline(
     conn: sqlite3.Connection,
     *,
@@ -1652,6 +1610,26 @@ def _resolve_version(conn: sqlite3.Connection, version: str | None) -> str:
 
 
 def get_three_layer_weekly_rows(
+    conn: sqlite3.Connection,
+    *,
+    version: str | None = None,
+    factory: str | None = None,
+    sku_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """计算全部或指定过滤条件下的三层周度预测明细（带写版本号感知缓存）。"""
+    from backend.app.db.cache import cached_read
+
+    fac = (factory or "all").strip() or "all"
+    return cached_read(
+        conn,
+        "forecast:three_layer_rows",
+        (str(version or ""), fac, str(sku_id or "")),
+        lambda: _get_three_layer_weekly_rows_uncached(conn, version=version, factory=fac, sku_id=sku_id),
+        ttl_sec=180.0,
+    )
+
+
+def _get_three_layer_weekly_rows_uncached(
     conn: sqlite3.Connection,
     *,
     version: str | None = None,

@@ -667,6 +667,36 @@ def get_consensus_board(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> dict[str, Any]:
+    """S&OP 共识矩阵（带写版本号感知缓存，消除 19s/6210 SQL 重复重算）。"""
+    from backend.app.db.cache import cached_read
+
+    fac = (factory or "all").strip() or "all"
+    h_weeks = max(2, min(52, int(horizon_weeks)))
+    return cached_read(
+        conn,
+        "consensus:board",
+        (str(version or ""), fac, h_weeks, str(start_date or ""), str(end_date or "")),
+        lambda: _get_consensus_board_uncached(
+            conn,
+            version=version,
+            factory=fac,
+            horizon_weeks=h_weeks,
+            start_date=start_date,
+            end_date=end_date,
+        ),
+        ttl_sec=180.0,
+    )
+
+
+def _get_consensus_board_uncached(
+    conn: sqlite3.Connection,
+    *,
+    version: str | None = None,
+    factory: str = "all",
+    horizon_weeks: int = 8,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> dict[str, Any]:
     """S&OP 共识矩阵 + 选中周需求构成；严格闭合 base + seasonal + activity - pullforward。"""
     ver = forecasting._resolve_version(conn, version)
     h_weeks = max(2, min(52, int(horizon_weeks)))

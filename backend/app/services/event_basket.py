@@ -28,17 +28,6 @@ MATERIAL_KEYWORDS: list[tuple[str, str]] = [
 ]
 
 
-def get_active_event_keywords(conn: Any) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
-    """动态读取生效行业包的品类关键词与物料同义词（blank/非食品行业零食品泄漏）。"""
-    pack = _ip_eb.get_active_pack(conn)
-    cats = dict(pack.get("event_category_keywords") or {})
-    mats = [
-        (str(p[0]), str(p[1]))
-        for p in (pack.get("material_synonyms") or [])
-        if isinstance(p, (list, tuple)) and len(p) >= 2
-    ]
-    return cats, mats
-
 CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
 
@@ -1068,10 +1057,3 @@ def item_ops(conn: Any, item: dict[str, Any], *, factory: str, note_prefix: str 
     return []
 
 
-def build_all_item_ops(conn: Any, items: list[dict[str, Any]], *, factory: str) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for it in items:
-        if not it.get("enabled", True):
-            continue
-        out.extend(item_ops(conn, it, factory=factory))
-    return out

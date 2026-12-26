@@ -35,15 +35,7 @@ _DEFAULT_HOLIDAYS: tuple[tuple[str, str, str, str, str, float, float, int, int, 
 )
 
 
-def _safe_json(raw: Any, default: Any) -> Any:
-    if isinstance(raw, (dict, list)):
-        return raw
-    if not raw:
-        return default
-    try:
-        return json.loads(str(raw))
-    except Exception:
-        return default
+from backend.app.core.utils import safe_json as _safe_json
 
 
 def _as_of_date(conn: sqlite3.Connection, as_of: str | None = None) -> date:
@@ -61,13 +53,7 @@ def _as_of_date(conn: sqlite3.Connection, as_of: str | None = None) -> date:
     return date(2026, 12, 7)
 
 
-def _load_policy(conn: sqlite3.Connection) -> dict[str, Any]:
-    try:
-        from backend.app.services import planning_policy
-
-        return dict(planning_policy.get_shared_policy(conn).get("policy") or {})
-    except Exception:
-        return {}
+from backend.app.core.utils import load_policy_dict as _load_policy
 
 
 def ensure_event_calendar_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:

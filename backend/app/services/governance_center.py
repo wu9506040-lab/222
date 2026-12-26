@@ -21,12 +21,6 @@ def ensure_governance_center_seeded(conn: Any) -> None:
     config_center.ensure_config_center_schema(conn)
 
 
-def _recon_snapshot(conn: Any, recon_date: str) -> dict[str, Any]:
-    from backend.app.services import config_center
-
-    return config_center.compute_reconciliation(conn, recon_date)
-
-
 def _policy_payload(conn: Any) -> dict[str, Any]:
     rows = [
         dict(r)

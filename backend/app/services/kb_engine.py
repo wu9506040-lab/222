@@ -71,25 +71,6 @@ def detect_rule_conflicts(conn: Any) -> list[dict[str, Any]]:
     return conflicts
 
 
-def list_active_rules_in_window(conn: Any, *, as_of: str | None = None) -> list[dict[str, Any]]:
-    """按当前日期过滤已生效且在有效期时间窗内的知识库规则，按优先级降序返回。"""
-    today = as_of or date.today().isoformat()
-    rows = conn.execute("SELECT * FROM knowledge_rules WHERE status = '生效' ORDER BY rule_id ASC").fetchall()
-    valid: list[dict[str, Any]] = []
-    for r in rows:
-        d = dict(r)
-        ef = str(d.get("effective_from") or "").strip()
-        et = str(d.get("effective_to") or "").strip()
-        if ef and today < ef:
-            continue
-        if et and today > et:
-            continue
-        d["priority"] = int(d.get("priority") or 50)
-        valid.append(d)
-    valid.sort(key=lambda x: (-x["priority"], x["rule_id"]))
-    return valid
-
-
 def chunk_and_index_document(
     conn: Any,
     *,

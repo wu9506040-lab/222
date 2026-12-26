@@ -51,38 +51,6 @@ def ensure_data_hub_seeded(conn: Any) -> None:
         )
 
 
-def resolve_external_code(
-    conn: Any,
-    external_code_or_name: str,
-    *,
-    entity_type: str | None = None,
-) -> dict[str, Any] | None:
-    """将 ERP/OMS/MES 外部编码或商品别名解析为平台标准内部编码（如 DY-6901002 -> SKU-1002）。"""
-    ensure_data_hub_seeded(conn)
-    q = (external_code_or_name or "").strip()
-    if not q:
-        return None
-    if entity_type:
-        row = conn.execute(
-            """
-            SELECT * FROM entity_id_mapping
-            WHERE entity_type = ? AND (UPPER(external_code) = UPPER(?) OR external_name LIKE ?)
-            ORDER BY confidence DESC LIMIT 1
-            """,
-            (entity_type, q, f"%{q}%"),
-        ).fetchone()
-    else:
-        row = conn.execute(
-            """
-            SELECT * FROM entity_id_mapping
-            WHERE UPPER(external_code) = UPPER(?) OR external_name LIKE ?
-            ORDER BY confidence DESC LIMIT 1
-            """,
-            (q, f"%{q}%"),
-        ).fetchone()
-    return dict(row) if row else None
-
-
 def upsert_mdm_mapping(
     conn: Any,
     *,

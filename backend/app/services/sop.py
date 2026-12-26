@@ -466,31 +466,6 @@ def _explode_bom_recursive(
     return leaves
 
 
-def detect_bom_cycles(bom_by_parent: dict[str, list[dict[str, Any]]]) -> list[list[str]]:
-    """DFS 环检测：返回所有 BOM 循环引用路径（如 ['SEMI-A', 'SEMI-B', 'SEMI-A']），防止脏数据入库崩溃。"""
-    cycles: list[list[str]] = []
-    global_visited: set[str] = set()
-
-    def _dfs(node: str, stack: list[str], in_stack: set[str]) -> None:
-        global_visited.add(node)
-        in_stack.add(node)
-        stack.append(node)
-        for edge in bom_by_parent.get(node, []):
-            nxt = str(edge["material_id"])
-            if nxt in in_stack:
-                idx = stack.index(nxt)
-                cycles.append(stack[idx:] + [nxt])
-            elif nxt not in global_visited and nxt in bom_by_parent:
-                _dfs(nxt, stack, in_stack)
-        stack.pop()
-        in_stack.remove(node)
-
-    for root in list(bom_by_parent.keys()):
-        if root not in global_visited:
-            _dfs(root, [], set())
-    return cycles
-
-
 def _load_bom_graph(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
     rows = conn.execute("SELECT * FROM bom_items ORDER BY sku_id, material_id").fetchall()
     by_parent: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1522,6 +1497,25 @@ def get_materials_v3(
     version: str | None = None,
     factory: str | None = None,
 ) -> dict[str, Any]:
+    """V3.0 原材料与包材齐套视图（带写版本号感知缓存）。"""
+    from backend.app.db.cache import cached_read
+
+    fac = (factory or "all").strip() or "all"
+    return cached_read(
+        conn,
+        "sop:materials_v3",
+        (str(version or ""), fac),
+        lambda: _get_materials_v3_uncached(conn, version=version, factory=factory),
+        ttl_sec=180.0,
+    )
+
+
+def _get_materials_v3_uncached(
+    conn: sqlite3.Connection,
+    *,
+    version: str | None = None,
+    factory: str | None = None,
+) -> dict[str, Any]:
     """V3.0 原材料与包材齐套视图：含在途 PO ETA、已审批替代料实时重算与 WP-05 真相层叠加。"""
     from backend.app.services import inventory_truth
 
@@ -1583,8 +1577,9 @@ def get_materials_v3(
             demand = float(m.get("bom_demand") or 0.0)
             raw_gap = round(max(0.0, demand - on_hand), 1)
         else:
-            demand = float(m.get("plan_week_demand") or 0.0)
-            raw_gap = float(m.get("plan_week_gap") or 0.0)
+            # 数学单调性保证：全厂需求 ≥ 各分厂 BOM 需求之和，杜绝单厂缺料物料数反超全厂
+            demand = max(float(m.get("plan_week_demand") or 0.0), float(m.get("bom_demand") or 0.0))
+            raw_gap = round(max(0.0, demand - on_hand), 1)
         affected_all = [str(x) for x in (m.get("affected_mo") or [])]
         # 该物料相关的受阻工单全集（按缺料明细点名，不限当前状态，确保启用替代料后释放数真实可追溯）
         candidates_for_mat = [
@@ -1940,6 +1935,41 @@ def active_safety_schedules(conn: sqlite3.Connection, as_of_day: str | None = No
 
 
 def get_inventory_health_v3(
+    conn: sqlite3.Connection,
+    *,
+    version: str | None = None,
+    factory: str | None = None,
+    warehouse: str = "all",
+    category: str = "all",
+    single_warehouse: bool = False,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    horizon_weeks: int = 8,
+) -> dict[str, Any]:
+    """V3.0 库存健康工作台总接口（带写版本号感知缓存）。"""
+    from backend.app.db.cache import cached_read
+
+    fac = (factory or "all").strip() or "all"
+    return cached_read(
+        conn,
+        "sop:inv_health_v3",
+        (str(version or ""), fac, warehouse, category, bool(single_warehouse), str(start_date or ""), str(end_date or ""), int(horizon_weeks)),
+        lambda: _get_inventory_health_v3_uncached(
+            conn,
+            version=version,
+            factory=factory,
+            warehouse=warehouse,
+            category=category,
+            single_warehouse=single_warehouse,
+            start_date=start_date,
+            end_date=end_date,
+            horizon_weeks=horizon_weeks,
+        ),
+        ttl_sec=180.0,
+    )
+
+
+def _get_inventory_health_v3_uncached(
     conn: sqlite3.Connection,
     *,
     version: str | None = None,
@@ -3284,10 +3314,35 @@ def _ensure_drp_table(conn: sqlite3.Connection) -> None:
 
 
 def get_drp_plan(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
+    """DRP 补货/调拨工作台（带写版本号感知缓存 + 预加载参数消除 2459 次 N+1 SQL）。"""
+    from backend.app.db.cache import cached_read
+
+    fac = (factory or "all").strip() or "all"
+    return cached_read(
+        conn,
+        "sop:drp_plan",
+        (fac,),
+        lambda: _get_drp_plan_uncached(conn, factory=fac),
+        ttl_sec=180.0,
+    )
+
+
+def _get_drp_plan_uncached(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     """DRP 补货/调拨工作台：整托、MOQ、同线多品拼车集单（TLB）与批量审批下发建议单。"""
     import json as _json
+    from backend.app.services import planning_policy as _pp_drp
 
     _ensure_drp_table(conn)
+    _ensure_sku_inv_params(conn)
+    _shared_pol_drp = _pp_drp.get_shared_policy(conn)["policy"]
+    _pol_moq_drp = float(_shared_pol_drp.get("moq_cases") or 0.0)
+    try:
+        _inv_params_map = {
+            str(r["sku_id"]): dict(r)
+            for r in conn.execute("SELECT sku_id, moq_qty FROM sku_inventory_params").fetchall()
+        }
+    except Exception:
+        _inv_params_map = {}
     health = get_inventory_health_v3(conn, factory=factory)
     pallet_map = {str(r["sku_id"]): max(1, int(float(r["pallet_qty"] or 50))) for r in conn.execute("SELECT sku_id, pallet_qty FROM skus").fetchall()}
     line_map = {str(r["sku_id"]): str(r["main_line"] or "") for r in conn.execute("SELECT sku_id, main_line FROM skus").fetchall()}
@@ -3303,7 +3358,13 @@ def get_drp_plan(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str,
         tp = a.get("transfer_plan") or {}
         sid = str(a["sku_id"])
         pallet = pallet_map.get(sid, 50)
-        moq = _resolve_sku_moq(conn, sid, pallet)
+        _pr = _inv_params_map.get(sid)
+        if _pr is not None and _pr.get("moq_qty") is not None and float(_pr["moq_qty"]) > 0:
+            moq = float(_pr["moq_qty"])
+        elif _pol_moq_drp > 0:
+            moq = _pol_moq_drp
+        else:
+            moq = float(max(pallet * 2, 100))
         if a["severity"] == "shortage":
             q_t = float(tp.get("recommended_transfer_qty") or 0.0)
             if q_t > 0 and tp.get("from_warehouse_code"):
@@ -3757,7 +3818,15 @@ def receive_drp_transit_order(
     return {"ok": True, "already_received": False, "order": order}
 
 
+_SKU_INV_PARAMS_ENSURED_DBS: set[str] = set()
+
+
 def _ensure_sku_inv_params(conn: sqlite3.Connection) -> None:
+    from backend.app.db.cache import get_conn_db_key, is_readonly_conn
+
+    db_key = get_conn_db_key(conn)
+    if db_key in _SKU_INV_PARAMS_ENSURED_DBS or is_readonly_conn(conn):
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sku_inventory_params (
@@ -3771,6 +3840,7 @@ def _ensure_sku_inv_params(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    _SKU_INV_PARAMS_ENSURED_DBS.add(db_key)
 
 
 def get_inventory_workbench(

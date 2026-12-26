@@ -25,22 +25,15 @@ def _as_of_date(conn: sqlite3.Connection, as_of: str | None = None) -> date:
             return date.fromisoformat(str(as_of)[:10])
         except ValueError:
             pass
+    from backend.app.db.connection import get_as_of_date
+
     try:
-        row = conn.execute("SELECT as_of_date FROM enterprise_config WHERE id = 1").fetchone()
-        if row and row["as_of_date"]:
-            return date.fromisoformat(str(row["as_of_date"])[:10])
-    except Exception:
-        pass
-    return date(2026, 12, 7)
+        return date.fromisoformat(get_as_of_date(conn, fallback="2026-12-07")[:10])
+    except ValueError:
+        return date(2026, 12, 7)
 
 
-def _load_policy(conn: sqlite3.Connection) -> dict[str, Any]:
-    try:
-        from backend.app.services import planning_policy
-
-        return dict(planning_policy.get_shared_policy(conn).get("policy") or {})
-    except Exception:
-        return {}
+from backend.app.core.utils import load_policy_dict as _load_policy
 
 
 def _get_channel_min_ratio(conn: sqlite3.Connection, channel: str | None) -> float:
@@ -69,19 +62,20 @@ _LOTS_SEEDED_DBS: set[str] = set()
 
 
 def _truth_db_key(conn: Any) -> str:
-    import os
+    from backend.app.db.cache import get_conn_db_key
 
-    return os.environ.get("PLATFORM_DB_PATH") or os.environ.get("DATABASE_URL") or str(id(conn))
+    return get_conn_db_key(conn)
 
 
 def ensure_material_lots_seeded(conn: sqlite3.Connection, *, as_of: str | None = None) -> int:
-    """幂等初始化原料 FEFO 批次台账（含 QMS 隔离批次精确对齐，按库路径记忆跳过重复 DDL）。"""
-    try:
-        qrow = conn.execute("PRAGMA query_only").fetchone()
-        if qrow is not None and int(qrow[0] or 0) == 1:
-            return 0
-    except Exception:
-        pass
+    """幂等初始化原料 FEFO 批次台账（先查内存集合再探测 query_only，消除 625 次无谓 PRAGMA）。"""
+    db_key = _truth_db_key(conn)
+    if db_key in _LOTS_SEEDED_DBS:
+        return 0
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return 0
     from backend.app.services import aps_enterprise_constraints
 
     db_key = _truth_db_key(conn)
