@@ -13,8 +13,15 @@ import zlib
 
 _logger = logging.getLogger(__name__)
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def now_iso() -> str:
+    return datetime.now(_CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 _PG_POOL_LOCK = threading.Lock()
 _PG_POOLS: dict[str, Any] = {}

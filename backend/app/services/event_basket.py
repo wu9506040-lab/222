@@ -450,7 +450,7 @@ def _try_llm_parse_event(conn: Any, text: str) -> dict[str, Any] | None:
     if conn is None:
         return None
     try:
-        from backend.app.agent.llm_client import chat_json, get_effective_llm_config
+        from backend.app.core.llm_client import chat_json, get_effective_llm_config
 
         cfg = get_effective_llm_config(conn)
         if not cfg.enabled or not cfg.api_key:

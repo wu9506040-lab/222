@@ -238,3 +238,146 @@ def test_aps_modular_exports_and_zero_circular_imports():
             dfs(m, [m])
 
     assert not cycles, f"检测到模块间顶层循环导入: {cycles}"
+
+
+def test_strict_layered_architecture_and_acyclic_boundaries():
+    """全站严格 7 层单向依赖守卫：0 跨层反向导入、0 顶层环、0 双向互引、基础层全无环、最大 SCC ≤ 6。"""
+    from collections import defaultdict
+
+    app_root = PROJECT_ROOT / "backend" / "app"
+    mods: dict[str, Path] = {}
+    for fp in sorted(app_root.rglob("*.py")):
+        rel = fp.relative_to(app_root).with_suffix("")
+        parts = list(rel.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        mods[".".join(parts) if parts else "__root__"] = fp
+
+    def layer_of(m: str) -> int:
+        if m == "config":
+            return 0
+        if m == "db" or m.startswith("db."):
+            return 1
+        if m == "core" or m.startswith("core."):
+            return 2
+        if m == "services" or m.startswith("services."):
+            return 3
+        if m == "agent" or m.startswith("agent."):
+            return 4
+        if m == "api" or m.startswith("api."):
+            return 5
+        if m == "main":
+            return 6
+        return 3
+
+    def resolve_mod(cur: str, node: ast.AST) -> list[str]:
+        if isinstance(node, ast.Import):
+            out: list[str] = []
+            for a in node.names:
+                if a.name.startswith("backend.app."):
+                    m = a.name[len("backend.app.") :]
+                    if m in mods:
+                        out.append(m)
+            return out
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level > 0:
+                base = cur.split(".")[: -node.level]
+                full = ".".join(base + ([mod] if mod else []))
+            elif mod.startswith("backend.app."):
+                full = mod[len("backend.app.") :]
+            elif mod == "backend.app":
+                full = ""
+            else:
+                return []
+            out = []
+            for a in node.names:
+                cand = f"{full}.{a.name}" if full else a.name
+                if cand in mods:
+                    out.append(cand)
+                elif full in mods:
+                    out.append(full)
+            return out
+        return []
+
+    all_edges: set[tuple[str, str]] = set()
+    top_edges: set[tuple[str, str]] = set()
+    upward: list[str] = []
+
+    for m, fp in mods.items():
+        tree = ast.parse(fp.read_text(encoding="utf-8"))
+
+        def walk(node: ast.AST, in_func: bool = False) -> None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                in_func = True
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for dst in resolve_mod(m, node):
+                    if dst in mods and dst != m:
+                        all_edges.add((m, dst))
+                        if not in_func:
+                            top_edges.add((m, dst))
+                        if layer_of(m) < layer_of(dst):
+                            upward.append(f"{m} (L{layer_of(m)}) -> {dst} (L{layer_of(dst)}) @ line {getattr(node, 'lineno', 0)}")
+            for ch in ast.iter_child_nodes(node):
+                walk(ch, in_func)
+
+        walk(tree, False)
+
+    assert not upward, "检测到跨层向上反向导入:\n" + "\n".join(sorted(set(upward)))
+
+    def tarjan_sccs(nodes: set[str], edge_set: set[tuple[str, str]]) -> list[list[str]]:
+        adj: dict[str, set[str]] = defaultdict(set)
+        for s, d in edge_set:
+            if s in nodes and d in nodes:
+                adj[s].add(d)
+        idx = 0
+        stack: list[str] = []
+        on_stack: set[str] = set()
+        index: dict[str, int] = {}
+        low: dict[str, int] = {}
+        sccs: list[list[str]] = []
+
+        def strong(v: str) -> None:
+            nonlocal idx
+            index[v] = low[v] = idx
+            idx += 1
+            stack.append(v)
+            on_stack.add(v)
+            for w in sorted(adj.get(v, ())):
+                if w not in index:
+                    strong(w)
+                    low[v] = min(low[v], low[w])
+                elif w in on_stack:
+                    low[v] = min(low[v], index[w])
+            if low[v] == index[v]:
+                comp: list[str] = []
+                while True:
+                    w = stack.pop()
+                    on_stack.remove(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1:
+                    sccs.append(sorted(comp))
+
+        for n in sorted(nodes):
+            if n not in index:
+                strong(n)
+        return sccs
+
+    all_nodes = set(mods.keys())
+    top_sccs = tarjan_sccs(all_nodes, top_edges)
+    assert not top_sccs, f"检测到全站顶层 import 循环依赖: {top_sccs}"
+
+    # db / core / agent / api 各自内部必须严格 0 环
+    for prefix in ("db", "core", "agent", "api"):
+        sub_nodes = {m for m in all_nodes if m == prefix or m.startswith(f"{prefix}.")}
+        sub_sccs = tarjan_sccs(sub_nodes, all_edges)
+        assert not sub_sccs, f"{prefix} 层内部存在循环依赖: {sub_sccs}"
+
+    mutual_pairs = sorted({(min(s, d), max(s, d)) for (s, d) in all_edges if (d, s) in all_edges})
+    assert len(mutual_pairs) == 0, f"检测到模块间双向互引 (A <-> B): {mutual_pairs}"
+
+    all_sccs = tarjan_sccs(all_nodes, all_edges)
+    max_scc = max((len(c) for c in all_sccs), default=0)
+    assert max_scc <= 6, f"全站最大强连通分量超过 6 (当前 {max_scc}): {all_sccs}"

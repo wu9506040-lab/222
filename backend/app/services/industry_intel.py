@@ -662,7 +662,7 @@ def _try_llm_enrich_quant(
     if conn is None:
         return quant, preset
     try:
-        from backend.app.agent.llm_client import chat_json, get_effective_llm_config
+        from backend.app.core.llm_client import chat_json, get_effective_llm_config
 
         cfg = get_effective_llm_config(conn)
         if not cfg.enabled or not cfg.api_key:

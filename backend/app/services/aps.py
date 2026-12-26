@@ -2054,7 +2054,7 @@ def select_optimal_line_for_sku(
     strategy_override: str | None = None,
 ) -> dict[str, Any]:
     """L1 多线自动选线引擎：按可配置选线权重（最快交付/最低换产/最低成本/负载均衡）评估所有兼容产线。"""
-    from backend.app.services import aps_closed_loop, planning_policy
+    from backend.app.services import aps_solver, planning_policy
 
     pol = planning_policy.get_shared_policy(conn)["policy"]
     strat = strategy_override or str(pol.get("line_selection_strategy") or "fastest_delivery")
@@ -2077,7 +2077,7 @@ def select_optimal_line_for_sku(
         raise ValueError(f"未找到商品 {sku_id}")
     sku_cat = str(sku["category"] or "")
     main_lc = str(sku["main_line"] or "")
-    rates = aps_closed_loop.get_sku_line_rates(conn)
+    rates = aps_solver.get_sku_line_rates(conn)
     ov = get_aps_overview(conn, factory="all", plan_id="方案C", horizon_days=14)
     ls_map = {str(ls["line_code"]): ls for ls in (ov.get("active_plan", {}).get("line_summary") or [])}
 
@@ -3979,7 +3979,8 @@ def get_regenerate_preview(
     horizon_days: int = 14,
 ) -> dict[str, Any]:
     """返回「按当前最新实况重新生成排产」弹窗所需的实时工厂现状快照。"""
-    from backend.app.services import consensus, planning_policy
+    from backend.app.core import hooks
+    from backend.app.services import planning_policy
 
     # 其余 3 处请求路径不再触发 demo 种子写入
     fac = factory or "all"
@@ -4006,7 +4007,7 @@ def get_regenerate_preview(
     )
     shortage_cnt = sum(1 for it in items if it.get("kitting_status") == "缺料" or it.get("status") == "缺料待排")
     dt_cnt = len(ov.get("downtime_events") or [])
-    net_res = consensus.compute_net_requirements(conn, factory=fac)
+    net_res = hooks.call_hook("consensus.compute_net_requirements", conn, factory=fac)
     pol = planning_policy.get_shared_policy(conn)["policy"]
     strat = str(pol.get("line_selection_strategy") or "fastest_delivery")
     strat_labels = {
@@ -4049,8 +4050,9 @@ def recompute_aps_v3(
     - clear_manual：保留 D1-D3 冻结区，清空全部非冻结区人工拖拽/锁单/并排锚点，一键恢复系统最优初稿；
     - sync_demand_full：先按最新销售共识预测+三仓效期现货+安全库存重算待产净需求并补齐弹性工单，再清空旧拖拽全线精排。
     """
+    from backend.app.core import hooks
     from backend.app.db.cache import bump_write_version
-    from backend.app.services import consensus, snapshots
+    from backend.app.services import snapshots
 
     # 其余 3 处请求路径不再触发 demo 种子写入
     fac = factory or "all"
@@ -4119,9 +4121,10 @@ def recompute_aps_v3(
 
     if eff_mode == "sync_demand_full":
         try:
-            gen_res = consensus.generate_work_orders_from_demand(conn, factory=fac, actor=actor)
+            gen_res = hooks.call_hook("consensus.generate_work_orders_from_demand", conn, factory=fac, actor=actor)
             synced_new_orders = int(gen_res.get("synced_work_orders") or 0)
-        except Exception:
+        except Exception as _exc:
+            _LOG.debug("recompute_aps_v3 sync_demand_full skipped: %s", _exc)
             synced_new_orders = 0
 
     conn.execute("DELETE FROM active_aps_meta")
@@ -4488,9 +4491,10 @@ def apply_aps_recommendation(
     horizon_days: int = 14,
 ) -> dict[str, Any]:
     """一键把 AI 排程推荐应用到当前排程（带快照、可回滚，并返回改前/改后定量回执）。"""
+    from backend.app.core import hooks
     from backend.app.db.cache import bump_write_version
     from backend.app.db.connection import append_audit
-    from backend.app.services import sandbox_engine, snapshots
+    from backend.app.services import snapshots
 
     before_ov = get_aps_overview(conn, factory=factory, horizon_days=horizon_days)
     recs = before_ov.get("ai_recommendations") or []
@@ -4509,7 +4513,7 @@ def apply_aps_recommendation(
     )
     before_wb = before_ov.get("kpi_whitebox") or {}
     for op in ops:
-        sandbox_engine._execute_op(conn, str(op["op_type"]), dict(op.get("payload") or {}), factory or "all", actor)
+        hooks.call_hook("sandbox.execute_op", conn, str(op["op_type"]), dict(op.get("payload") or {}), factory or "all", actor)
     bump_write_version(conn)
     after_ov = get_aps_overview(conn, factory=factory, horizon_days=horizon_days)
     after_wb = after_ov.get("kpi_whitebox") or {}
@@ -4692,3 +4696,8 @@ def get_work_order_pegging_trace(
         horizon_days=horizon_days,
         overview_loader=get_aps_overview,
     )
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("aps.get_aps_overview", get_aps_overview)

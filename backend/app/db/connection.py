@@ -10,17 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.config import get_settings
-from backend.app.db.adapter import get_dialect, is_pg_dsn, open_pg_connection
+from backend.app.db.adapter import get_dialect, is_pg_dsn, now_iso, open_pg_connection
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 SCHEMA_PG_PATH = Path(__file__).resolve().parent / "schema_pg.sql"
-
-
-_CN_TZ = timezone(timedelta(hours=8))
-
-
-def now_iso() -> str:
-    return datetime.now(_CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def get_connection(db_path: Path | str | None = None) -> Any:
@@ -114,6 +107,16 @@ def get_as_of_date(conn: Any, fallback: str | None = None) -> str:
     if env_d:
         return env_d
     return date.today().isoformat()
+
+
+def resolve_plan_week_start(conn: Any) -> date:
+    """全站唯一计划周起始日（周一）解析：基于 get_as_of_date 计算，解析失败回退今日所在周一。"""
+    raw = get_as_of_date(conn)
+    try:
+        d = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        d = date.today()
+    return d - timedelta(days=d.weekday())
 
 
 def is_seeded(conn: sqlite3.Connection) -> bool:

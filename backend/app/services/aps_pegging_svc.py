@@ -26,9 +26,9 @@ def get_work_order_pegging_trace(
     elif overview_loader is not None:
         ov = overview_loader(conn, factory=factory, horizon_days=horizon_days)
     else:
-        from backend.app.services.aps import get_aps_overview as _load_overview
+        from backend.app.core import hooks
 
-        ov = _load_overview(conn, factory=factory, horizon_days=horizon_days)
+        ov = hooks.call_hook("aps.get_aps_overview", conn, factory=factory, horizon_days=horizon_days)
     ap = ov.get("active_plan") or {}
     items = ap.get("items") or []
     target = next((x for x in items if str(x.get("mo_id")) == str(mo_id)), None)

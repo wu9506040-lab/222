@@ -14,7 +14,7 @@ from typing import Any
 
 import openpyxl
 
-from backend.app.agent import llm_client
+from backend.app.core import llm_client
 
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 

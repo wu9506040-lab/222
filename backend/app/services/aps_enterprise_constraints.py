@@ -1649,17 +1649,23 @@ def toggle_peak_stress_mode(conn: Any, *, enable: bool, actor: str = "计划员"
 
 def preview_peak_stress_branch(conn: Any, *, actor: str = "计划员") -> dict[str, Any]:
     """v15.1 WP-01: 旺季满载压测仅创建高风险预览分支，绝不直接改写正式 work_orders / downtime_events。"""
-    from backend.app.services import aps, plan_branch
+    from backend.app.core import hooks
+    from backend.app.services import plan_branch_store
 
     ensure_v13_tables(conn)
-    base_ov = aps.get_aps_overview(conn, factory="all", horizon_days=14)
-    base_ap = base_ov.get("active_plan") or {}
-    base_load = round(float(base_ap.get("load_pct") or 0.0), 1)
+    _aps_ov_hook = hooks.get_hook("aps.get_aps_overview")
+    if _aps_ov_hook is not None:
+        base_ov = _aps_ov_hook(conn, factory="all", horizon_days=14)
+        base_ap = base_ov.get("active_plan") or {}
+        base_load = round(float(base_ap.get("load_pct") or 0.0), 1)
+    else:
+        meta_row = conn.execute("SELECT load_pct FROM active_aps_meta WHERE id = 1").fetchone()
+        base_load = round(float((meta_row["load_pct"] if meta_row else 0.0) or 0.0), 1)
     base_jobs = int(conn.execute("SELECT COUNT(*) AS c FROM work_orders").fetchone()["c"])
     projected_mo_delta = 12
     projected_load = round(min(94.5, max(85.0, base_load + 28.0)), 1)
 
-    branch = plan_branch.create_branch(
+    branch = plan_branch_store.create_branch(
         conn,
         kind="peak_stress_preview",
         title="旺季满载压测预览 (85%–95%)",

@@ -81,9 +81,9 @@ def create_snapshot(
         ops = [dict(r) for r in conn.execute("SELECT op_id, is_enabled, params_json FROM aps_orchestration_operators").fetchall()]
         payload = {"meta": dict(meta) if meta else None, "schedule": sched, "operators": ops}
     elif domain == "mes_rate":
-        from backend.app.services import aps as aps_service
+        from backend.app.db.connection import resolve_plan_week_start
 
-        cur_wk = aps_service._resolve_plan_week_start(conn).isoformat()
+        cur_wk = resolve_plan_week_start(conn).isoformat()
         lines = [dict(r) for r in conn.execute("SELECT line_code, net_rate, eff_ratio FROM production_lines").fetchall()]
         future_cal = [
             dict(r)
@@ -284,9 +284,9 @@ def rollback_snapshot(conn: sqlite3.Connection, *, snapshot_id: str, actor: str 
                     (fc["net_rate"], fc["eff_ratio"], fc["effective_cap"], fc["id"]),
                 )
         else:
-            from backend.app.services import aps as aps_service
+            from backend.app.db.connection import resolve_plan_week_start
 
-            eff_wk = str(payload.get("effective_from_week") or aps_service._resolve_plan_week_start(conn).isoformat())
+            eff_wk = str(payload.get("effective_from_week") or resolve_plan_week_start(conn).isoformat())
             for l in payload.get("lines") or []:
                 conn.execute(
                     "UPDATE line_weekly_calendar SET net_rate=?, eff_ratio=?, effective_cap=ROUND(available_hours * ?, 1) WHERE line_code=? AND week_start >= ?",

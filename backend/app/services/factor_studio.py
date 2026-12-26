@@ -817,9 +817,9 @@ def publish_factor_to_branch(
 
     branch = None
     if via_branch:
-        from backend.app.services import plan_branch
+        from backend.app.services import plan_branch_store
 
-        branch = plan_branch.create_branch(
+        branch = plan_branch_store.create_branch(
             conn,
             kind="factor_publish",
             title=f"发布因子「{fname}」预测影响预览（WAPE {backtest['wape_gain_pct']:+.2f}pp）",

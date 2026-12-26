@@ -27,6 +27,7 @@ from backend.app.db.adapter import acquire_distributed_lock, bootstrap_lock, get
 from backend.app.db.connection import db_session, get_connection, init_db, is_seeded, now_iso
 from backend.app.services import (
     aps,
+    aps_closed_loop,
     aps_orchestrator,
     autonomy_and_docs,
     cleaning_orchestrator,
@@ -37,12 +38,14 @@ from backend.app.services import (
     demand_orchestrator,
     enterprise_kb_bridge,
     factor_studio,
+    fva_audit,
     governance_center,
     importer,
     industry_intel,
     job_runner,
     planning_policy,
     profiles,
+    sandbox_engine,
     sop,
     tracing,
     weather,
@@ -166,6 +169,7 @@ def ensure_platform_ready() -> None:
                         from backend.app.services import inventory_truth as _inv_tr_demo
 
                         _inv_tr_demo.ensure_material_lots_seeded(conn)
+                        demo_pack.ensure_demo_post_migration_backfills(conn)
                         weather.ensure_weather_factor_pool(conn)
                         tracing.ensure_demo_traces(conn)
                 else:

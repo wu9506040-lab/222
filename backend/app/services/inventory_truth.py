@@ -564,9 +564,9 @@ def evaluate_aps_shelf_life_risks(
     ] if risky_items else []
 
     if create_branches and risky_items:
-        from backend.app.services import plan_branch
+        from backend.app.services import plan_branch_store
 
-        br = plan_branch.create_branch(
+        br = plan_branch_store.create_branch(
             conn,
             kind="shelf_life_action",
             title=f"渠道效期红线风险处置（{len(risky_items)} 张工单）",
@@ -687,9 +687,9 @@ def scan_near_expiry_branches(
 
     branch_id = ""
     if create_branches and near_items:
-        from backend.app.services import plan_branch
+        from backend.app.services import plan_branch_store
 
-        br = plan_branch.create_branch(
+        br = plan_branch_store.create_branch(
             conn,
             kind="shelf_life_action",
             title=f"临期批次处置建议（{len(near_items)} 批 · 风险金额 ¥{waste_risk_amount:,.0f}）",

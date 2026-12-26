@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.app.agent import llm_client
+from backend.app.core import llm_client
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.services import snapshots
 

@@ -6,7 +6,7 @@ import re
 import sqlite3
 from typing import Any
 
-from backend.app.agent import llm_client
+from backend.app.core import llm_client
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.services import events
 

@@ -526,7 +526,7 @@ def federated_search_external_kb(
     source_id: str = "EKB-DEFAULT",
 ) -> dict[str, Any]:
     """按需联邦检索企业大知识库：强制过安检去噪 + 权威度×时间衰减重排，透传用户角色防越权。"""
-    from backend.app.services.retrieval import _cosine, compute_local_embedding
+    from backend.app.core.embeddings import _cosine, compute_local_embedding
 
     ensure_external_kb_seeded(conn)
     row = conn.execute("SELECT * FROM external_kb_sources WHERE source_id = ? AND is_enabled = 1", (source_id,)).fetchone()
@@ -589,3 +589,8 @@ def federated_search_external_kb(
         "filtered_noise_count": filtered_noise,
         "hits": reranked[:top_k],
     }
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("kb.federated_search", federated_search_external_kb)

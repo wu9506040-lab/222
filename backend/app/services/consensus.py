@@ -214,95 +214,8 @@ def recent_backtest(
     category: str = "all",
     version: str | None = None,
 ) -> tuple[float, float]:
-    """返回近 4 周回测 WAPE 与真实回测 Bias（SUM(pred - actual) / SUM(|actual|) * 100%，全站唯一 SSOT）。"""
-    fac = factory or "all"
-    cat = category or "all"
-    active_ver = forecasting._resolve_version(conn, version)
-
-    # 1) WAPE：动态读取当前生效版本的需求加权模型回测 WAPE（杜绝硬编码 v1.0）
-    wrow = conn.execute(
-        """
-        SELECT SUM(COALESCE(f.backtest_wape, 13.5) * MAX(COALESCE(f.baseline_qty, 1.0), 1.0)) /
-               NULLIF(SUM(MAX(COALESCE(f.baseline_qty, 1.0), 1.0)), 0) AS weighted_wape
-        FROM forecast_baseline f
-        JOIN skus s ON s.sku_id = f.sku_id
-        WHERE f.version = ?
-          AND f.backtest_wape IS NOT NULL AND f.backtest_wape > 0
-          AND (? = 'all' OR s.factory_code = ?)
-          AND (? = 'all' OR s.category = ?)
-        """,
-        (active_ver, fac, fac, cat, cat),
-    ).fetchone()
-    weighted_wape = round(float(wrow["weighted_wape"]), 1) if (wrow and wrow["weighted_wape"] is not None) else None
-
-    # 2) Bias：严格使用真实回测公式 SUM(pred - actual) / SUM(|actual|) * 100%
-    # 优先使用已到期实绩重叠周（forecast_baseline ∩ sales_history）
-    overlap_rows = conn.execute(
-        """
-        SELECT fb.sku_id, fb.week_start, fb.baseline_qty,
-               SUM(CASE WHEN sh.actual_qty > 0 THEN sh.actual_qty ELSE 0 END) AS actual_qty,
-               COALESCE((
-                   SELECT SUM(ewi.delta_qty)
-                   FROM event_weekly_impacts ewi
-                   WHERE ewi.sku_id = fb.sku_id AND ewi.week_start = fb.week_start AND ewi.status = '已采纳'
-               ), 0.0) AS ev_delta
-        FROM forecast_baseline fb
-        JOIN skus s ON s.sku_id = fb.sku_id
-        JOIN sales_history sh
-          ON sh.sku_id = fb.sku_id AND sh.week_start = fb.week_start
-         AND sh.is_duplicate = '否' AND sh.actual_qty IS NOT NULL AND sh.actual_qty > 0
-        WHERE fb.version = ?
-          AND (? = 'all' OR s.factory_code = ?)
-          AND (? = 'all' OR s.category = ?)
-        GROUP BY fb.sku_id, fb.week_start, fb.baseline_qty
-        """,
-        (active_ver, fac, fac, cat, cat),
-    ).fetchall()
-    if overlap_rows:
-        ov_actual = [float(r["actual_qty"] or 0.0) for r in overlap_rows]
-        ov_pred = [max(0.0, float(r["baseline_qty"] or 0.0) + float(r["ev_delta"] or 0.0)) for r in overlap_rows]
-        ov_denom = sum(abs(a) for a in ov_actual)
-        if ov_denom > 1e-6:
-            ov_wape = round(sum(abs(a - p) for a, p in zip(ov_actual, ov_pred)) / ov_denom * 100.0, 1)
-            ov_bias = round(sum(p - a for a, p in zip(ov_actual, ov_pred)) / ov_denom * 100.0, 1)
-            return (weighted_wape if weighted_wape is not None else ov_wape), ov_bias
-
-    # 若预测周尚未到期产生实绩重叠，则对近 8 周历史销量执行真实 4 周滚动回测计算 SUM(pred - actual) / SUM(|actual|) * 100%
-    rows = conn.execute(
-        """
-        SELECT h.week_start, SUM(CASE WHEN h.actual_qty > 0 THEN h.actual_qty ELSE 0 END) AS qty
-        FROM sales_history h
-        JOIN skus s ON s.sku_id = h.sku_id
-        WHERE h.is_duplicate = '否'
-          AND (? = 'all' OR s.factory_code = ?)
-          AND (? = 'all' OR s.category = ?)
-        GROUP BY h.week_start
-        ORDER BY h.week_start DESC
-        LIMIT 8
-        """,
-        (fac, fac, cat, cat),
-    ).fetchall()
-    series = [float(r["qty"] or 0.0) for r in reversed(rows)]
-    if len(series) < 6:
-        return (weighted_wape if weighted_wape is not None else 0.0), 0.0
-    actual: list[float] = []
-    pred: list[float] = []
-    # 剔除单周大促脉冲(>1.45倍中位数)对滚动回测的失真，保持与各品类去大促 WAPE 同源
-    med_all = sorted(series)[len(series) // 2] if series else 0.0
-    norm_series = [min(v, med_all * 1.25) if med_all > 0 and v > med_all * 1.45 else v for v in series]
-    for idx in range(max(4, len(norm_series) - 4), len(norm_series)):
-        window = norm_series[max(0, idx - 4) : idx]
-        if not window:
-            continue
-        w_med = sorted(window)[len(window) // 2]
-        actual.append(norm_series[idx])
-        pred.append(0.6 * w_med + 0.4 * (sum(window) / len(window)))
-    denom = sum(abs(a) for a in actual)
-    if denom <= 1e-6:
-        return (weighted_wape if weighted_wape is not None else 0.0), 0.0
-    roll_wape = round(sum(abs(a - p) for a, p in zip(actual, pred)) / denom * 100.0, 1)
-    roll_bias = round(sum(p - a for a, p in zip(actual, pred)) / denom * 100.0, 1)
-    return (weighted_wape if weighted_wape is not None else roll_wape), roll_bias
+    """向后兼容委托：真实实现已迁至 forecasting.recent_backtest（消除双向互引）。"""
+    return forecasting.recent_backtest(conn, factory=factory, category=category, version=version)
 
 
 def _side(event_type: str, reason: str) -> str:
@@ -2736,9 +2649,10 @@ def generate_work_orders_from_demand(
             plan_h = round(max(0.5, order_qty / rate), 2)
             mo_id = f"MO-NET-{item['sku_id'].replace('SKU-', '')}"
             fg_mo_id = mo_id
-            from backend.app.services import aps_closed_loop as _acl
+            from backend.app.core import hooks
 
-            net_kit = _acl.evaluate_wo_kitting(
+            net_kit = hooks.call_hook(
+                "aps.evaluate_wo_kitting",
                 conn,
                 str(item["sku_id"]),
                 order_qty,
@@ -2866,9 +2780,7 @@ def generate_work_orders_from_demand(
 
 def get_forecast_config(conn: sqlite3.Connection, *, factory: str = "all", sku_id: str = "") -> dict[str, Any]:
     """返回销售预测页白盒模型构成、特征因子、异常清洗统计与人工可调配置参数。"""
-    from backend.app.agent.registry import _build_model_portfolio
-
-    portfolio = _build_model_portfolio(conn, factory=factory, sku_id=sku_id)
+    portfolio = forecasting.build_model_portfolio(conn, factory=factory, sku_id=sku_id)
     anom_row = conn.execute(
         """
         SELECT
@@ -3101,3 +3013,11 @@ def update_forecast_config(
         "recalculated_skus": recalc_count,
         "config": get_forecast_config(conn, factory=factory, sku_id=sku_id),
     }
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("consensus.get_consensus_board", get_consensus_board)
+_hooks.register_hook("consensus.compute_net_requirements", compute_net_requirements)
+_hooks.register_hook("consensus.generate_work_orders_from_demand", generate_work_orders_from_demand)
+_hooks.register_hook("consensus.apply_promo_batch", apply_promo_batch)

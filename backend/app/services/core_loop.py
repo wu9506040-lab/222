@@ -1576,19 +1576,24 @@ def _convert_qty_to_base(
     q = float(qty or 0.0)
     if not u or u == base_unit:
         return round(q, 2), 1.0, base_unit
-    try:
-        from backend.app.services import config_center
+    from backend.app.db.adapter import safe_execute_optional
 
-        config_center.ensure_config_center_schema(conn)
-        base_q = float(config_center.to_base_qty(conn, sku_id, q, u))
-        row = conn.execute(
-            "SELECT factor_to_base FROM sku_unit_conversions WHERE sku_id = ? AND unit_name = ?",
-            (sku_id, u),
-        ).fetchone()
-        factor = float(row["factor_to_base"]) if row and row["factor_to_base"] else (base_q / q if abs(q) > 1e-9 else 1.0)
-        return round(base_q, 2), round(factor, 6), base_unit
-    except Exception:
-        pass
+    cur = safe_execute_optional(
+        conn,
+        "SELECT factor_to_base FROM sku_unit_conversions WHERE sku_id = ? AND unit_name = ?",
+        (sku_id, u),
+    )
+    row = cur.fetchone() if cur is not None else None
+    if row is None:
+        cur_g = safe_execute_optional(
+            conn,
+            "SELECT factor_to_base FROM sku_unit_conversions WHERE sku_id = '*' AND unit_name = ?",
+            (u,),
+        )
+        row = cur_g.fetchone() if cur_g is not None else None
+    if row is not None and row["factor_to_base"]:
+        factor = float(row["factor_to_base"])
+        return round(q * factor, 2), round(factor, 6), base_unit
     if base_unit == "箱" and u in _SUB_PACK_UNITS:
         carton = max(1.0, float((sku_row["carton_qty"] if sku_row else 24) or 24))
         factor = 1.0 / carton
@@ -1607,12 +1612,8 @@ def ensure_initial_finished_batches(conn: sqlite3.Connection) -> int:
     except Exception:
         ws_cnt = 0
     if ws_cnt == 0:
-        try:
-            from backend.app.services import sop
-
-            # WP-D3: 读路径禁止偷写库存种子
-        except Exception:
-            return 0
+        # WP-D3: 读路径禁止偷写库存种子
+        return 0
     rows = conn.execute(
         """
         SELECT ws.warehouse_code, ws.sku_id, ws.on_hand, ws.min_shelf_life_days, ws.total_shelf_life_days,

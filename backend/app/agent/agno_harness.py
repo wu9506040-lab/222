@@ -15,7 +15,9 @@ from agno.agent import Agent
 from agno.models.message import Message
 from agno.models.openai.like import OpenAILike
 
-from backend.app.agent import ledger, llm_client, registry
+from backend.app.agent import registry
+from backend.app.core import ledger, llm_client
+from backend.app.core.llm_client import build_agno_model
 from backend.app.config import BRAND_NAME
 
 AGNO_DESCRIPTION = (
@@ -39,20 +41,7 @@ AGNO_INSTRUCTIONS: list[str] = [
 ]
 
 
-def build_agno_model(cfg: llm_client.RuntimeLLMConfig) -> OpenAILike:
-    """完全模型无关的 Agno OpenAILike 工厂：动态适配百炼/DeepSeek/OpenAI/火山方舟/Ollama/vLLM/任意 OpenAI 兼容网关。"""
-    api_key = cfg.api_key or "ollama-local"
-    return OpenAILike(
-        id=cfg.model,
-        name=f"{cfg.provider_preset}:{cfg.model}",
-        provider=cfg.provider_preset or "openai-compatible",
-        api_key=api_key,
-        base_url=cfg.base_url,
-        temperature=cfg.temperature,
-        max_tokens=900,
-        timeout=12.0,
-        max_retries=0,
-    )
+# build_agno_model imported from backend.app.core.llm_client for L2 reuse
 
 
 def _sanitize_context(

@@ -275,20 +275,11 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     from backend.app.db.adapter import get_dialect
 
     _sanitize_legacy_dirty_records(conn)
-    _backfill_inventory_shelf_life(conn)
-    _backfill_demo_aps_samples(conn)
     _ensure_v3_phase3_schema(conn)
-    _ensure_v32_ssot_and_kb_seeds(conn)
+    _ensure_v32_schema_and_indexes(conn)
     ensure_v15_stage1_schema(conn)
     ensure_v15_stage3_schema(conn)
     ensure_v15_2_industrial_schema(conn)
-    try:
-        from backend.app.services import consensus, planning_policy
-
-        planning_policy.ensure_planning_policy_seeded(conn)
-        consensus.ensure_commercial_seed(conn)
-    except Exception as exc:
-        _LOG.warning("run_migrations seed planning_policy/consensus skipped: %s", exc)
 
     if get_dialect(conn) == "sqlite":
         conn.execute("PRAGMA user_version = 6")
@@ -712,124 +703,6 @@ def _ensure_v3_phase3_schema(conn: Any) -> None:
     except Exception as exc:
         _LOG.warning("drop legacy redundant tables skipped: %s", exc)
 
-def _backfill_demo_aps_samples(conn: Any) -> None:
-    """幂等补齐演示所需的多工序静置与第二张 Day 1 冻结工单，不改动库存缺口 / 排程冲突 / OTD 口径。"""
-    from backend.app.services.aps_cpsat import DEFAULT_ROUTING_OPS, ensure_routing_and_matrix_seeded
-
-    try:
-        ensure_routing_and_matrix_seeded(conn)
-    except Exception:
-        return
-
-    # 1) 把新增的多工序路线回填到已生效排程的 item_json，保证 /aps/overview 正式计划可直接展示白盒依据
-    for sku_id in ("SKU-1001", "SKU-1007"):
-        ops = sorted(
-            [op for op in DEFAULT_ROUTING_OPS if op[0] == sku_id],
-            key=lambda op: op[1],
-        )
-        if len(ops) < 2:
-            continue
-        pre, post = ops[0], ops[-1]
-        note = f"前道 {pre[3]}({pre[2]}) + 静置 {pre[5]}h → 后道 {post[3]}({post[2]})"
-        try:
-            rows = conn.execute(
-                "SELECT mo_id, item_json FROM active_aps_schedule WHERE sku_id = ?",
-                (sku_id,),
-            ).fetchall()
-        except Exception:
-            rows = []
-        for row in rows:
-            try:
-                item = json.loads(str(row["item_json"] or "{}"))
-            except (TypeError, ValueError):
-                item = {}
-            if not isinstance(item, dict) or item.get("multi_stage_note"):
-                continue
-            item["multi_stage_note"] = note
-            conn.execute(
-                "UPDATE active_aps_schedule SET item_json = ? WHERE mo_id = ?",
-                (json.dumps(item, ensure_ascii=False), str(row["mo_id"])),
-            )
-
-    # 2) 第二张冻结工单：Day 1 L2 首单 MO-2612-007。使用标记位保证只播种一次，后续人工解冻不会被重复覆盖。
-    marker = "demo_seed:second_day1_frozen"
-    if conn.execute("SELECT 1 FROM system_kv WHERE k = ?", (marker,)).fetchone():
-        return
-    wo = conn.execute(
-        "SELECT is_frozen, freeze_note FROM work_orders WHERE mo_id = 'MO-2612-007'"
-    ).fetchone()
-    if not wo:
-        return
-    if int(wo["is_frozen"] or 0) == 0:
-        freeze_note = "已开工，冻结期内不重排（Day 1 L2 首单）"
-        conn.execute(
-            "UPDATE work_orders SET is_frozen = 1, freeze_note = ? WHERE mo_id = 'MO-2612-007'",
-            (freeze_note,),
-        )
-        active = conn.execute(
-            "SELECT item_json FROM active_aps_schedule WHERE mo_id = 'MO-2612-007'"
-        ).fetchone()
-        if active:
-            try:
-                item = json.loads(str(active["item_json"] or "{}"))
-            except (TypeError, ValueError):
-                item = {}
-            if isinstance(item, dict):
-                item["is_frozen"] = 1
-                item["freeze_note"] = freeze_note
-                conn.execute(
-                    "UPDATE active_aps_schedule SET is_frozen = 1, item_json = ? WHERE mo_id = 'MO-2612-007'",
-                    (json.dumps(item, ensure_ascii=False),),
-                )
-    conn.execute(
-        "INSERT INTO system_kv (k, val, updated_at) VALUES (?, '1', ?)",
-        (marker, "2026-12-14"),
-    )
-
-
-def _backfill_inventory_shelf_life(conn: Any) -> None:
-    """把成品/原料默认 90 天的保质期补齐为真实差异化天数（幂等，仅覆盖仍为默认值的行）。"""
-    from backend.app.services.shelf_life import material_min_shelf_life, sku_min_shelf_life
-
-    try:
-        fg_rows = conn.execute(
-            """
-            SELECT f.sku_id, COALESCE(s.category, '') AS category, f.min_shelf_life_days
-            FROM finished_goods_inventory f
-            LEFT JOIN skus s ON s.sku_id = f.sku_id
-            """
-        ).fetchall()
-    except Exception:
-        fg_rows = []
-    for r in fg_rows:
-        cur = int(r["min_shelf_life_days"] or 0)
-        if cur not in (0, 90):
-            continue
-        val = sku_min_shelf_life(str(r["sku_id"]), str(r["category"] or ""))
-        if val != cur:
-            conn.execute(
-                "UPDATE finished_goods_inventory SET min_shelf_life_days = ? WHERE sku_id = ?",
-                (val, str(r["sku_id"])),
-            )
-
-    try:
-        mat_rows = conn.execute(
-            "SELECT material_id, material_type, min_shelf_life_days FROM material_inventory"
-        ).fetchall()
-    except Exception:
-        mat_rows = []
-    for r in mat_rows:
-        cur = int(r["min_shelf_life_days"] or 0)
-        if cur not in (0, 90):
-            continue
-        val = material_min_shelf_life(str(r["material_id"]), str(r["material_type"] or ""))
-        if val != cur:
-            conn.execute(
-                "UPDATE material_inventory SET min_shelf_life_days = ? WHERE material_id = ?",
-                (val, str(r["material_id"])),
-            )
-
-
 def _sanitize_legacy_dirty_records(conn: Any) -> None:
     """幂等清洗存量数据库中的截断标题、重复规则与工程黑话，保证前台展示始终干净专业。"""
     import re
@@ -919,11 +792,8 @@ def _sanitize_legacy_dirty_records(conn: Any) -> None:
         _LOG.warning("_sanitize_legacy_dirty_records review_todos skipped: %s", exc)
 
 
-def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
-    """V3.2 统一成品单位为「箱」、播种差异化 SKU×产线工艺节拍，并补齐企业真实业务知识库切片。"""
-    from backend.app.config import get_settings
-    from backend.app.db.connection import now_iso
-
+def _ensure_v32_schema_and_indexes(conn: Any) -> None:
+    """V3.2 纯 DDL 迁移：仅创建 system_seed_flags 标记表与高频复合索引，严禁导入业务服务或写入演示数据。"""
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS system_seed_flags (
@@ -934,135 +804,6 @@ def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
         """
     )
 
-    if get_settings().bootstrap_mode == "blank":
-        # blank 模式下仅创建索引与空表结构，严禁写入食品演示文档、SKU 单位覆盖或演示节拍
-        v1254_indexes = [
-            ("ix_sales_history_cat_wk", "sales_history", "category, week_start"),
-            ("ix_forecast_baseline_ver_cat_wk", "forecast_baseline", "version, category, week_start"),
-            ("ix_work_orders_fac_line_due", "work_orders", "factory_code, line_code, due_date"),
-            ("ix_active_aps_fac_line_start", "active_aps_schedule", "factory_code, line_code, start_date"),
-            ("ix_sales_orders_sku_due_status", "sales_orders", "sku_id, due_date, status"),
-            ("ix_audit_logs_time", "audit_logs", "logged_at DESC"),
-            ("ix_audit_logs_action_time", "audit_logs", "action_type, logged_at DESC"),
-        ]
-        for idx_name, tbl_name, cols in v1254_indexes:
-            try:
-                conn.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name}({cols})")
-            except Exception as exc:
-                _LOG.warning("skip index %s on %s: %s", idx_name, tbl_name, exc)
-        try:
-            from backend.app.services.aps_enterprise_constraints import ensure_v13_tables
-            ensure_v13_tables(conn, seed_demo=False)
-        except Exception as exc:
-            _LOG.warning("ensure_v13_tables skipped: %s", exc)
-        return
-
-    # 1. 全站成品计量单位统一为「箱」（一次性幂等迁移，绝不覆写后续用户编辑的 skus.unit）
-    try:
-        unit_done = conn.execute(
-            "SELECT 1 FROM system_seed_flags WHERE flag_key = 'v32_unit_normalized_v1'"
-        ).fetchone()
-        if not unit_done:
-            conn.execute("UPDATE skus SET unit = '箱' WHERE unit IS NULL OR TRIM(unit) IN ('', '件')")
-            conn.execute("UPDATE aps_constraints SET unit = '元/箱' WHERE unit = '元/件'")
-            conn.execute("UPDATE review_todos SET title = REPLACE(title, ' 件', ' 箱'), ai_advice = REPLACE(ai_advice, ' 件', ' 箱')")
-            ts = now_iso()
-            conn.execute(
-                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_unit_normalized_v1', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
-                (ts, ts),
-            )
-    except Exception as exc:
-        _LOG.warning("_ensure_v32_ssot_and_kb_seeds unit normalize skipped: %s", exc)
-
-    # 2. 幂等播种同产线不同 SKU 的真实工艺节拍差异（仅当该表为空或首次初始化标记未写入时执行）
-    try:
-        seeded_rates = conn.execute("SELECT 1 FROM system_seed_flags WHERE flag_key = 'v32_sku_rates_seeded'").fetchone()
-        if not seeded_rates:
-            lines = {
-                str(r["line_code"]): float(r["net_rate"] or 60.0)
-                for r in conn.execute("SELECT line_code, net_rate FROM production_lines").fetchall()
-            }
-            # 按食品真实工艺复杂度设定主线节拍差异（如礼盒装填慢于散装、坚果慢于软糖）
-            sku_eff_factors: dict[str, float] = {
-                "SKU-1001": 0.96,  # 沙琪玛 480g
-                "SKU-1002": 1.05,  # 酥心糖礼盒 500g
-                "SKU-1003": 0.92,  # 凤梨酥 320g
-                "SKU-1004": 1.12,  # 果汁软糖 200g
-                "SKU-1005": 0.94,  # 乳酸菌饮品 330ml
-                "SKU-1006": 1.06,  # 冰糖雪梨 500ml
-                "SKU-1007": 0.88,  # 巧克力派 6枚（夹心涂层节拍较慢）
-                "SKU-1008": 1.08,  # 牛肉干 100g
-                "SKU-1009": 0.86,  # 坚果礼盒 1kg（多小袋装盒节拍较慢）
-                "SKU-1010": 1.04,  # 花生酥 250g
-                "SKU-1011": 1.10,  # 芝麻糊 600g
-                "SKU-1012": 0.89,  # 喜糖散装 5kg（大包装称重封口较慢）
-                "SKU-1013": 0.91,  # 手工曲奇 150g（手工摆盘较慢）
-                "SKU-1014": 0.96,  # 芒果干 120g
-            }
-            for s in conn.execute("SELECT sku_id, main_line FROM skus WHERE status != '停产'").fetchall():
-                sid = str(s["sku_id"])
-                ml = str(s["main_line"] or "")
-                if not ml or ml not in lines:
-                    continue
-                eff = sku_eff_factors.get(sid, 1.0)
-                rate = round(lines[ml] * eff, 2)
-                conn.execute(
-                    """
-                    INSERT INTO sku_line_rates (sku_id, line_code, net_rate, eff_factor, is_primary, updated_at)
-                    VALUES (?,?,?,?,1,'')
-                    ON CONFLICT(sku_id, line_code) DO NOTHING
-                    """,
-                    (sid, ml, rate, eff),
-                )
-            ts = now_iso()
-            conn.execute(
-                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_sku_rates_seeded', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
-                (ts, ts),
-            )
-    except Exception as exc:
-        _LOG.warning("_ensure_v32_ssot_and_kb_seeds sku_line_rates skipped: %s", exc)
-
-    # 3. 补齐企业真实业务知识库切片（避免全新库 kb_chunks 为 0 行）
-    try:
-        kb_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM kb_chunks").fetchone()["c"])
-        if kb_cnt == 0:
-            from backend.app.services import kb_engine
-
-            seed_docs = [
-                (
-                    "DOC-FMCG-SOP-01",
-                    "东莞智造食品_产销计划三段时界与实单冲销规范_v3.md",
-                    (
-                        "# 第一章 产销计划三段时界与实单冲销\n"
-                        "1. 需求时界（前 7 天）：车间已领料备货，由已确认客户实单主导，严禁随意篡改预测基线。\n"
-                        "2. 计划时界（第 8–21 天）：采用实单冲减预测规则（总需求 = 实单与共识预测较大值），防止重复下单。\n"
-                        "3. 滚动展望期（第 22 天及以后）：由统计基线叠加季节因子与已审批商业活动驱动中长期备料。\n\n"
-                        "# 第二章 食品商超允收期与效期感知净算\n"
-                        "1. 商超与 KA 渠道严格执行 1/3 剩余保质期允收红线：剩余保质期不足总保质期 1/3 的成品自动标记为临期呆滞，不得计入净需求可用库存。\n"
-                        "2. 净需求核算先扣减全网三仓（东莞总仓、嘉兴中转仓、天津分仓）可用现货、在途调拨与在制工单（WIP），优先通过跨仓调拨平衡区域缺口后再安排工厂补产。\n"
-                    ),
-                ),
-                (
-                    "DOC-FMCG-SOP-02",
-                    "东莞智造食品_批量成型与有限产能排产作业手册_v3.md",
-                    (
-                        "# 第一章 批量化成型与计划订单分层\n"
-                        "1. 净需求转生产订单前须经过批量规则放大：默认按整锅/整罐 50 箱倍数向上取整、不低于最小起产量 200 箱，并计入 2% 工艺损耗率。\n"
-                        "2. 交期在 7 天投放窗口内的需求下达为车间正式生产工单（MO），超出投放窗口的保持为弹性计划订单，待临近投放窗再转正。\n\n"
-                        "# 第二章 有限产能排产、D1-D3 硬冻结与过敏原 CIP 深洗\n"
-                        "1. 前 3 天（D1–D3）为硬冻结区，已领料开工工单严禁直接删除或拖拽改排；如遇客户紧急插单，须在模拟推演沙箱试算确认影响并走变更单审批。\n"
-                        "2. 含坚果、花生、乳制品及巧克力等过敏原品项切回普通品项前，强制执行 45 分钟以上 CIP 深度清洗与检测试纸复核，严防交叉污染。\n"
-                        "3. 每日凌晨 02:00 执行 ERP 与 WMS 账实核对，差异超过 0.5% 自动触发熔断锁死下游派工，待数据管理员处置隔离脏数据后解锁。\n"
-                    ),
-                ),
-            ]
-            for doc_id, fname, content in seed_docs:
-                kb_engine.chunk_and_index_document(conn, doc_id=doc_id, filename=fname, raw_text=content)
-    except Exception as exc:
-        _LOG.warning("_ensure_v32_ssot_and_kb_seeds kb_chunks skipped: %s", exc)
-
-
-    # v12.5.4: 高频查询复合索引（提升大跨度聚合、排产筛选、审计回溯性能）
     v1254_indexes = [
         ("ix_sales_history_cat_wk", "sales_history", "category, week_start"),
         ("ix_forecast_baseline_ver_cat_wk", "forecast_baseline", "version, category, week_start"),
@@ -1077,10 +818,3 @@ def _ensure_v32_ssot_and_kb_seeds(conn: Any) -> None:
             conn.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name}({cols})")
         except Exception as exc:
             _LOG.warning("skip index %s on %s: %s", idx_name, tbl_name, exc)
-
-    # v13.0: 企业级硬约束与执行闭环表（历史 MTTR/备件、次要资源模具/技能、半成品先序、冷库容积、4h防抖锁、WIP报工）
-    try:
-        from backend.app.services.aps_enterprise_constraints import ensure_v13_tables
-        ensure_v13_tables(conn)
-    except Exception as exc:
-        _LOG.warning("ensure_v13_tables skipped: %s", exc)

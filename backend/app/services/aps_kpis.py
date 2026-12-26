@@ -341,13 +341,14 @@ def _build_aps_v3_meta(
     }
     line_by_code = {str(x.get("line_code")): x for x in lines_summary}
 
-    from backend.app.services import aps_closed_loop
+    from backend.app.core import hooks
 
-    traffic_meta = aps_closed_loop.enrich_aps_items_with_traffic_light(conn, items)
-    line_capacities = aps_closed_loop.get_line_capacities(conn, factory="all")
-    sku_line_rates = aps_closed_loop.get_sku_line_rates(conn)
-    sku_rows_by_line = aps_closed_loop.build_sku_rows_by_line(conn, items, sku_line_rates)
-    undo_stack = aps_closed_loop.get_undo_history(conn, limit=8)
+    cl_meta = hooks.call_hook("aps.build_closed_loop_meta", conn, items)
+    traffic_meta = cl_meta["traffic_meta"]
+    line_capacities = cl_meta["line_capacities"]
+    sku_line_rates = cl_meta["sku_line_rates"]
+    sku_rows_by_line = cl_meta["sku_rows_by_line"]
+    undo_stack = cl_meta["undo_stack"]
 
     return {
         "freeze_days": freeze_days,

@@ -238,3 +238,8 @@ def adopt_ai_for_sku(
             else f"「{sname}」未来周（≥{as_of_day}）当前已采用 AI 预测，历史复盘数据保持不变"
         ),
     }
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("fva.get_audit_report", get_fva_audit_report)

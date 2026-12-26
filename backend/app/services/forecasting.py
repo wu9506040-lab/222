@@ -2025,15 +2025,15 @@ def get_demand_overview(
     adopted_events_total = int(conn.execute(f"SELECT COUNT(*) c FROM demand_events WHERE status = '已采纳'{_ev_fac_sql}", _ev_fac_params).fetchone()["c"])
     intercepted_total = int(conn.execute(f"SELECT COUNT(*) c FROM demand_events WHERE status = '已拦截'{_ev_fac_sql}", _ev_fac_params).fetchone()["c"])
 
-    # V3.0 单一真值口径：与 /api/v1/demand/scope 及 FvaAuditCard 100% 同源
-    from backend.app.services import consensus as consensus_svc, fva_audit as fva_audit_svc
+    # V3.0 单一真值口径：与 /api/v1/demand/scope 及 FvaAuditCard 100% 同源（零反向导入）
+    from backend.app.core import hooks
 
-    wape_4w, bias_4w = consensus_svc.recent_backtest(conn, fac_key)
-    demand_pending_list = consensus_svc.list_demand_events(conn, status="待审核", factory=fac_key)
-    pending_events_total = len(demand_pending_list)
+    wape_4w, bias_4w = recent_backtest(conn, fac_key)
+    pending_events_total = pending_events_all
 
     try:
-        _fva_sum = (fva_audit_svc.get_fva_audit_report(conn, factory=fac_key) or {}).get("summary") or {}
+        _fva_hook = hooks.get_hook("fva.get_audit_report")
+        _fva_sum = ((_fva_hook(conn, factory=fac_key) if _fva_hook else {}) or {}).get("summary") or {}
         if _fva_sum:
             avg_fva = round(float(_fva_sum.get("avg_fva_pp") or 0.0), 2)
             fva_neg_cnt = int(_fva_sum.get("value_destroying_count") or 0)
@@ -3154,3 +3154,176 @@ def compute_fva_attribution(conn: sqlite3.Connection, *, factory: str = "all") -
         "post_facto": post_facto,
         "sku_breakdown": valid[:12],
     }
+
+
+def build_model_portfolio(conn: sqlite3.Connection, factory: str = "all", sku_id: str = "") -> dict[str, Any]:
+    """从 sku_model_selection + forecast_baseline 聚合真实优选算法模型构成、回测误差与生效预处理/因子配置。"""
+    from backend.app.db.adapter import table_exists
+
+    rows = conn.execute(
+        """
+        SELECT m.sku_id, COALESCE(s.sku_name, m.sku_id) AS sku_name, COALESCE(s.category, '') AS category,
+               m.selected_model, m.wape_baseline AS backtest_wape, m.runner_up_model, m.runner_up_wape,
+               m.selection_reason, m.fva, m.history_weeks
+        FROM sku_model_selection m
+        LEFT JOIN skus s ON s.sku_id = m.sku_id
+        WHERE (? = 'all' OR s.factory_code = ?)
+          AND (? = '' OR m.sku_id = ?)
+          AND COALESCE(s.status, '在售') != '停产'
+        ORDER BY m.wape_baseline ASC
+        """,
+        (factory or "all", factory or "all", sku_id or "", sku_id or ""),
+    ).fetchall()
+    model_desc = {
+        "LightGBM": "梯度提升树回归（捕捉非线性大促弹性与同比滞后特征）",
+        "LightGBM-L1": "抗噪 L1 梯度提升树（抑制历史异常尖峰干扰）",
+        "Global-LGBM": "跨品类全局梯度提升树（借力同品类季节共性）",
+        "Prophet": "周期分解趋势模型（52周年度双谐波季节性 + 阻尼趋势）",
+        "Holt-Winters": "阻尼趋势双指数平滑（适配平稳常规畅销品）",
+        "SARIMA": "季节性自回归差分移动平均（捕捉短周期自相关）",
+        "Croston-SBA": "间歇性需求模型（分别平滑非零订单量与间隔）",
+        "Seasonal-Naive": "季节性基线对比模型",
+    }
+    by_model: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        raw_mn = str(r["selected_model"] or "").strip()
+        mn = raw_mn if raw_mn and raw_mn not in ("—", "-", "None", "null", "停产置0") else "停产清库" if raw_mn == "停产置0" else "其他时序模型"
+        by_model.setdefault(mn, []).append(dict(r))
+    total_n = len(rows) or 1
+    distribution = []
+    for mn, items in sorted(by_model.items(), key=lambda kv: -len(kv[1])):
+        avg_w = round(sum(float(x.get("backtest_wape") or 0.0) for x in items) / max(1, len(items)), 1)
+        distribution.append({
+            "model_name": mn,
+            "sku_count": len(items),
+            "share_pct": round(len(items) / total_n * 100.0, 1),
+            "avg_wape_pct": avg_w,
+            "description": model_desc.get(mn, "留出回测择优时序预测模型"),
+            "sample_skus": [f"{x['sku_id']} {x['sku_name']}" for x in items[:3]],
+        })
+    factors = [
+        str(r["factor_name"])
+        for r in conn.execute("SELECT factor_name FROM factor_pool WHERE is_whitelisted = 1 OR verdict = '已入池'").fetchall()
+    ] if table_exists(conn, "factor_pool") else []
+    kv_rows = {
+        str(r["k"]): str(r["val"])
+        for r in conn.execute("SELECT k, val FROM system_kv WHERE k LIKE 'forecast:%'").fetchall()
+    }
+    return {
+        "total_skus_modeled": len(rows),
+        "model_distribution": distribution,
+        "selection_method": "11 模型池按时间截断留出回测（Hold-out Backtest），每个商品独立取最小 WAPE 误差的胜出模型",
+        "active_factors": factors[:6] or ["年度季节谐波", "法定节假日/年货旺季窗", "电商与商超促销强度", "价格折扣弹性"],
+        "preprocessing": {
+            "stockout_restore": kv_rows.get("forecast:enable_stockout_restore", "1") != "0",
+            "outlier_3sigma": kv_rows.get("forecast:enable_outlier_3sigma", "1") != "0",
+            "pullforward_ratio": float(kv_rows.get("forecast:pullforward_ratio", "0.15") or 0.15),
+            "ci_level": int(float(kv_rows.get("forecast:ci_level", "90") or 90)),
+            "forced_model": kv_rows.get("forecast:forced_model", "auto"),
+        },
+        "sku_models": [
+            {
+                "sku_id": str(r["sku_id"]),
+                "sku_name": str(r["sku_name"]),
+                "category": str(r["category"]),
+                "selected_model": str(r["selected_model"]),
+                "backtest_wape": round(float(r["backtest_wape"] or 0.0), 1),
+            }
+            for r in rows[:80]
+        ],
+    }
+
+
+_build_model_portfolio = build_model_portfolio
+
+
+def recent_backtest(
+    conn: sqlite3.Connection,
+    factory: str = "all",
+    category: str = "all",
+    version: str | None = None,
+) -> tuple[float, float]:
+    """返回近 4 周回测 WAPE 与真实回测 Bias（SUM(pred - actual) / SUM(|actual|) * 100%，全站唯一 SSOT）。"""
+    fac = factory or "all"
+    cat = category or "all"
+    active_ver = _resolve_version(conn, version)
+
+    wrow = conn.execute(
+        """
+        SELECT SUM(COALESCE(f.backtest_wape, 13.5) * MAX(COALESCE(f.baseline_qty, 1.0), 1.0)) /
+               NULLIF(SUM(MAX(COALESCE(f.baseline_qty, 1.0), 1.0)), 0) AS weighted_wape
+        FROM forecast_baseline f
+        JOIN skus s ON s.sku_id = f.sku_id
+        WHERE f.version = ?
+          AND f.backtest_wape IS NOT NULL AND f.backtest_wape > 0
+          AND (? = 'all' OR s.factory_code = ?)
+          AND (? = 'all' OR s.category = ?)
+        """,
+        (active_ver, fac, fac, cat, cat),
+    ).fetchone()
+    weighted_wape = round(float(wrow["weighted_wape"]), 1) if (wrow and wrow["weighted_wape"] is not None) else None
+
+    overlap_rows = conn.execute(
+        """
+        SELECT fb.sku_id, fb.week_start, fb.baseline_qty,
+               SUM(CASE WHEN sh.actual_qty > 0 THEN sh.actual_qty ELSE 0 END) AS actual_qty,
+               COALESCE((
+                   SELECT SUM(ewi.delta_qty)
+                   FROM event_weekly_impacts ewi
+                   WHERE ewi.sku_id = fb.sku_id AND ewi.week_start = fb.week_start AND ewi.status = '已采纳'
+               ), 0.0) AS ev_delta
+        FROM forecast_baseline fb
+        JOIN skus s ON s.sku_id = fb.sku_id
+        JOIN sales_history sh
+          ON sh.sku_id = fb.sku_id AND sh.week_start = fb.week_start
+         AND sh.is_duplicate = '否' AND sh.actual_qty IS NOT NULL AND sh.actual_qty > 0
+        WHERE fb.version = ?
+          AND (? = 'all' OR s.factory_code = ?)
+          AND (? = 'all' OR s.category = ?)
+        GROUP BY fb.sku_id, fb.week_start, fb.baseline_qty
+        """,
+        (active_ver, fac, fac, cat, cat),
+    ).fetchall()
+    if overlap_rows:
+        ov_actual = [float(r["actual_qty"] or 0.0) for r in overlap_rows]
+        ov_pred = [max(0.0, float(r["baseline_qty"] or 0.0) + float(r["ev_delta"] or 0.0)) for r in overlap_rows]
+        ov_denom = sum(abs(a) for a in ov_actual)
+        if ov_denom > 1e-6:
+            ov_wape = round(sum(abs(a - p) for a, p in zip(ov_actual, ov_pred)) / ov_denom * 100.0, 1)
+            ov_bias = round(sum(p - a for a, p in zip(ov_actual, ov_pred)) / ov_denom * 100.0, 1)
+            return (weighted_wape if weighted_wape is not None else ov_wape), ov_bias
+
+    rows = conn.execute(
+        """
+        SELECT h.week_start, SUM(CASE WHEN h.actual_qty > 0 THEN h.actual_qty ELSE 0 END) AS qty
+        FROM sales_history h
+        JOIN skus s ON s.sku_id = h.sku_id
+        WHERE h.is_duplicate = '否'
+          AND (? = 'all' OR s.factory_code = ?)
+          AND (? = 'all' OR s.category = ?)
+        GROUP BY h.week_start
+        ORDER BY h.week_start DESC
+        LIMIT 8
+        """,
+        (fac, fac, cat, cat),
+    ).fetchall()
+    series = [float(r["qty"] or 0.0) for r in reversed(rows)]
+    if len(series) < 6:
+        return (weighted_wape if weighted_wape is not None else 0.0), 0.0
+    actual: list[float] = []
+    pred: list[float] = []
+    med_all = sorted(series)[len(series) // 2] if series else 0.0
+    norm_series = [min(v, med_all * 1.25) if med_all > 0 and v > med_all * 1.45 else v for v in series]
+    for idx in range(max(4, len(norm_series) - 4), len(norm_series)):
+        window = norm_series[max(0, idx - 4) : idx]
+        if not window:
+            continue
+        w_med = sorted(window)[len(window) // 2]
+        actual.append(norm_series[idx])
+        pred.append(0.6 * w_med + 0.4 * (sum(window) / len(window)))
+    denom = sum(abs(a) for a in actual)
+    if denom <= 1e-6:
+        return (weighted_wape if weighted_wape is not None else 0.0), 0.0
+    roll_wape = round(sum(abs(a - p) for a, p in zip(actual, pred)) / denom * 100.0, 1)
+    roll_bias = round(sum(p - a for a, p in zip(actual, pred)) / denom * 100.0, 1)
+    return (weighted_wape if weighted_wape is not None else roll_wape), roll_bias

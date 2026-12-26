@@ -17,7 +17,8 @@ import time
 import traceback
 from typing import Any, Callable, Iterator
 
-from backend.app.agent import agno_harness, ledger, llm_client, registry
+from backend.app.agent import agno_harness, registry
+from backend.app.core import ledger, llm_client
 from backend.app.config import BRAND_NAME, BRAND_SHORT_NAME
 from backend.app.db.connection import db_session
 from backend.app.services import tracing

@@ -111,119 +111,13 @@ def _snapshot_before_aps_mutation(conn: sqlite3.Connection, action_label: str, t
     )
 
 
-def _is_category_compatible(sku_cat: str, line_cat: str) -> bool:
-    """判断 SKU 品类与产线品类是否工艺兼容（严禁跨不兼容品类配对，如饮料线配坚果）。"""
-    sc = str(sku_cat or "").strip()
-    lc = str(line_cat or "").strip()
-    if lc in ("通用", "备用"):
-        return True
-    if not sc or not lc:
-        return False
-    return sc == lc or (sc in lc) or (lc in sc)
+from backend.app.services.aps_solver import _is_category_compatible, get_sku_line_rates as _solver_get_sku_line_rates
 
 
 def get_sku_line_rates(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
-    """读取全部 SKU × 工艺兼容产线独立节拍（严禁生成全量 0.88x 假笛卡尔积）：
-    1. 优先读取 sku_line_rates 实表记录（严格尊重 is_enabled = 1）；
-    2. 若存在 process_line_compat / processes 工艺兼容表，仅对工艺兼容产线补齐备线节拍；
-    3. 否则仅对主产线及同品类/通用产线补齐回退节拍，绝不把饮料线与坚果/糕点等不兼容工艺拼在一起。
-    """
-    from backend.app.db.adapter import safe_execute_optional
-
+    """确保介入表已建后委托 aps_solver.get_sku_line_rates（消除 aps <-> aps_closed_loop 互引）。"""
     ensure_intervention_table(conn)
-    lines = {
-        str(r["line_code"]): {
-            "line_name": str(r["line_name"]),
-            "category": str(r["category"] or ""),
-            "net_rate": float(r["net_rate"] or 60.0),
-            "hours_per_day": float(r["hours_per_day"] or 8.0),
-        }
-        for r in conn.execute("SELECT line_code, line_name, category, net_rate, hours_per_day FROM production_lines").fetchall()
-    }
-    skus = [
-        dict(r)
-        for r in conn.execute("SELECT * FROM skus WHERE status != '停产' ORDER BY sku_id").fetchall()
-    ]
-    stored: dict[tuple[str, str], dict[str, Any]] = {}
-    for r in conn.execute("SELECT * FROM sku_line_rates").fetchall():
-        rd = dict(r)
-        stored[(str(rd["sku_id"]), str(rd["line_code"]))] = rd
-
-    # 可选读取 WP-13 process_line_compat + processes 工艺兼容映射
-    compat_by_process: dict[str, set[str]] = defaultdict(set)
-    compat_by_category: dict[str, set[str]] = defaultdict(set)
-    proc_cur = safe_execute_optional(
-        conn,
-        """
-        SELECT plc.process_code, plc.line_code, COALESCE(plc.is_enabled, 1) AS is_enabled,
-               COALESCE(p.category, '') AS category
-        FROM process_line_compat plc
-        LEFT JOIN processes p ON p.process_code = plc.process_code
-        """,
-    )
-    if proc_cur is not None:
-        for r in proc_cur.fetchall():
-            rd = dict(r)
-            if int(rd.get("is_enabled") if rd.get("is_enabled") is not None else 1) == 0:
-                continue
-            pcode = str(rd.get("process_code") or "").strip()
-            lcode = str(rd.get("line_code") or "").strip()
-            pcat = str(rd.get("category") or "").strip()
-            if pcode and lcode:
-                compat_by_process[pcode].add(lcode)
-            if pcat and lcode:
-                compat_by_category[pcat].add(lcode)
-
-    rates_map: dict[str, dict[str, Any]] = {}
-    for s in skus:
-        sid = str(s["sku_id"])
-        ml = str(s.get("main_line") or "")
-        sku_cat = str(s.get("category") or "")
-        sku_proc = str(s.get("process_code") or "").strip()
-
-        # 确定该 SKU 真正工艺兼容的产线集合
-        allowed_lines: set[str] = set()
-        if ml and ml in lines:
-            allowed_lines.add(ml)
-        if sku_proc and sku_proc in compat_by_process:
-            allowed_lines.update(lc for lc in compat_by_process[sku_proc] if lc in lines)
-        elif sku_cat and sku_cat in compat_by_category:
-            allowed_lines.update(lc for lc in compat_by_category[sku_cat] if lc in lines)
-        else:
-            for lc, linfo in lines.items():
-                if _is_category_compatible(sku_cat, linfo["category"]):
-                    allowed_lines.add(lc)
-        # 显式存在于 sku_line_rates 且启用的记录始终纳入
-        for (st_sid, st_lc), rec in stored.items():
-            if st_sid == sid and st_lc in lines:
-                if int(rec.get("is_enabled") if rec.get("is_enabled") is not None else 1) != 0:
-                    allowed_lines.add(st_lc)
-
-        for lc in sorted(allowed_lines):
-            linfo = lines[lc]
-            rec = stored.get((sid, lc))
-            if rec is not None and int(rec.get("is_enabled") if rec.get("is_enabled") is not None else 1) == 0:
-                continue
-            is_primary = (lc == ml) or bool(rec and int(rec.get("is_primary") or 0) == 1)
-            if rec:
-                net_rate = round(float(rec["net_rate"] or linfo["net_rate"]), 2)
-                eff_factor = round(float(rec["eff_factor"] or 1.0), 3)
-            else:
-                eff_factor = 1.0 if is_primary else 0.90
-                net_rate = round(linfo["net_rate"] * eff_factor, 2)
-            rates_map[f"{sid}@{lc}"] = {
-                "sku_id": sid,
-                "sku_name": str(s["sku_name"]),
-                "line_code": lc,
-                "line_name": linfo["line_name"],
-                "net_rate": net_rate,
-                "eff_factor": eff_factor,
-                "is_primary": is_primary,
-                "is_enabled": True,
-                "daily_capacity_cases": round(net_rate * linfo["hours_per_day"], 0),
-                "is_custom": rec is not None,
-            }
-    return rates_map
+    return _solver_get_sku_line_rates(conn)
 
 
 def build_sku_rows_by_line(
@@ -1291,6 +1185,7 @@ def unfreeze_work_order(
     }
 
 
+
 def drag_move_work_order(
     conn: sqlite3.Connection,
     *,
@@ -1567,6 +1462,7 @@ def update_work_order_qty_or_lock(
     }
 
 
+
 def update_sku_line_rate(
     conn: sqlite3.Connection,
     *,
@@ -1682,6 +1578,7 @@ def update_sku_line_rate(
     }
 
 
+
 def update_line_daily_calendar(
     conn: sqlite3.Connection,
     *,
@@ -1793,6 +1690,7 @@ def update_line_daily_calendar(
     }
 
 
+
 def update_line_daily_calendar_batch(
     conn: sqlite3.Connection,
     *,
@@ -1900,6 +1798,7 @@ def update_line_daily_calendar_batch(
         "snapshot_id": snap_id,
         "overview": ov,
     }
+
 
 
 def create_downtime_event(
@@ -2136,6 +2035,7 @@ def update_downtime_lifecycle(
         "snapshot_id": snap_id,
         "overview": ov,
     }
+
 
 
 def delete_downtime_event(
@@ -2414,6 +2314,7 @@ def split_work_order(
     }
 
 
+
 def merge_work_orders(
     conn: sqlite3.Connection,
     *,
@@ -2497,10 +2398,10 @@ def merge_work_orders(
 
 def get_shortage_allocations(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     """计算产能不足导致缺货时的区域/渠道优先分货方案（明确保谁、欠谁）。"""
-    from backend.app.services import consensus as consensus_svc
+    from backend.app.core import hooks
 
     ensure_intervention_table(conn)
-    board = consensus_svc.get_consensus_board(conn, version=None, factory=factory, horizon_weeks=4)
+    board = hooks.call_hook("consensus.get_consensus_board", conn, version=None, factory=factory, horizon_weeks=4)
     weeks_2 = (board.get("weeks") or [])[:2]
     aps_by_sku = board.get("aps_feedback_by_sku") or {}
 
@@ -3178,6 +3079,7 @@ def update_line_calendar_policy(
     }
 
 
+
 def resolve_sku_line_rate(conn: sqlite3.Connection, sku_id: str, line_code: str) -> float:
     """解析指定 SKU 在指定产线上的有效净节拍（箱/小时），优先取 SKU×产线独立节拍矩阵，其次回退产线标准节拍。"""
     rates = get_sku_line_rates(conn)
@@ -3385,6 +3287,7 @@ def parallel_add_sku_to_line(
     }
 
 
+
 def update_wo_overlap_and_station(
     conn: sqlite3.Connection,
     *,
@@ -3444,6 +3347,7 @@ def update_wo_overlap_and_station(
         "snapshot_id": snap_id,
         "overview": ov,
     }
+
 
 
 def get_safety_stock_balance_board(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
@@ -3659,6 +3563,7 @@ def apply_safety_stock_balance(
     }
 
 
+
 def apply_partial_delivery(
     conn: sqlite3.Connection,
     *,
@@ -3766,3 +3671,24 @@ def apply_partial_delivery(
         "snapshot_id": snap_id,
         "overview": ov,
     }
+
+def _build_closed_loop_meta(conn: sqlite3.Connection, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """为 aps_kpis._build_aps_v3_meta 提供红绿灯、产能、独立节拍、SKU子行与撤销栈聚合（零反向导入）。"""
+    traffic_meta = enrich_aps_items_with_traffic_light(conn, items)
+    line_capacities = get_line_capacities(conn, factory="all")
+    sku_line_rates = get_sku_line_rates(conn)
+    sku_rows_by_line = build_sku_rows_by_line(conn, items, sku_line_rates)
+    undo_stack = get_undo_history(conn, limit=8)
+    return {
+        "traffic_meta": traffic_meta,
+        "line_capacities": line_capacities,
+        "sku_line_rates": sku_line_rates,
+        "sku_rows_by_line": sku_rows_by_line,
+        "undo_stack": undo_stack,
+    }
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("aps.evaluate_wo_kitting", evaluate_wo_kitting)
+_hooks.register_hook("aps.build_closed_loop_meta", _build_closed_loop_meta)

@@ -1474,7 +1474,7 @@ def start_event_sandbox(
     ttl_minutes: int = SANDBOX_TTL_MINUTES,
 ) -> dict[str, Any]:
     """统一事件驱动快照沙箱入口：解析事件 → 在隔离快照上用真实求解器演算 3 套可执行候选工单方案 → 持久化会话供自由微调。"""
-    from backend.app.services import simulator
+    from backend.app.services import event_intent_parser
 
     _ensure_table(live_conn)
     purge_expired_sessions(live_conn)
@@ -1504,7 +1504,7 @@ def start_event_sandbox(
     else:
         if not raw_t:
             return start_sandbox(live_conn, factory=factory, actor=actor, ttl_minutes=ttl_minutes)
-        parsed = simulator._parse_intent_rules(live_conn, raw_t)
+        parsed = event_intent_parser._parse_intent_rules(live_conn, raw_t)
         if parsed is None:
             return {
                 "needs_clarification": True,
@@ -1513,7 +1513,7 @@ def start_event_sandbox(
                     f"暂未从「{raw_t[:40]}」中识别出可量化的产销事件（系统不会乱猜参数）。"
                     "请描述具体事件，例如：客户急单（商品名+箱数+交期）、产线停机（产线+小时）、原料延迟（物料+天数）或大促加量（百分比）。"
                 ),
-                "examples": simulator.DEFAULT_EXAMPLES,
+                "examples": event_intent_parser.DEFAULT_EXAMPLES,
             }
         event_params = parsed
         parsed_by = "rule-parser"
@@ -2567,3 +2567,8 @@ def evaluate_mttr_scenarios(
         "alternative_lines": top_alt,
         "mttr_profile": mttr_profile,
     }
+
+
+from backend.app.core import hooks as _hooks
+
+_hooks.register_hook("sandbox.execute_op", _execute_op)

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from typing import Any
 
@@ -17,6 +18,8 @@ from backend.app.db.adapter import list_tables
 from backend.app.db.cache import bump_write_version
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.db.seed_state import clear_seed_state, get_seed_state, set_seed_state
+
+_LOG = logging.getLogger(__name__)
 
 DEMO_PACK_KEY = "demo_pack"
 DEMO_PACK_VERSION = "v15.3"
@@ -127,6 +130,213 @@ def uninstall_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> d
     return {"uninstalled": True, "status": get_demo_pack_status(conn)}
 
 
+def ensure_demo_post_migration_backfills(conn: sqlite3.Connection) -> None:
+    """承接原 db/migrations.py 中的 3 项演示账套数据回填（幂等，仅非 blank 模式执行）。"""
+    # 1) 成品/原料默认 90 天保质期差异化回填
+    try:
+        from backend.app.services.shelf_life import material_min_shelf_life, sku_min_shelf_life
+
+        fg_rows = conn.execute(
+            """
+            SELECT f.sku_id, COALESCE(s.category, '') AS category, f.min_shelf_life_days
+            FROM finished_goods_inventory f
+            LEFT JOIN skus s ON s.sku_id = f.sku_id
+            """
+        ).fetchall()
+        for r in fg_rows:
+            cur = int(r["min_shelf_life_days"] or 0)
+            if cur not in (0, 90):
+                continue
+            val = sku_min_shelf_life(str(r["sku_id"]), str(r["category"] or ""))
+            if val != cur:
+                conn.execute(
+                    "UPDATE finished_goods_inventory SET min_shelf_life_days = ? WHERE sku_id = ?",
+                    (val, str(r["sku_id"])),
+                )
+
+        mat_rows = conn.execute(
+            "SELECT material_id, material_type, min_shelf_life_days FROM material_inventory"
+        ).fetchall()
+        for r in mat_rows:
+            cur = int(r["min_shelf_life_days"] or 0)
+            if cur not in (0, 90):
+                continue
+            val = material_min_shelf_life(str(r["material_id"]), str(r["material_type"] or ""))
+            if val != cur:
+                conn.execute(
+                    "UPDATE material_inventory SET min_shelf_life_days = ? WHERE material_id = ?",
+                    (val, str(r["material_id"])),
+                )
+    except Exception as exc:
+        _LOG.warning("ensure_demo_post_migration_backfills shelf_life skipped: %s", exc)
+
+    # 2) 多工序路线 multi_stage_note 回填与第二张 Day 1 冻结工单 MO-2612-007
+    try:
+        from backend.app.services.aps_cpsat import DEFAULT_ROUTING_OPS, ensure_routing_and_matrix_seeded
+
+        ensure_routing_and_matrix_seeded(conn, force_demo_seed=True)
+        for sku_id in ("SKU-1001", "SKU-1007"):
+            ops = sorted(
+                [op for op in DEFAULT_ROUTING_OPS if op[0] == sku_id],
+                key=lambda op: op[1],
+            )
+            if len(ops) < 2:
+                continue
+            pre, post = ops[0], ops[-1]
+            note = f"前道 {pre[3]}({pre[2]}) + 静置 {pre[5]}h → 后道 {post[3]}({post[2]})"
+            rows = conn.execute(
+                "SELECT mo_id, item_json FROM active_aps_schedule WHERE sku_id = ?",
+                (sku_id,),
+            ).fetchall()
+            for row in rows:
+                try:
+                    item = json.loads(str(row["item_json"] or "{}"))
+                except (TypeError, ValueError):
+                    item = {}
+                if not isinstance(item, dict) or item.get("multi_stage_note"):
+                    continue
+                item["multi_stage_note"] = note
+                conn.execute(
+                    "UPDATE active_aps_schedule SET item_json = ? WHERE mo_id = ?",
+                    (json.dumps(item, ensure_ascii=False), str(row["mo_id"])),
+                )
+
+        marker = "demo_seed:second_day1_frozen"
+        if not conn.execute("SELECT 1 FROM system_kv WHERE k = ?", (marker,)).fetchone():
+            wo = conn.execute(
+                "SELECT is_frozen, freeze_note FROM work_orders WHERE mo_id = 'MO-2612-007'"
+            ).fetchone()
+            if wo:
+                if int(wo["is_frozen"] or 0) == 0:
+                    freeze_note = "已开工，冻结期内不重排（Day 1 L2 首单）"
+                    conn.execute(
+                        "UPDATE work_orders SET is_frozen = 1, freeze_note = ? WHERE mo_id = 'MO-2612-007'",
+                        (freeze_note,),
+                    )
+                    active = conn.execute(
+                        "SELECT item_json FROM active_aps_schedule WHERE mo_id = 'MO-2612-007'"
+                    ).fetchone()
+                    if active:
+                        try:
+                            item = json.loads(str(active["item_json"] or "{}"))
+                        except (TypeError, ValueError):
+                            item = {}
+                        if isinstance(item, dict):
+                            item["is_frozen"] = 1
+                            item["freeze_note"] = freeze_note
+                            conn.execute(
+                                "UPDATE active_aps_schedule SET is_frozen = 1, item_json = ? WHERE mo_id = 'MO-2612-007'",
+                                (json.dumps(item, ensure_ascii=False),),
+                            )
+                conn.execute(
+                    "INSERT INTO system_kv (k, val, updated_at) VALUES (?, '1', ?)",
+                    (marker, "2026-12-14"),
+                )
+    except Exception as exc:
+        _LOG.warning("ensure_demo_post_migration_backfills aps_samples skipped: %s", exc)
+
+    # 3) V3.2 单位统一为箱、SKU-1001..1014 节拍差异与 2 篇食品 SOP 知识库切片
+    try:
+        unit_done = conn.execute(
+            "SELECT 1 FROM system_seed_flags WHERE flag_key = 'v32_unit_normalized_v1'"
+        ).fetchone()
+        if not unit_done:
+            conn.execute("UPDATE skus SET unit = '箱' WHERE unit IS NULL OR TRIM(unit) IN ('', '件')")
+            conn.execute("UPDATE aps_constraints SET unit = '元/箱' WHERE unit = '元/件'")
+            conn.execute("UPDATE review_todos SET title = REPLACE(title, ' 件', ' 箱'), ai_advice = REPLACE(ai_advice, ' 件', ' 箱')")
+            ts = now_iso()
+            conn.execute(
+                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_unit_normalized_v1', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
+                (ts, ts),
+            )
+    except Exception as exc:
+        _LOG.warning("ensure_demo_post_migration_backfills unit normalize skipped: %s", exc)
+
+    try:
+        seeded_rates = conn.execute("SELECT 1 FROM system_seed_flags WHERE flag_key = 'v32_sku_rates_seeded'").fetchone()
+        if not seeded_rates:
+            lines = {
+                str(r["line_code"]): float(r["net_rate"] or 60.0)
+                for r in conn.execute("SELECT line_code, net_rate FROM production_lines").fetchall()
+            }
+            sku_eff_factors: dict[str, float] = {
+                "SKU-1001": 0.96,
+                "SKU-1002": 1.05,
+                "SKU-1003": 0.92,
+                "SKU-1004": 1.12,
+                "SKU-1005": 0.94,
+                "SKU-1006": 1.06,
+                "SKU-1007": 0.88,
+                "SKU-1008": 1.08,
+                "SKU-1009": 0.86,
+                "SKU-1010": 1.04,
+                "SKU-1011": 1.10,
+                "SKU-1012": 0.89,
+                "SKU-1013": 0.91,
+                "SKU-1014": 0.96,
+            }
+            for s in conn.execute("SELECT sku_id, main_line FROM skus WHERE status != '停产'").fetchall():
+                sid = str(s["sku_id"])
+                ml = str(s["main_line"] or "")
+                if not ml or ml not in lines:
+                    continue
+                eff = sku_eff_factors.get(sid, 1.0)
+                rate = round(lines[ml] * eff, 2)
+                conn.execute(
+                    """
+                    INSERT INTO sku_line_rates (sku_id, line_code, net_rate, eff_factor, is_primary, updated_at)
+                    VALUES (?,?,?,?,1,'')
+                    ON CONFLICT(sku_id, line_code) DO NOTHING
+                    """,
+                    (sid, ml, rate, eff),
+                )
+            ts = now_iso()
+            conn.execute(
+                "INSERT INTO system_seed_flags (flag_key, applied_at, done_at) VALUES ('v32_sku_rates_seeded', ?, ?) ON CONFLICT(flag_key) DO NOTHING",
+                (ts, ts),
+            )
+    except Exception as exc:
+        _LOG.warning("ensure_demo_post_migration_backfills sku_line_rates skipped: %s", exc)
+
+    try:
+        kb_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM kb_chunks").fetchone()["c"])
+        if kb_cnt == 0:
+            from backend.app.services import kb_engine
+
+            seed_docs = [
+                (
+                    "DOC-FMCG-SOP-01",
+                    "东莞智造食品_产销计划三段时界与实单冲销规范_v3.md",
+                    (
+                        "# 第一章 产销计划三段时界与实单冲销\n"
+                        "1. 需求时界（前 7 天）：车间已领料备货，由已确认客户实单主导，严禁随意篡改预测基线。\n"
+                        "2. 计划时界（第 8–21 天）：采用实单冲减预测规则（总需求 = 实单与共识预测较大值），防止重复下单。\n"
+                        "3. 滚动展望期（第 22 天及以后）：由统计基线叠加季节因子与已审批商业活动驱动中长期备料。\n\n"
+                        "# 第二章 食品商超允收期与效期感知净算\n"
+                        "1. 商超与 KA 渠道严格执行 1/3 剩余保质期允收红线：剩余保质期不足总保质期 1/3 的成品自动标记为临期呆滞，不得计入净需求可用库存。\n"
+                        "2. 净需求核算先扣减全网三仓（东莞总仓、嘉兴中转仓、天津分仓）可用现货、在途调拨与在制工单（WIP），优先通过跨仓调拨平衡区域缺口后再安排工厂补产。\n"
+                    ),
+                ),
+                (
+                    "DOC-FMCG-SOP-02",
+                    "东莞智造食品_批量成型与有限产能排产作业手册_v3.md",
+                    (
+                        "# 第一章 批量化成型与计划订单分层\n"
+                        "1. 净需求转生产订单前须经过批量规则放大：默认按整锅/整罐 50 箱倍数向上取整、不低于最小起产量 200 箱，并计入 2% 工艺损耗率。\n"
+                        "2. 交期在 7 天投放窗口内的需求下达为车间正式生产工单（MO），超出投放窗口的保持为弹性计划订单，待临近投放窗再转正。\n\n"
+                        "# 第二章 有限产能排产、D1-D3 硬冻结与过敏原 CIP 深洗\n"
+                        "1. 前 3 天（D1–D3）为硬冻结区，已领料开工工单严禁直接删除或拖拽改排；如遇客户紧急插单，须在模拟推演沙箱试算确认影响并走变更单审批。\n"
+                        "2. 含坚果、花生、乳制品及巧克力等过敏原品项切回普通品项前，强制执行 45 分钟以上 CIP 深度清洗与检测试纸复核，严防交叉污染。\n"
+                        "3. 每日凌晨 02:00 执行 ERP 与 WMS 账实核对，差异超过 0.5% 自动触发熔断锁死下游派工，待数据管理员处置隔离脏数据后解锁。\n"
+                    ),
+                ),
+            ]
+            for doc_id, fname, content in seed_docs:
+                kb_engine.chunk_and_index_document(conn, doc_id=doc_id, filename=fname, raw_text=content)
+    except Exception as exc:
+        _LOG.warning("ensure_demo_post_migration_backfills kb_chunks skipped: %s", exc)
+
+
 def install_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> dict[str, Any]:
     """幂等安装完整食品快消演示账套（先卸载清理再重建，保证连续两次结果完全一致）。"""
     from backend.app.services import (
@@ -172,6 +382,7 @@ def install_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> dic
 
     inventory_truth._LOTS_SEEDED_DBS.clear()
     inventory_truth.ensure_material_lots_seeded(conn)
+    ensure_demo_post_migration_backfills(conn)
     tracing.ensure_demo_traces(conn)
     set_seed_state(conn, DEMO_PACK_KEY, DEMO_PACK_VERSION, notes="官方食品快消演示账套")
     bump_write_version(conn)

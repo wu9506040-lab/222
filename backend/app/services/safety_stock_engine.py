@@ -457,9 +457,9 @@ def recompute_all(
     }
 
     if via_branch:
-        from backend.app.services import plan_branch
+        from backend.app.services import plan_branch_store
 
-        br = plan_branch.create_branch(
+        br = plan_branch_store.create_branch(
             conn,
             kind="safety_stock_model_recompute",
             title=f"模型安全库存重算预览（{len(computed_rows)} 条周计划 · 变动 {new_total - old_total:+,.0f} 箱）",

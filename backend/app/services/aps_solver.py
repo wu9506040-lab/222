@@ -735,3 +735,112 @@ def _is_allergen_job(
         ]
     )
     return any(kw and kw in haystack for kw in keywords)
+
+
+def _is_category_compatible(sku_cat: str, line_cat: str) -> bool:
+    """判断 SKU 品类与产线品类是否工艺兼容（严禁跨不兼容品类配对，如饮料线配坚果）。"""
+    sc = str(sku_cat or "").strip()
+    lc = str(line_cat or "").strip()
+    if lc in ("通用", "备用"):
+        return True
+    if not sc or not lc:
+        return False
+    return sc == lc or (sc in lc) or (lc in sc)
+
+
+def get_sku_line_rates(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """读取全部 SKU × 工艺兼容产线独立节拍（无 aps 依赖，供 aps/aps_closed_loop 共用）。"""
+    from backend.app.db.adapter import safe_execute_optional
+
+    lines = {
+        str(r["line_code"]): {
+            "line_name": str(r["line_name"]),
+            "category": str(r["category"] or ""),
+            "net_rate": float(r["net_rate"] or 60.0),
+            "hours_per_day": float(r["hours_per_day"] or 8.0),
+        }
+        for r in conn.execute("SELECT line_code, line_name, category, net_rate, hours_per_day FROM production_lines").fetchall()
+    }
+    skus = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM skus WHERE status != '停产' ORDER BY sku_id").fetchall()
+    ]
+    stored: dict[tuple[str, str], dict[str, Any]] = {}
+    rate_cur = safe_execute_optional(conn, "SELECT * FROM sku_line_rates")
+    if rate_cur is not None:
+        for r in rate_cur.fetchall():
+            rd = dict(r)
+            stored[(str(rd["sku_id"]), str(rd["line_code"]))] = rd
+
+    compat_by_process: dict[str, set[str]] = defaultdict(set)
+    compat_by_category: dict[str, set[str]] = defaultdict(set)
+    proc_cur = safe_execute_optional(
+        conn,
+        """
+        SELECT plc.process_code, plc.line_code, COALESCE(plc.is_enabled, 1) AS is_enabled,
+               COALESCE(p.category, '') AS category
+        FROM process_line_compat plc
+        LEFT JOIN processes p ON p.process_code = plc.process_code
+        """,
+    )
+    if proc_cur is not None:
+        for r in proc_cur.fetchall():
+            rd = dict(r)
+            if int(rd.get("is_enabled") if rd.get("is_enabled") is not None else 1) == 0:
+                continue
+            pcode = str(rd.get("process_code") or "").strip()
+            lcode = str(rd.get("line_code") or "").strip()
+            pcat = str(rd.get("category") or "").strip()
+            if pcode and lcode:
+                compat_by_process[pcode].add(lcode)
+            if pcat and lcode:
+                compat_by_category[pcat].add(lcode)
+
+    rates_map: dict[str, dict[str, Any]] = {}
+    for s in skus:
+        sid = str(s["sku_id"])
+        ml = str(s.get("main_line") or "")
+        sku_cat = str(s.get("category") or "")
+        sku_proc = str(s.get("process_code") or "").strip()
+
+        allowed_lines: set[str] = set()
+        if ml and ml in lines:
+            allowed_lines.add(ml)
+        if sku_proc and sku_proc in compat_by_process:
+            allowed_lines.update(lc for lc in compat_by_process[sku_proc] if lc in lines)
+        elif sku_cat and sku_cat in compat_by_category:
+            allowed_lines.update(lc for lc in compat_by_category[sku_cat] if lc in lines)
+        else:
+            for lc, linfo in lines.items():
+                if _is_category_compatible(sku_cat, linfo["category"]):
+                    allowed_lines.add(lc)
+        for (st_sid, st_lc), rec in stored.items():
+            if st_sid == sid and st_lc in lines:
+                if int(rec.get("is_enabled") if rec.get("is_enabled") is not None else 1) != 0:
+                    allowed_lines.add(st_lc)
+
+        for lc in sorted(allowed_lines):
+            linfo = lines[lc]
+            rec = stored.get((sid, lc))
+            if rec is not None and int(rec.get("is_enabled") if rec.get("is_enabled") is not None else 1) == 0:
+                continue
+            is_primary = (lc == ml) or bool(rec and int(rec.get("is_primary") or 0) == 1)
+            if rec:
+                net_rate = round(float(rec["net_rate"] or linfo["net_rate"]), 2)
+                eff_factor = round(float(rec["eff_factor"] or 1.0), 3)
+            else:
+                eff_factor = 1.0 if is_primary else 0.90
+                net_rate = round(linfo["net_rate"] * eff_factor, 2)
+            rates_map[f"{sid}@{lc}"] = {
+                "sku_id": sid,
+                "sku_name": str(s["sku_name"]),
+                "line_code": lc,
+                "line_name": linfo["line_name"],
+                "net_rate": net_rate,
+                "eff_factor": eff_factor,
+                "is_primary": is_primary,
+                "is_enabled": True,
+                "daily_capacity_cases": round(net_rate * linfo["hours_per_day"], 0),
+                "is_custom": rec is not None,
+            }
+    return rates_map

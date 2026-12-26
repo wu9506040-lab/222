@@ -15,7 +15,7 @@ from typing import Any
 
 import openpyxl
 
-from backend.app.agent import llm_client
+from backend.app.core import llm_client
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.services import (
     aps_orchestrator,
@@ -1360,40 +1360,7 @@ def check_and_run_due_schedule(conn: sqlite3.Connection) -> dict[str, Any] | Non
 # ============================================================================
 
 
-def record_green_auto_adjustment(
-    conn: sqlite3.Connection,
-    *,
-    action_type: str,
-    summary: str,
-    sku_id: str = "",
-    mo_id: str = "",
-    line_code: str = "",
-    qty_delta: float = 0.0,
-    detail: dict[str, Any] | None = None,
-) -> None:
-    from backend.app.db.migrations import ensure_v15_2_industrial_schema
-
-    ensure_v15_2_industrial_schema(conn)
-    ts = now_iso()
-    digest_date = ts[:10]
-    conn.execute(
-        """
-        INSERT INTO autonomy_green_digest
-        (digest_date, zone, action_type, sku_id, mo_id, line_code, qty_delta, summary, detail_json, created_at)
-        VALUES (?, 'green', ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            digest_date,
-            str(action_type or "auto_adjust"),
-            str(sku_id or ""),
-            str(mo_id or ""),
-            str(line_code or ""),
-            round(float(qty_delta or 0.0), 1),
-            str(summary or "")[:300],
-            json.dumps(detail or {}, ensure_ascii=False),
-            ts,
-        ),
-    )
+from backend.app.services.plan_branch_store import record_green_auto_adjustment
 
 
 def run_green_zone_auto_sweep(

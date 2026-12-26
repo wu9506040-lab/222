@@ -1779,7 +1779,7 @@ def _refresh_work_orders_kitting(
     note_tag: str = "",
 ) -> dict[str, str]:
     """按 KB-010 单一权威评估逐单重算齐套态并写回，禁止直接 SET kitting_status='齐套' 绕过 BOM/库存校验。"""
-    from backend.app.services import aps_closed_loop
+    from backend.app.core import hooks
 
     status_by_mo: dict[str, str] = {}
     for mid in dict.fromkeys(str(x) for x in mo_ids if x):
@@ -1789,7 +1789,8 @@ def _refresh_work_orders_kitting(
         ).fetchone()
         if wr is None:
             continue
-        kit = aps_closed_loop.evaluate_wo_kitting(
+        kit = hooks.call_hook(
+            "aps.evaluate_wo_kitting",
             conn,
             str(wr["sku_id"]),
             float(wr["plan_qty"] or 0.0),
@@ -3464,8 +3465,9 @@ def approve_drp_proposals(
     """批量下发 DRP 建议单：调拨真实移库、补产真实生成 APS 工单、促销真实写入单 SKU 共识。"""
     import json as _json
 
+    from backend.app.core import hooks
     from backend.app.db.connection import now_iso
-    from backend.app.services import consensus, snapshots
+    from backend.app.services import snapshots
 
     _ensure_drp_table(conn)
     if not proposal_ids:
@@ -3587,7 +3589,8 @@ def approve_drp_proposals(
                 ).fetchall()
                 weeks = [str(r["week_start"]) for r in weeks_rows]
                 disc = float(p.get("discount_pct") or 15.0)
-                sim = consensus.apply_promo_batch(
+                sim = hooks.call_hook(
+                    "consensus.apply_promo_batch",
                     conn,
                     factory=factory,
                     sku_ids=[str(p["sku_id"])],
@@ -3608,7 +3611,7 @@ def approve_drp_proposals(
             skipped.append({"proposal_id": pid, "reason": str(exc)})
     if done:
         try:
-            from backend.app.services import connectors as _conn_svc
+            from backend.app.services import connector_outbox as _conn_svc
             _conn_svc.ensure_connectors_seeded(conn)
             _first_conn = conn.execute("SELECT connector_id FROM external_connectors ORDER BY connector_id ASC LIMIT 1").fetchone()
             if _first_conn:
@@ -4275,8 +4278,8 @@ def auto_schedule_shortage_replenishment(
             "mat_gap_total": 0.0,
         }
         try:
-            from backend.app.services import aps_closed_loop
-            _eval = getattr(aps_closed_loop, "evaluate_wo_kitting", None)
+            from backend.app.core import hooks
+            _eval = hooks.get_hook("aps.evaluate_wo_kitting")
             if callable(_eval):
                 res_k = _eval(conn, sid, qty, exclude_mo_id=None, applied_alt_rules=None, due_date=due_d)
                 if isinstance(res_k, dict):

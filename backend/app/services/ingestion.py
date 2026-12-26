@@ -15,7 +15,7 @@ from typing import Any
 
 import openpyxl
 
-from backend.app.agent import ledger, llm_client
+from backend.app.core import ledger, llm_client
 from backend.app.db.connection import append_audit, now_iso
 from backend.app.services import cleaning, profiles
 

@@ -302,7 +302,7 @@ def apply_smart_batching(
 ) -> dict[str, Any]:
     """执行已识别的绿区余量吸收、动态拆批与跨线同工艺拼单（支持快照回滚）。"""
     from backend.app.db.migrations import ensure_v15_2_industrial_schema
-    from backend.app.services import aps_closed_loop, autonomy_and_docs
+    from backend.app.services import plan_branch_store, snapshots
 
     ensure_v15_2_industrial_schema(conn)
     plan = evaluate_smart_batching(conn, factory=factory, horizon_days=horizon_days)
@@ -321,8 +321,12 @@ def apply_smart_batching(
             "message": "当前排程无需拆批、绿区吸收或跨线拼单",
         }
 
-    snap_id = aps_closed_loop._snapshot_before_aps_mutation(
-        conn, "智能拆批/绿区吸收/跨线同工艺拼单", f"factory={factory}", actor
+    snap_id = snapshots.create_snapshot(
+        conn,
+        domain="plan_bundle",
+        action_label="智能拆批/绿区吸收/跨线同工艺拼单",
+        target_ref=f"factory={factory}",
+        actor=actor,
     )
     absorbed_n = 0
     splits_n = 0
@@ -341,7 +345,7 @@ def apply_smart_batching(
                 "UPDATE work_orders SET plan_qty = ?, plan_hours = ?, notes = ? WHERE mo_id = ?",
                 (new_q, new_h, note, ab["mo_id"]),
             )
-            autonomy_and_docs.record_green_auto_adjustment(
+            plan_branch_store.record_green_auto_adjustment(
                 conn,
                 action_type="green_buffer_absorption",
                 sku_id=ab["sku_id"],
