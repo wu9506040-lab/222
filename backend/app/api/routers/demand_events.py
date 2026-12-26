@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.api.auth_guard import (
     ROLE_DEMAND_WRITE,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
@@ -262,7 +263,7 @@ def demand_orchestration_review_draft(
         return err("DEMAND_DRAFT_REVIEW_ERROR", str(exc), 422)
 
 
-@router.get("/demand/fva-audit")
+@router.get("/demand/fva-audit", dependencies=[Depends(require_authenticated_in_production)])
 def api_v127_fva_audit(factory: str = Query(default="all")) -> dict[str, Any]:
     from backend.app.services import fva_audit as fva_svc
     with db_session() as conn:

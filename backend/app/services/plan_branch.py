@@ -788,6 +788,88 @@ def _merge_branch_locked(
             apply_notes.append("已刷新并应用天气需求修正")
         else:
             apply_notes.append("已记录事件变更")
+    elif kind == "config_change_preview":
+        from backend.app.services import one_screen_config, planning_policy
+
+        updates = dict(payload.get("updates") or {})
+        card_id = str(payload.get("card_id") or "").strip()
+        if updates:
+            if card_id:
+                one_screen_config.save_one_screen_card(
+                    conn,
+                    card_id=card_id,
+                    updates=updates,
+                    actor=actor,
+                    preview_branch=False,
+                )
+                apply_notes.append(f"已应用配置卡 {card_id}（{len(updates)} 项参数）")
+            else:
+                planning_policy.update_shared_policy(conn, patch=updates, actor=actor)
+                apply_notes.append(f"已应用全局策略变更（{len(updates)} 项参数）")
+        else:
+            apply_notes.append("配置试算分支无待写入参数，已归档")
+    elif kind == "factor_publish":
+        fname = str(payload.get("factor_name") or "").strip()
+        if fname:
+            conn.execute(
+                "UPDATE factor_pool SET is_whitelisted = 1, verdict = '已入池', verdict_date = ? WHERE factor_name = ?",
+                (ts[:10], fname),
+            )
+            try:
+                conn.execute(
+                    "UPDATE factor_definitions SET is_enabled = 1, updated_at = ? WHERE factor_name = ?",
+                    (ts, fname),
+                )
+            except Exception:
+                pass
+            bump_write_version(conn)
+            apply_notes.append(f"因子「{fname}」已入池并启用")
+        else:
+            apply_notes.append("未指定因子名称，已归档")
+    elif kind == "shelf_life_action":
+        action_key = str(chosen_option or "switch_channel").strip()
+        risky_items = list(payload.get("risky_items") or [])
+        near_items = list(payload.get("near_items") or [])
+        touched_mos = 0
+        for item in risky_items:
+            if not isinstance(item, dict):
+                continue
+            mo_id = str(item.get("mo_id") or "").strip()
+            if not mo_id:
+                continue
+            note_tag = f"[效期处置:{action_key}@{ts[:10]}]"
+            row_wo = conn.execute("SELECT notes FROM work_orders WHERE mo_id = ?", (mo_id,)).fetchone()
+            if row_wo is not None:
+                old_notes = str(row_wo["notes"] or "").strip()
+                new_notes = f"{old_notes} {note_tag}".strip() if note_tag not in old_notes else old_notes
+                conn.execute("UPDATE work_orders SET notes = ? WHERE mo_id = ?", (new_notes, mo_id))
+                touched_mos += 1
+        if near_items or risky_items:
+            conn.execute(
+                """
+                INSERT INTO system_kv (k, val, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(k) DO UPDATE SET val = excluded.val, updated_at = excluded.updated_at
+                """,
+                (
+                    f"shelf_life_decision:{branch_id}",
+                    json.dumps(
+                        {
+                            "branch_id": branch_id,
+                            "action": action_key,
+                            "risky_count": len(risky_items),
+                            "near_count": len(near_items),
+                            "touched_mos": touched_mos,
+                            "decided_by": actor,
+                            "decided_at": ts,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    ts,
+                ),
+            )
+        bump_write_version(conn)
+        apply_notes.append(f"已落盘效期处置（方案={action_key}，涉及工单 {touched_mos} 张，临期条目 {len(near_items)} 项）")
     elif kind == "auto_full_plan":
         from backend.app.services import (
             aps_orchestrator,

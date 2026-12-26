@@ -366,8 +366,9 @@ def describe_params(conn: Any, params: dict[str, Any]) -> dict[str, Any]:
 
 def _table_exists(conn: Any, table: str) -> bool:
     try:
-        row = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone()
-        return row is not None
+        from backend.app.db.adapter import table_exists
+
+        return table_exists(conn, table)
     except Exception:
         return True
 

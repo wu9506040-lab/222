@@ -22,8 +22,9 @@ def ensure_intervention_table(conn: sqlite3.Connection) -> None:
 
     migrations.ensure_v4_schema_columns(conn)
     try:
-        wo_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(work_orders)").fetchall()}
-        if "supervisor_unfrozen" not in wo_cols:
+        from backend.app.db.adapter import column_exists
+
+        if not column_exists(conn, "work_orders", "supervisor_unfrozen"):
             conn.execute("ALTER TABLE work_orders ADD COLUMN supervisor_unfrozen INTEGER NOT NULL DEFAULT 0")
     except Exception:
         pass
@@ -56,8 +57,9 @@ def ensure_intervention_table(conn: sqlite3.Connection) -> None:
         """
     )
     try:
-        slr_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(sku_line_rates)").fetchall()}
-        if "is_enabled" not in slr_cols:
+        from backend.app.db.adapter import column_exists
+
+        if not column_exists(conn, "sku_line_rates", "is_enabled"):
             conn.execute("ALTER TABLE sku_line_rates ADD COLUMN is_enabled INTEGER NOT NULL DEFAULT 1")
     except Exception:
         pass
@@ -984,11 +986,19 @@ def apply_wo_intervention(
             )
             conn.execute(
                 """
-                INSERT OR REPLACE INTO work_orders
+                INSERT INTO work_orders
                 (mo_id, sku_id, sku_name, line_code, line_name, factory_code, plan_qty, plan_hours,
                  setup_hours, net_rate, due_date, priority, is_frozen, kitting_status, shortage_detail,
                  mat_demand_total, mat_gap_total, max_gap_ratio, freeze_note, notes)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 0, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mo_id) DO UPDATE SET
+                    sku_id=excluded.sku_id, sku_name=excluded.sku_name, line_code=excluded.line_code,
+                    line_name=excluded.line_name, factory_code=excluded.factory_code, plan_qty=excluded.plan_qty,
+                    plan_hours=excluded.plan_hours, setup_hours=excluded.setup_hours, net_rate=excluded.net_rate,
+                    due_date=excluded.due_date, priority=excluded.priority, is_frozen=excluded.is_frozen,
+                    kitting_status=excluded.kitting_status, shortage_detail=excluded.shortage_detail,
+                    mat_demand_total=excluded.mat_demand_total, mat_gap_total=excluded.mat_gap_total,
+                    max_gap_ratio=excluded.max_gap_ratio, freeze_note=excluded.freeze_note, notes=excluded.notes
                 """,
                 (
                     rem_mo,
@@ -1858,7 +1868,9 @@ def create_downtime_event(
     }
 
     snap_id = _snapshot_before_aps_mutation(conn, f"新增{dtype}({cat})：{lc} {sd} ({hrs}h)", lc, actor)
-    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(downtime_events)").fetchall()}
+    from backend.app.db.adapter import table_columns
+
+    cols = set(table_columns(conn, "downtime_events"))
     if {"is_planned", "event_category", "status", "degraded_speed_pct", "source"}.issubset(cols):
         cur = conn.execute(
             """
@@ -2354,6 +2366,18 @@ def merge_work_orders(
 
 def get_shortage_allocations(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     """计算产能不足导致缺货时的区域/渠道优先分货方案（明确保谁、欠谁）。"""
+    from backend.app.db.cache import cached_read
+
+    return cached_read(
+        conn,
+        "aps:shortage_allocations",
+        (str(factory or "all"),),
+        lambda: _get_shortage_allocations_uncached(conn, factory=factory),
+        ttl_sec=120.0,
+    )
+
+
+def _get_shortage_allocations_uncached(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     from backend.app.core import hooks
 
     ensure_intervention_table(conn)
@@ -2483,9 +2507,27 @@ def get_dispatch_sheet(
     line_code: str = "all",
 ) -> dict[str, Any]:
     """阶段三向下输出：按「日期 × 产线 × SKU」生成车间可执行生产计划指令单 + 仓库领料清单。"""
+    from backend.app.db.cache import cached_read
+
+    return cached_read(
+        conn,
+        "aps:dispatch_sheet",
+        (str(factory or "all"), str(target_date or "all"), str(line_code or "all")),
+        lambda: _get_dispatch_sheet_uncached(conn, factory=factory, target_date=target_date, line_code=line_code),
+        ttl_sec=120.0,
+    )
+
+
+def _get_dispatch_sheet_uncached(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    target_date: str = "all",
+    line_code: str = "all",
+) -> dict[str, Any]:
     from backend.app.services import aps
 
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14, include_alternatives=False)
     freeze_days = int(ov["freeze_days"]) if ov.get("freeze_days") is not None else 3
     freeze_mode = str((ov.get("policy_ui") or {}).get("freeze_mode") or "hybrid")
     items = [it for it in (ov.get("active_plan", {}).get("items") or []) if str(it.get("status") or "") == "已排产"]
@@ -3199,10 +3241,17 @@ def parallel_add_sku_to_line(
         bid = f"SSB-{next_n:03d}"
         conn.execute(
             """
-            INSERT OR REPLACE INTO safety_stock_borrows
+            INSERT INTO safety_stock_borrows
             (borrow_id, mo_id, sku_id, sku_name, line_code, plan_date, demand_qty, scheduled_prod_qty,
              borrowed_ss_qty, remaining_ss_qty, remaining_dos_days, replenish_date, replenish_mo_id, actor, reason, status, created_at)
             VALUES (?,?,?,?,?,?,?,?, ?,0,0, ?,?,?,?,'已生效',?)
+            ON CONFLICT(borrow_id) DO UPDATE SET
+                mo_id=excluded.mo_id, sku_id=excluded.sku_id, sku_name=excluded.sku_name, line_code=excluded.line_code,
+                plan_date=excluded.plan_date, demand_qty=excluded.demand_qty, scheduled_prod_qty=excluded.scheduled_prod_qty,
+                borrowed_ss_qty=excluded.borrowed_ss_qty, remaining_ss_qty=excluded.remaining_ss_qty,
+                remaining_dos_days=excluded.remaining_dos_days, replenish_date=excluded.replenish_date,
+                replenish_mo_id=excluded.replenish_mo_id, actor=excluded.actor, reason=excluded.reason,
+                status=excluded.status, created_at=excluded.created_at
             """,
             (
                 bid, new_mo_id, sid, str(srow["sku_name"]), lc, p_date, req_qty, prod_qty,
@@ -3304,7 +3353,7 @@ def get_safety_stock_balance_board(conn: sqlite3.Connection, *, factory: str = "
     ensure_intervention_table(conn)
     pol = planning_policy.get_shared_policy(conn)["policy"]
     ss_days_default = float(pol.get("safety_stock_days") or 7.0)
-    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14)
+    ov = aps.get_aps_overview(conn, factory=factory, plan_id="方案C", horizon_days=14, include_alternatives=False)
     ap = ov["active_plan"]
     day_labels = ov.get("day_labels") or []
     daily_mat = ov.get("daily_calendar_matrix") or {}
@@ -3473,10 +3522,17 @@ def apply_safety_stock_balance(
         bid = f"SSB-{next_n:03d}"
         conn.execute(
             """
-            INSERT OR REPLACE INTO safety_stock_borrows
+            INSERT INTO safety_stock_borrows
             (borrow_id, mo_id, sku_id, sku_name, line_code, plan_date, demand_qty, scheduled_prod_qty,
              borrowed_ss_qty, remaining_ss_qty, remaining_dos_days, replenish_date, replenish_mo_id, actor, reason, status, created_at)
             VALUES (?,?,?,?,?,?,?,?, ?,?,?, ?,?,?,?,'已生效',?)
+            ON CONFLICT(borrow_id) DO UPDATE SET
+                mo_id=excluded.mo_id, sku_id=excluded.sku_id, sku_name=excluded.sku_name, line_code=excluded.line_code,
+                plan_date=excluded.plan_date, demand_qty=excluded.demand_qty, scheduled_prod_qty=excluded.scheduled_prod_qty,
+                borrowed_ss_qty=excluded.borrowed_ss_qty, remaining_ss_qty=excluded.remaining_ss_qty,
+                remaining_dos_days=excluded.remaining_dos_days, replenish_date=excluded.replenish_date,
+                replenish_mo_id=excluded.replenish_mo_id, actor=excluded.actor, reason=excluded.reason,
+                status=excluded.status, created_at=excluded.created_at
             """,
             (
                 bid, mid, sid, str(wrow["sku_name"]), lc, str(wrow["due_date"]), old_qty, new_qty,

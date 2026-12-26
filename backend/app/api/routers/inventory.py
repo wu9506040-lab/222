@@ -13,7 +13,7 @@ from backend.app.api.auth_guard import (
     require_roles,
 )
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import core_loop, execution
 
 router = APIRouter()
@@ -105,7 +105,7 @@ def execution_submit_report(
 
 @router.get("/execution/dashboard")
 def execution_dashboard(factory: str = Query(default="all")) -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         return ok(core_loop.get_execution_dashboard(conn, factory=factory))
 
 

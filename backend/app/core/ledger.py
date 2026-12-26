@@ -17,7 +17,9 @@ def stable_hash(payload: Any) -> str:
 
 
 def _agent_runs_cols(conn: sqlite3.Connection) -> set[str]:
-    return {str(r["name"]) for r in conn.execute("PRAGMA table_info(agent_runs)").fetchall()}
+    from backend.app.db.adapter import table_columns
+
+    return set(table_columns(conn, "agent_runs"))
 
 
 def start_run(

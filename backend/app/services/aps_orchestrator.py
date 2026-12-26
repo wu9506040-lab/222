@@ -250,6 +250,10 @@ def _safe_json_loads(raw: str | None, default: Any) -> Any:
 
 def ensure_aps_orchestration_seeded(conn: sqlite3.Connection) -> None:
     """幂等初始化 8 个默认排产算子与 3 个内置企业剧本。"""
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
     ts = now_iso()
     for op in DEFAULT_OPERATORS:
         exists = conn.execute(
@@ -1564,10 +1568,22 @@ def toggle_aps_factory_rule(
 
 def get_aps_workbench_diagnostics(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     """为智能排产工作台生成首屏实时诊断建议、3 套可选方案、纯排产本厂规矩列表与最近可撤销快照。"""
+    from backend.app.db.cache import cached_read
+
+    return cached_read(
+        conn,
+        "aps:workbench_diagnostics",
+        (str(factory or "all"),),
+        lambda: _get_aps_workbench_diagnostics_uncached(conn, factory=factory),
+        ttl_sec=120.0,
+    )
+
+
+def _get_aps_workbench_diagnostics_uncached(conn: sqlite3.Connection, *, factory: str = "all") -> dict[str, Any]:
     from backend.app.services import decision_options as dec_service
 
     ensure_aps_orchestration_seeded(conn)
-    overview = aps_service.get_aps_overview(conn, factory=factory)
+    overview = aps_service.get_aps_overview(conn, factory=factory, include_alternatives=False)
     active = overview["active_plan"]
     line_map = _line_name_map(conn)
 

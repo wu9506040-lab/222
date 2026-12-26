@@ -499,7 +499,7 @@ def get_scope(
     root = {
         "id": "root",
         "label": "集团大盘",
-        "sub_label": "东莞鼎峰食品有限公司",
+        "sub_label": str((conn.execute("SELECT enterprise_name FROM enterprise_config WHERE id = 1").fetchone() or {"enterprise_name": ""})["enterprise_name"] or "当前账套"),
         "level": "root",
         "wape": wape,
         "demand_class": "ABC-XYZ 全量",
@@ -778,7 +778,7 @@ def _get_consensus_board_uncached(
     try:
         from backend.app.services import aps as aps_svc
 
-        aps_ov = aps_svc.get_aps_overview(conn, factory=factory, horizon_days=14)
+        aps_ov = aps_svc.get_aps_overview(conn, factory=factory, horizon_days=14, include_alternatives=False)
         aps_items = aps_ov.get("active_plan", {}).get("items") or []
         sku_cat_map = {
             str(r["sku_id"]): str(r["category"] or "其他")

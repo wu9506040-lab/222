@@ -2435,6 +2435,7 @@ def get_aps_overview(
     start_date: str | None = None,
     end_date: str | None = None,
     solver_mode: str | None = None,
+    include_alternatives: bool = True,
 ) -> dict[str, Any]:
     """实时求解或读取生效排程表（带写版本号感知缓存，消除重复 CP-SAT 求解）。"""
     from backend.app.db.cache import cached_read
@@ -2450,6 +2451,7 @@ def get_aps_overview(
         str(start_date or ""),
         str(end_date or ""),
         str(solver_mode or ""),
+        bool(include_alternatives),
     )
     return cached_read(
         conn,
@@ -2467,6 +2469,7 @@ def get_aps_overview(
             start_date=start_date,
             end_date=end_date,
             solver_mode=solver_mode,
+            include_alternatives=include_alternatives,
         ),
         ttl_sec=180.0,
     )
@@ -2485,6 +2488,7 @@ def _get_aps_overview_uncached(
     start_date: str | None = None,
     end_date: str | None = None,
     solver_mode: str | None = None,
+    include_alternatives: bool = True,
 ) -> dict[str, Any]:
     """实时求解方案 A/B/C 或读取唯一生效排程表，支持 3~90 天任意排程跨度、自定义起始日期与 CP-SAT / 启发式求解器切换。"""
     import copy
@@ -2678,6 +2682,7 @@ def _get_aps_overview_uncached(
         freeze_on,
         kit_on,
         will_use_persisted,
+        bool(include_alternatives),
         len(work_orders),
         len(daily_calendar),
         len(downtime_events),
@@ -2688,6 +2693,49 @@ def _get_aps_overview_uncached(
         plan_b = copy.deepcopy(cached_plans["plan_b"])
         plan_c = copy.deepcopy(cached_plans["plan_c"])
         override_plan = copy.deepcopy(cached_plans["override_plan"]) if cached_plans.get("override_plan") is not None else None
+    elif will_use_persisted and persisted_plan is not None and not include_alternatives:
+        plan_a = copy.deepcopy(persisted_plan)
+        plan_b = copy.deepcopy(persisted_plan)
+        plan_c = copy.deepcopy(persisted_plan)
+        override_plan = None
+    elif not include_alternatives and not will_use_persisted:
+        fast_mode = str(solver_mode or "heuristic").strip().lower()
+        if fast_mode not in ("cpsat", "heuristic"):
+            fast_mode = "heuristic"
+        eff_ot = allow_overtime if allow_overtime is not None else (selected_plan_id == "方案C")
+        eff_due_w = 0.7 if selected_plan_id == "方案A" else (0.2 if selected_plan_id == "方案B" else due_w)
+        eff_setup_w = 0.1 if selected_plan_id == "方案A" else (0.7 if selected_plan_id == "方案B" else setup_w)
+        if optimize_changeover is not None:
+            eff_strat = "换线优先" if optimize_changeover else "交期优先"
+        else:
+            eff_strat = "交期优先" if selected_plan_id == "方案A" else ("换线优先" if selected_plan_id == "方案B" else "加班扩能")
+        solo_plan = _solve_single_plan(
+            plan_id=selected_plan_id, strategy=eff_strat, week_start=week_start, lines=lines, work_orders=work_orders,
+            line_avail_h=line_avail_h, downtime_events=downtime_events, setup_matrix=setup_matrix,
+            allow_overtime=bool(eff_ot), overtime_cap_h=ot_cap if eff_ot else 0.0,
+            allow_weekend_ot=bool(cost_params["allow_weekend_ot"]) if eff_ot else False,
+            weekend_ot_cap_h=float(cost_params["weekend_ot_cap_h"]) if eff_ot else 0.0,
+            overtime_cost_per_hour=float(cost_params["overtime_cost_per_hour"]),
+            enforce_freeze=freeze_on, enforce_kitting=kit_on,
+            due_weight=eff_due_w, setup_weight=eff_setup_w, frozen_locks=frozen_locks,
+            daily_calendar=daily_calendar, horizon_days=eff_horizon,
+            operator_config=cpsat_base_ops, solver_mode=fast_mode, mold_requirements=mold_reqs_ov,
+        )
+        solo_plan.setdefault("description", "单方案快速视图（跳过辅助比选方案求解）")
+        solo_plan.setdefault("recommended", True)
+        plan_a = copy.deepcopy(solo_plan)
+        plan_b = copy.deepcopy(solo_plan)
+        plan_c = copy.deepcopy(solo_plan)
+        override_plan = None
+        if not bypass_aps_cache:
+            if len(_APS_SOLVE_CACHE) >= 24:
+                _APS_SOLVE_CACHE.clear()
+            _APS_SOLVE_CACHE[cache_key] = {
+                "plan_a": copy.deepcopy(plan_a),
+                "plan_b": copy.deepcopy(plan_b),
+                "plan_c": copy.deepcopy(plan_c),
+                "override_plan": None,
+            }
     else:
         has_custom_override = (not will_use_persisted) and (allow_overtime is not None or optimize_changeover is not None)
         mode_a = eff_solver_mode if (not will_use_persisted and not has_custom_override and selected_plan_id == "方案A") else "heuristic"
@@ -2844,6 +2892,52 @@ def _get_aps_overview_uncached(
 
     items_by_mo = {str(it.get("mo_id") or ""): it for it in (active_plan.get("items") or [])}
     cal_matrix_all = active_plan.get("daily_calendar_matrix") or {}
+
+    # P1-3 实时物料齐套覆盖层（纯只读计算，零写库）：任一必需物料可用量(现货+在途)不足以覆盖该单需求时即时标记缺料待排
+    try:
+        bom_by_sku_live: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for _br in conn.execute(
+            "SELECT sku_id, material_id, material_name, COALESCE(usage_per_unit, 0) AS usage_per_unit, COALESCE(scrap_rate, 0) AS scrap_rate FROM bom_items"
+        ).fetchall():
+            if float(_br["usage_per_unit"] or 0.0) > 0:
+                bom_by_sku_live[str(_br["sku_id"])].append(dict(_br))
+        mat_avail_live: dict[str, dict[str, Any]] = {
+            str(_mr["material_id"]): {
+                "name": str(_mr["material_name"] or _mr["material_id"]),
+                "avail": max(0.0, float(_mr["on_hand"] or 0.0) + float(_mr["in_transit"] or 0.0)),
+            }
+            for _mr in conn.execute("SELECT material_id, material_name, on_hand, in_transit FROM material_inventory").fetchall()
+        }
+        _overlay_cnt = 0
+        for item in active_plan.get("items") or []:
+            if str(item.get("status") or "") in ("已完工", "缺料待排"):
+                continue
+            sid_it = str(item.get("sku_id") or "")
+            qty_it = float(item.get("plan_qty") or 0.0)
+            if qty_it <= 0 or sid_it not in bom_by_sku_live:
+                continue
+            lacking: list[str] = []
+            for _b in bom_by_sku_live[sid_it]:
+                mid_b = str(_b["material_id"])
+                if mid_b not in mat_avail_live:
+                    continue
+                req_b = qty_it * float(_b["usage_per_unit"] or 0.0) * (1.0 + max(0.0, float(_b["scrap_rate"] or 0.0)))
+                avail_b = float(mat_avail_live[mid_b]["avail"])
+                if avail_b < req_b - 1e-6:
+                    lacking.append(f"{mat_avail_live[mid_b]['name']}({mid_b}) 缺 {round(req_b - avail_b, 1)}")
+            if lacking:
+                item["kitting_status"] = "缺料"
+                item["status"] = "缺料待排"
+                item["live_kitting_shortage"] = True
+                item["shortage_detail"] = "；".join(lacking[:3])
+                _overlay_cnt += 1
+        if _overlay_cnt > 0:
+            active_plan["live_kitting_overlay_count"] = _overlay_cnt
+            active_plan["shortage_jobs"] = sum(
+                1 for it in (active_plan.get("items") or []) if str(it.get("status") or "") == "缺料待排"
+            )
+    except Exception as exc:
+        _LOG.warning("live kitting overlay skipped: %s", exc)
 
     for item in active_plan.get("items") or []:
         lc_it = str(item.get("line_code") or "")
@@ -3573,12 +3667,13 @@ def create_production_line(
         eff_cap = round(wk_hours * n_rate, 1)
         conn.execute(
             """
-            INSERT OR IGNORE INTO line_weekly_calendar
+            INSERT INTO line_weekly_calendar
             (factory_code, line_code, line_name, week_start, week_end, shift_text,
              hours_per_day, base_workdays, holiday_off_days, actual_workdays,
              planned_downtime_h, unplanned_down_h, available_hours,
              std_rate, eff_ratio, net_rate, theoretical_cap, effective_cap, month_key, notes)
             VALUES (?,?,?,?,?,?,?,?,0,?,0,0,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING
             """,
             (
                 fac,
@@ -3718,9 +3813,10 @@ def create_work_order_or_new_sku(
         )
         conn.execute(
             """
-            INSERT OR IGNORE INTO finished_goods_inventory
+            INSERT INTO finished_goods_inventory
             (sku_id, sku_name, on_hand, in_transit, safety_stock, avg_wk_demand, coverage_weeks, status, notes)
             VALUES (?,?,0,0,?, ?, 0.0, '新品冷启动', '新品首次排产自动建账')
+            ON CONFLICT(sku_id) DO NOTHING
             """,
             (resolved_sku_id, resolved_sku_name, round(qty * 0.25), round(qty)),
         )
@@ -3987,10 +4083,11 @@ def ensure_aps_v3_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = Fa
         for s in w2_seeds:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO work_orders
+                INSERT INTO work_orders
                 (mo_id, sku_id, sku_name, line_code, line_name, factory_code, plan_qty, plan_hours,
                  setup_hours, net_rate, due_date, priority, is_frozen, kitting_status, shortage_detail, notes)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(mo_id) DO NOTHING
                 """,
                 s,
             )
@@ -4004,13 +4101,16 @@ def ensure_aps_v3_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = Fa
         ).fetchone()["c"]
     )
     if dt_cnt == 0:
-        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(downtime_events)").fetchall()}
+        from backend.app.db.adapter import table_columns
+
+        cols = set(table_columns(conn, "downtime_events"))
         if {"event_id", "line_code", "line_name", "factory_code", "down_type", "start_date", "end_date", "impact_h", "reason"}.issubset(cols):
             conn.execute(
                 """
-                INSERT OR IGNORE INTO downtime_events
+                INSERT INTO downtime_events
                 (event_id, line_code, line_name, factory_code, down_type, start_date, end_date, impact_h, reason)
                 VALUES ('DT-PM-V301', 'L2', 'L2 糕点线', 'DG', '计划保养', ?, ?, 4.0, '烘焙炉温校准与 CIP 预防性保养')
+                ON CONFLICT DO NOTHING
                 """,
                 (pm_date, pm_date),
             )

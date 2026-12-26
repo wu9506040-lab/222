@@ -355,10 +355,10 @@ export default function ApsEnterpriseConstraintsPanel({ open, onClose, factory, 
     try {
       const res = await apiPost<{ summary?: string }>('/aps/subcontract/orders', {
         vendor_code: subVendor,
-        sku_id: 'SKU-1002',
-        sku_name: '坚果大礼盒 1.5kg',
+        sku_id: '',
+        sku_name: '委外协同工单',
         qty,
-        dispatch_date: '2026-12-10',
+        dispatch_date: new Date().toISOString().slice(0, 10),
         dispatch_hour: Number.isFinite(hr) ? hr : 14,
         notes: 'APS 硬约束面板手动下发委外',
       });

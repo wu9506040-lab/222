@@ -22,8 +22,9 @@ def _now_iso() -> str:
 
 def _safe_add_col(conn: Any, table: str, col: str, col_def: str) -> None:
     try:
-        cols = [str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-        if col not in cols:
+        from backend.app.db.adapter import column_exists
+
+        if not column_exists(conn, table, col):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
     except Exception:
         pass
@@ -211,7 +212,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
             ("SP-SCR-06", "螺杆计量耐磨衬套", "L6", "机械故障", 2, 12.0),
         ]
         conn.executemany(
-            "INSERT OR IGNORE INTO equipment_spare_parts (part_id, part_name, line_code, fault_category, on_hand_qty, lead_time_hours) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO equipment_spare_parts (part_id, part_name, line_code, fault_category, on_hand_qty, lead_time_hours) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             seed_sp,
         )
 
@@ -219,7 +220,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
     sr_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM secondary_resources").fetchone()["c"])
     if should_seed_demo and sr_cnt == 0:
         conn.executemany(
-            "INSERT OR IGNORE INTO secondary_resources (res_id, res_name, res_type, total_units, factory_code, line_codes_json, notes) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO secondary_resources (res_id, res_name, res_type, total_units, factory_code, line_codes_json, notes) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             [
                 ("MOLD-GIFT-01", "礼盒精密成型模 #1", "mold", 1, "DG", '["L4","L2"]', "礼盒与精品糕点共用唯一精密模具，严禁同时间槽冲突"),
                 ("MOLD-PASTRY-01", "酥心/蛋卷成型压模 #1", "mold", 1, "DG", '["L2","L1"]', "高精密压模，单套有限资源"),
@@ -228,7 +229,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
             ],
         )
         conn.executemany(
-            "INSERT OR IGNORE INTO sku_secondary_requirements (sku_id, res_id, units_required, phase) VALUES (?,?,?,?)",
+            "INSERT INTO sku_secondary_requirements (sku_id, res_id, units_required, phase) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
             [
                 ("SKU-1002", "MOLD-GIFT-01", 1, "all"),
                 ("SKU-1018", "MOLD-GIFT-01", 1, "all"),
@@ -245,7 +246,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
     bp_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM bom_stage_precedence").fetchone()["c"])
     if should_seed_demo and bp_cnt == 0:
         conn.executemany(
-            "INSERT OR IGNORE INTO bom_stage_precedence (fg_sku_id, semi_sku_id, min_lag_hours, max_lag_hours, stage_note) VALUES (?,?,?,?,?)",
+            "INSERT INTO bom_stage_precedence (fg_sku_id, semi_sku_id, min_lag_hours, max_lag_hours, stage_note) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING",
             [
                 ("SKU-1002", "SKU-1004", 2.0, 48.0, "酥心糖礼盒需前道糖果内芯冷却定型 >=2h 且 <=48h 内装盒"),
                 ("SKU-1018", "SKU-1005", 2.0, 36.0, "综合年货大礼包需前道零食内袋抽检放行 >=2h 且 <=36h 内组装"),
@@ -256,7 +257,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
     sb_cnt = int(conn.execute("SELECT COUNT(*) AS c FROM storage_buffers").fetchone()["c"])
     if should_seed_demo and sb_cnt == 0:
         conn.executemany(
-            "INSERT OR IGNORE INTO storage_buffers (buffer_id, buffer_name, factory_code, categories_json, max_capacity_cases, current_used_cases, max_hold_hours) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO storage_buffers (buffer_id, buffer_name, factory_code, categories_json, max_capacity_cases, current_used_cases, max_hold_hours) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             [
                 ("BUF-COLD-DG", "东莞恒温冷库（饮料/乳品）", "DG", '["饮料","乳品"]', 9500.0, 4600.0, 72.0),
                 ("BUF-WIP-PACK", "礼盒与糕点待装暂存区", "DG", '["礼盒","糕点"]', 7500.0, 3200.0, 48.0),
@@ -402,7 +403,7 @@ def ensure_v13_tables(conn: Any, *, seed_demo: bool | None = None) -> None:
         )
         """
     )
-    conn.execute("INSERT OR IGNORE INTO aps_load_profile_state (id, mode) VALUES (1, 'normal')")
+    conn.execute("INSERT INTO aps_load_profile_state (id, mode) VALUES (1, 'normal') ON CONFLICT DO NOTHING")
     _V13_ENSURED_DBS.add(db_key)
 
 def _percentile(sorted_vals: list[float], p: float) -> float:
@@ -687,7 +688,9 @@ def split_wip_work_order(
     # 写入已完成结案记录（若不存在）
     exists = conn.execute("SELECT 1 FROM work_orders WHERE mo_id = ?", (done_mo_id,)).fetchone()
     if not exists:
-        cols_info = [str(c["name"]) for c in conn.execute("PRAGMA table_info(work_orders)").fetchall()]
+        from backend.app.db.adapter import table_columns
+
+        cols_info = table_columns(conn, "work_orders")
         new_row = dict(r)
         new_row["mo_id"] = done_mo_id
         new_row["plan_qty"] = comp
@@ -1516,11 +1519,18 @@ def toggle_peak_stress_mode(conn: Any, *, enable: bool, actor: str = "计划员"
             target_qty = round(target_h * net_rate, 0)
             conn.execute(
                 """
-                INSERT OR REPLACE INTO work_orders (
+                INSERT INTO work_orders (
                     mo_id, sku_id, sku_name, line_code, line_name, factory_code,
                     plan_qty, plan_hours, setup_hours, net_rate, due_date, priority,
                     is_frozen, kitting_status, notes, exec_status, wip_status, completed_qty
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '齐套', ?, '未开工', '未开工', 0.0)
+                ON CONFLICT(mo_id) DO UPDATE SET
+                    sku_id=excluded.sku_id, sku_name=excluded.sku_name, line_code=excluded.line_code,
+                    line_name=excluded.line_name, factory_code=excluded.factory_code, plan_qty=excluded.plan_qty,
+                    plan_hours=excluded.plan_hours, setup_hours=excluded.setup_hours, net_rate=excluded.net_rate,
+                    due_date=excluded.due_date, priority=excluded.priority, is_frozen=excluded.is_frozen,
+                    kitting_status=excluded.kitting_status, notes=excluded.notes, exec_status=excluded.exec_status,
+                    wip_status=excluded.wip_status, completed_qty=excluded.completed_qty
                 """,
                 (
                     mo_id, tpl["sku_id"], tpl["sku_name"], lc, tpl["line_name"], tpl["factory_code"],

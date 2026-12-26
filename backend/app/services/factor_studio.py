@@ -661,16 +661,29 @@ def auto_derive_and_screen_factors(
 
 
 def get_factor_studio(conn: sqlite3.Connection) -> dict[str, Any]:
-    ensure_factor_studio_seeded(conn)
+    from backend.app.db.cache import is_readonly_conn
+
+    ro = is_readonly_conn(conn)
+    if not ro:
+        ensure_factor_studio_seeded(conn)
     scores = [dict(r) for r in conn.execute("SELECT * FROM factor_category_scores ORDER BY factor_name, category").fetchall()]
-    if not scores:
+    if not scores and not ro:
         auto_derive_and_screen_factors(conn, recompute_contributions=False, actor="初始化")
         scores = [dict(r) for r in conn.execute("SELECT * FROM factor_category_scores ORDER BY factor_name, category").fetchall()]
     for s in scores:
         s["is_whitelisted"] = bool(s["is_whitelisted"])
     categories = sorted({str(r["category"]) for r in conn.execute("SELECT DISTINCT category FROM skus WHERE status != '停产'").fetchall()})
+    defs_rows = conn.execute("SELECT * FROM factor_definitions ORDER BY is_builtin DESC, factor_id ASC").fetchall()
+    defs_out: list[dict[str, Any]] = []
+    for r in defs_rows:
+        d = dict(r)
+        d["is_enabled"] = bool(d["is_enabled"])
+        d["is_builtin"] = bool(d["is_builtin"])
+        d["applicable_categories"] = _safe_json(d.pop("applicable_categories_json", '["all"]'), ["all"])
+        d["formula_spec"] = _safe_json(d.pop("formula_spec_json", "{}"), {})
+        defs_out.append(d)
     return {
-        "definitions": list_factor_definitions(conn),
+        "definitions": defs_out,
         "categories": categories,
         "category_matrix": scores,
     }

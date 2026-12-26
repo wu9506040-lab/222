@@ -146,7 +146,7 @@ export default function DemandPage() {
   // 整体按比例调整 + 多 SKU 临时促销测算状态
   const [bulkPct, setBulkPct] = useState<number>(10);
   const [promoOpen, setPromoOpen] = useState<boolean>(false);
-  const [promoSkus, setPromoSkus] = useState<string[]>(['SKU-1002', 'SKU-1001']);
+  const [promoSkus, setPromoSkus] = useState<string[]>([]);
   const [promoLiftPct, setPromoLiftPct] = useState<number>(25);
   const [promoDiscount, setPromoDiscount] = useState<number>(0.92);
   const [promoCost, setPromoCost] = useState<number>(15000);

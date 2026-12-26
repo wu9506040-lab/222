@@ -147,9 +147,9 @@ def _load_tou_config(conn: Any | None = None) -> tuple[dict[str, float], dict[st
         return tariff, power_map, high_lines
     try:
         for key, target in (("tou:tariff", "tariff"), ("tou:line_power_kw", "power")):
-            row = conn.execute("SELECT value FROM kv_store WHERE key = ?", (key,)).fetchone()
-            if row and row["value"]:
-                parsed = json.loads(str(row["value"]))
+            row = conn.execute("SELECT val FROM system_kv WHERE k = ?", (key,)).fetchone()
+            if row and row["val"]:
+                parsed = json.loads(str(row["val"]))
                 if isinstance(parsed, dict):
                     if target == "tariff":
                         for tk in ("valley", "flat", "peak"):

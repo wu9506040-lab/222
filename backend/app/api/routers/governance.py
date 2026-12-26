@@ -12,6 +12,7 @@ from backend.app.api.auth_guard import (
     ROLE_DATA_OR_DEMAND,
     ROLE_DATA_WRITE,
     require_authenticated,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
@@ -50,7 +51,7 @@ class GovChangeRequestReq(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-@router.get("/governance/center")
+@router.get("/governance/center", dependencies=[Depends(require_authenticated_in_production)])
 def governance_center() -> dict[str, Any]:
     with db_session() as conn:
         return ok(governance_center_service.get_governance_center(conn))
@@ -125,7 +126,7 @@ def governance_change_requests(
         return ok(governance_center_service.get_change_requests(conn, limit=limit))
 
 
-@router.get("/governance/change-requests/next")
+@router.get("/governance/change-requests/next", dependencies=[Depends(require_authenticated_in_production)])
 def governance_next_change_request() -> dict[str, Any]:
     with db_session() as conn:
         return ok(governance_center_service.next_change_request_no(conn))

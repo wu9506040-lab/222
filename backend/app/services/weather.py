@@ -166,6 +166,13 @@ def weather_label(code: Any) -> str:
 
 
 def ensure_tables(conn: Any) -> None:
+    from backend.app.db.adapter import table_exists
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
+    if table_exists(conn, "weather_cache") and table_exists(conn, "weather_demand_adjustments"):
+        return
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS weather_cache (
@@ -246,6 +253,10 @@ def _cache_put(
     payload: dict[str, Any],
     ttl_seconds: int,
 ) -> None:
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
     now = _now_cst()
     conn.execute(
         """
@@ -1031,9 +1042,18 @@ def _week_features(days: list[dict[str, Any]]) -> dict[str, Any]:
 
 def ensure_weather_factor_pool(conn: Any) -> None:
     """确保「实时天气修正」作为系统自动白名单因子存在，不被人工剔除。"""
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
     ensure_tables(conn)
     today_s = _today_cst().isoformat()
-    row = conn.execute("SELECT factor_name FROM factor_pool WHERE factor_name = ?", (WEATHER_FACTOR_NAME,)).fetchone()
+    row = conn.execute(
+        "SELECT factor_name, is_whitelisted, verdict, factor_type FROM factor_pool WHERE factor_name = ?",
+        (WEATHER_FACTOR_NAME,),
+    ).fetchone()
+    if row is not None and int(row["is_whitelisted"] or 0) == 1 and str(row["verdict"] or "") == "入池" and str(row["factor_type"] or "") == WEATHER_FACTOR_TYPE:
+        return
     if row is None:
         conn.execute(
             """

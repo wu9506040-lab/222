@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from backend.app.api.auth_guard import (
     ROLE_DEMAND_WRITE,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
@@ -132,7 +133,7 @@ def demand_scope(
         )
 
 
-@router.get("/demand/forecast-config")
+@router.get("/demand/forecast-config", dependencies=[Depends(require_authenticated_in_production)])
 def demand_get_forecast_config(
     factory: str = Query(default="all"),
     sku_id: str = Query(default=""),

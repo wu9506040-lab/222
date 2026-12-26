@@ -46,7 +46,7 @@ interface Props {
 export default function AltBomModal({ open, onClose, onUnlocked }: Props) {
   const { factory, pushToast, refreshAll } = useAppContext();
   const { baseUom, currencySymbol } = useUnitConfig();
-  const [skuId, setSkuId] = useState('SKU-1001');
+  const [skuId, setSkuId] = useState('');
   const [orderQty, setOrderQty] = useState(5000);
   const [nodes, setNodes] = useState<BomNode[]>([]);
   const [candidates, setCandidates] = useState<UnlockCandidate[]>([]);

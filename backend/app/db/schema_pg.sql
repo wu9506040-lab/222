@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS skus (
     main_line            TEXT NOT NULL,
     factory_code         TEXT NOT NULL,
     unit                 TEXT NOT NULL DEFAULT '件',
-    shelf_life_days      INTEGER NOT NULL DEFAULT 180,
+    shelf_life_days      INTEGER DEFAULT NULL,
     launch_date          TEXT NOT NULL DEFAULT '',
     demand_class         TEXT NOT NULL DEFAULT 'A-X',
     owner                TEXT NOT NULL DEFAULT '',
@@ -2216,4 +2216,34 @@ CREATE TABLE IF NOT EXISTS subcontract_orders (
     notes                   TEXT DEFAULT '',
     created_by              TEXT DEFAULT '计划员',
     created_at              TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS autonomy_green_digest (
+    id          BIGSERIAL PRIMARY KEY,
+    digest_date TEXT NOT NULL,
+    zone        TEXT NOT NULL DEFAULT 'green',
+    action_type TEXT NOT NULL,
+    sku_id      TEXT NOT NULL DEFAULT '',
+    mo_id       TEXT NOT NULL DEFAULT '',
+    line_code   TEXT NOT NULL DEFAULT '',
+    qty_delta   DOUBLE PRECISION NOT NULL DEFAULT 0,
+    summary     TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS planning_feature_registry (
+    feature_key TEXT PRIMARY KEY,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    mode        TEXT NOT NULL DEFAULT 'soft',
+    params_json TEXT NOT NULL DEFAULT '{}',
+    updated_by  TEXT NOT NULL DEFAULT '系统预置',
+    updated_at  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS seed_state (
+    key        TEXT PRIMARY KEY,
+    version    TEXT NOT NULL DEFAULT '',
+    applied_at TEXT NOT NULL DEFAULT '',
+    notes      TEXT NOT NULL DEFAULT ''
 );

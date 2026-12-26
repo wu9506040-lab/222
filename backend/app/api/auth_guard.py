@@ -79,6 +79,16 @@ def require_authenticated(
     return user
 
 
+def require_authenticated_in_production(
+    x_platform_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any] | None:
+    """生产态强鉴权依赖：PLATFORM_ENV=production 时强制校验登录令牌（401），开发/演示态放行免阻。"""
+    if get_settings().platform_env != "production":
+        return None
+    return require_authenticated(x_platform_token=x_platform_token, authorization=authorization)
+
+
 def require_demo_quick_switch_enabled() -> None:
     """免密角色切换开关守卫：仅 demo_quick_switch + demo_mode 同时开启且非生产环境放行，否则 403。"""
     settings = get_settings()

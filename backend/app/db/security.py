@@ -165,8 +165,9 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 def _user_has_must_change_col(conn: sqlite3.Connection) -> bool:
     try:
-        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(local_users)").fetchall()}
-        return "must_change_password" in cols
+        from backend.app.db.adapter import column_exists
+
+        return column_exists(conn, "local_users", "must_change_password")
     except Exception:
         return False
 

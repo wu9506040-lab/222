@@ -1514,9 +1514,13 @@ def _save_pre_commit_snapshot(conn: sqlite3.Connection, *, job_id: str, target_t
     rows = [dict(r) for r in conn.execute(f"SELECT * FROM {target_table}").fetchall()]
     conn.execute(
         """
-        INSERT OR REPLACE INTO ingestion_rollback_snapshots
+        INSERT INTO ingestion_rollback_snapshots
         (job_id, target_table, row_count, snapshot_json, created_at, rolled_back_at)
         VALUES (?, ?, ?, ?, ?, '')
+        ON CONFLICT(job_id) DO UPDATE SET
+            target_table=excluded.target_table, row_count=excluded.row_count,
+            snapshot_json=excluded.snapshot_json, created_at=excluded.created_at,
+            rolled_back_at=excluded.rolled_back_at
         """,
         (job_id, target_table, len(rows), json.dumps(rows, ensure_ascii=False, default=str), beijing_now_str()),
     )
@@ -1764,8 +1768,9 @@ def ingest_canonical_enterprise_pack(
     def _upsert_rows(table: str, rows: list[dict[str, Any]], pk_cols: tuple[str, ...]) -> int:
         if not rows:
             return 0
-        cols_meta = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        valid_cols = {str(c[1]) for c in cols_meta}
+        from backend.app.db.adapter import table_columns
+
+        valid_cols = set(table_columns(conn, table))
         pk_set = set(pk_cols)
         inserted = 0
         for r in rows:
@@ -1783,9 +1788,9 @@ def ingest_canonical_enterprise_pack(
                     set_sql = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
                     sql = f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders}) ON CONFLICT({', '.join(pk_cols)}) DO UPDATE SET {set_sql}"
                 else:
-                    sql = f"INSERT OR IGNORE INTO {table} ({col_sql}) VALUES ({placeholders})"
+                    sql = f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders}) ON CONFLICT DO NOTHING"
             else:
-                sql = f"INSERT OR REPLACE INTO {table} ({col_sql}) VALUES ({placeholders})"
+                sql = f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders})"
             conn.execute(sql, [filtered[c] for c in cols])
             inserted += 1
         return inserted

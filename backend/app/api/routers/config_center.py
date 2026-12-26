@@ -12,11 +12,12 @@ from backend.app.api.auth_guard import (
     ROLE_DATA_OR_DEMAND,
     ROLE_DATA_WRITE,
     require_authenticated,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
 from backend.app.api.routers._common import ConfigDecisionReq
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import (
     config_center,
     core_loop,
@@ -86,7 +87,7 @@ class ConfigProcessUpdateReq(BaseModel):
     actor: str = "工艺工程师"
 
 
-@router.get("/config-center/processes")
+@router.get("/config-center/processes", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_processes() -> dict[str, Any]:
     with db_session() as conn:
         mat = config_center.get_sku_line_rate_matrix(conn)
@@ -115,7 +116,7 @@ def config_center_update_process(
         return err("CONFIG_PROCESS_ERROR", str(exc), 422)
 
 
-@router.get("/config-center/sku-line-rates")
+@router.get("/config-center/sku-line-rates", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_list_sku_line_rates(
     line_code: str | None = Query(default=None),
     sku_id: str | None = Query(default=None),
@@ -149,9 +150,9 @@ def config_center_upsert_sku_line_rate(
         return err("CONFIG_SKU_LINE_RATE_ERROR", str(exc), 422)
 
 
-@router.get("/config-center/bootstrap")
+@router.get("/config-center/bootstrap", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_bootstrap() -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         return ok(config_center.get_config_center_bootstrap(conn))
 
 
@@ -210,13 +211,13 @@ def config_center_apply_preset(
         return err("CONFIG_PRESET_ERROR", str(exc), 422)
 
 
-@router.get("/config-center/units")
+@router.get("/config-center/units", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_list_units() -> dict[str, Any]:
     with db_session() as conn:
         return ok({"items": config_center.list_sku_units(conn)})
 
 
-@router.get("/config-center/units/{sku_id}")
+@router.get("/config-center/units/{sku_id}", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_get_units(sku_id: str) -> dict[str, Any]:
     with db_session() as conn:
         items = config_center.list_sku_units(conn, sku_id=sku_id)
@@ -345,7 +346,7 @@ def config_center_save_customer_rule(
         return err("CONFIG_CUSTOMER_RULE_ERROR", str(exc), 422)
 
 
-@router.get("/config-center/quarantine")
+@router.get("/config-center/quarantine", dependencies=[Depends(require_authenticated_in_production)])
 def config_center_quarantine(status: str | None = Query(default=None)) -> dict[str, Any]:
     with db_session() as conn:
         return ok(config_center.list_quarantine(conn, status=status))
@@ -544,7 +545,7 @@ def delete_event_calendar_api(
         return err("EVENT_CALENDAR_DELETE_ERROR", str(exc), 404)
 
 
-@router.get("/config/effective-constraints")
+@router.get("/config/effective-constraints", dependencies=[Depends(require_authenticated_in_production)])
 def get_effective_constraints_api(factory: str = Query(default="all")) -> dict[str, Any]:
     from backend.app.services import feature_registry
 
@@ -552,7 +553,7 @@ def get_effective_constraints_api(factory: str = Query(default="all")) -> dict[s
         return ok(feature_registry.get_effective_constraints(conn, factory=factory))
 
 
-@router.get("/config/one-screen")
+@router.get("/config/one-screen", dependencies=[Depends(require_authenticated_in_production)])
 def get_one_screen_config_api() -> dict[str, Any]:
     from backend.app.services import one_screen_config
 

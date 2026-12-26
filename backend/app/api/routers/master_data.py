@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from backend.app.api.auth_guard import require_roles
+from backend.app.api.auth_guard import require_authenticated_in_production, require_roles
 from backend.app.api.deps import err, ok
 from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import ingestion, master_data, onboarding_wizard
@@ -121,7 +121,7 @@ class CanonicalImportReq(BaseModel):
 
 # ── Factories ────────────────────────────────────────────────────────────────
 
-@router.get("/master-data/factories")
+@router.get("/master-data/factories", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_factories() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_factories(conn)})
@@ -157,7 +157,7 @@ def md_delete_factory(factory_code: str, user: dict[str, Any] = Depends(require_
 
 # ── Warehouses ───────────────────────────────────────────────────────────────
 
-@router.get("/master-data/warehouses")
+@router.get("/master-data/warehouses", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_warehouses() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_warehouses(conn)})
@@ -193,7 +193,7 @@ def md_delete_warehouse(warehouse_code: str, user: dict[str, Any] = Depends(requ
 
 # ── Channels ─────────────────────────────────────────────────────────────────
 
-@router.get("/master-data/channels")
+@router.get("/master-data/channels", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_channels() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_channels(conn)})
@@ -229,7 +229,7 @@ def md_delete_channel(channel_name: str, user: dict[str, Any] = Depends(require_
 
 # ── Production Lines ─────────────────────────────────────────────────────────
 
-@router.get("/master-data/production-lines")
+@router.get("/master-data/production-lines", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_lines() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_production_lines(conn)})
@@ -265,7 +265,7 @@ def md_delete_line(line_code: str, user: dict[str, Any] = Depends(require_roles(
 
 # ── SKUs ─────────────────────────────────────────────────────────────────────
 
-@router.get("/master-data/skus")
+@router.get("/master-data/skus", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_skus() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_skus(conn)})
@@ -301,7 +301,7 @@ def md_delete_sku(sku_id: str, user: dict[str, Any] = Depends(require_roles(*_MA
 
 # ── Materials ────────────────────────────────────────────────────────────────
 
-@router.get("/master-data/materials")
+@router.get("/master-data/materials", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_materials() -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_materials(conn)})
@@ -337,7 +337,7 @@ def md_delete_material(material_id: str, user: dict[str, Any] = Depends(require_
 
 # ── BOM Items ────────────────────────────────────────────────────────────────
 
-@router.get("/master-data/bom-items")
+@router.get("/master-data/bom-items", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_bom_items(sku_id: str | None = Query(default=None)) -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_bom_items(conn, sku_id=sku_id)})
@@ -363,7 +363,7 @@ def md_delete_bom_item(sku_id: str, material_id: str, user: dict[str, Any] = Dep
 
 # ── Unit Conversions ─────────────────────────────────────────────────────────
 
-@router.get("/master-data/unit-conversions")
+@router.get("/master-data/unit-conversions", dependencies=[Depends(require_authenticated_in_production)])
 def md_list_unit_conversions(sku_id: str | None = Query(default=None)) -> dict[str, Any]:
     with db_read_session() as conn:
         return ok({"items": master_data.list_unit_conversions(conn, sku_id=sku_id)})
@@ -466,7 +466,7 @@ class IndustryPackRegisterReq(BaseModel):
     pack: dict[str, Any]
 
 
-@router.get("/config-center/industry-packs/custom")
+@router.get("/config-center/industry-packs/custom", dependencies=[Depends(require_authenticated_in_production)])
 def list_custom_industry_packs_api() -> dict[str, Any]:
     from backend.app.core import industry_packs
 

@@ -60,7 +60,7 @@ export default function AllocationPanel({
   }, [products]);
 
   useEffect(() => {
-    const nextDefault = sortedSkus[0]?.sku_id || 'SKU-1001';
+    const nextDefault = sortedSkus[0]?.sku_id || '';
     setSelectedSku((cur) => (cur && sortedSkus.some((s) => s.sku_id === cur) ? cur : nextDefault));
     setSimResult(null);
   }, [factory, sortedSkus]);
@@ -113,7 +113,11 @@ export default function AllocationPanel({
   const handleSimulate = async () => {
     setSimLoading(true);
     try {
-      const targetSku = selectedSku || sortedSkus[0]?.sku_id || 'SKU-1001';
+      const targetSku = selectedSku || sortedSkus[0]?.sku_id || '';
+      if (!targetSku) {
+        setSimLoading(false);
+        return;
+      }
       const res = await apiPost<{ overall_fill_rate_pct: number; items: SimItem[] }>('/allocation/simulate', {
         sku_id: targetSku,
         total_available_qty: simQty,

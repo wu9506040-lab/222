@@ -88,7 +88,7 @@ export const SopWarehouseCards = React.memo(function SopWarehouseCards({
               在途 {unit === 'qty' ? `${fmtNum(kpis?.in_transit_qty ?? 0, 0)} ${uom}` : `¥${fmtNum(kpis?.in_transit_value_wan ?? 0, 1)}万`}
             </span>
           </div>
-          <div className="v3-kpi-foot">目标周转 ≤ {kpis?.dos_target_days ?? 35} 天 · 东莞鼎峰食品全网口径</div>
+          <div className="v3-kpi-foot">目标周转 ≤ {kpis?.dos_target_days ?? 35} 天 · 全网仓库口径</div>
         </div>
       </RichHoverCard>
 

@@ -89,6 +89,23 @@ def get_read_connection(db_path: Path | str | None = None) -> Any:
 
 
 @contextmanager
+def db_cache_write_session(db_path: Path | str | None = None) -> Iterator[Any]:
+    """仅写外部缓存表（如 weather_cache）的轻量事务：提交但不递增全局业务写版本号，避免清光全站读缓存。"""
+    from backend.app.db.cache import unregister_conn_db_key
+
+    conn = get_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        unregister_conn_db_key(conn)
+        conn.close()
+
+
+@contextmanager
 def db_read_session(db_path: Path | str | None = None) -> Iterator[Any]:
     from backend.app.db.cache import unregister_conn_db_key
 

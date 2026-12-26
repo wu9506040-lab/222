@@ -315,7 +315,7 @@ def _compute_cockpit_overview(
         weekly_fc_base = weekly_fc_all_base
         weekly_fc = weekly_fc_all
 
-    aps_ov = aps.get_aps_overview(conn, factory=fac, horizon_days=14)
+    aps_ov = aps.get_aps_overview(conn, factory=fac, horizon_days=14, include_alternatives=False)
     exec_ov = execution.get_execution_overview(conn, factory=fac)
     mat_v3 = sop.get_materials_v3(conn, version=version, factory=fac)
 

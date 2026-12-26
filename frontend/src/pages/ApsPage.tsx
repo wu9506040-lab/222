@@ -272,7 +272,7 @@ export default function ApsPage() {
   const [savingMaint, setSavingMaint] = useState<boolean>(false);
 
   const [intervening, setIntervening] = useState<string>('');
-  const [expEta, setExpEta] = useState<string>('2026-12-09');
+  const [expEta, setExpEta] = useState<string>('');
   const [donorMo, setDonorMo] = useState<string>('');
   const [altMatId, setAltMatId] = useState<string>('M-003');
   const [splitQty, setSplitQty] = useState<number>(0);
@@ -495,8 +495,7 @@ export default function ApsPage() {
     if (sandbox.active && effectiveData) {
       // 在模拟沙箱态下直接按当前沙箱排程即时生成车间按日计划指令单与累加扣减领料单
       const curFreezeMode = effectiveData?.policy_ui?.freeze_mode || meta?.policy_ui?.freeze_mode || 'hybrid';
-      const facMap: Record<string, string> = { DG: '鼎峰东莞一厂', FS: '鼎峰佛山二厂', SZ: '鼎峰苏州三厂' };
-      const resolveFacName = (fc?: string) => facMap[String(fc || '').toUpperCase()] || factoryLabel(fc);
+      const resolveFacName = (fc?: string) => factoryLabel(fc);
       const schedJobs = allJobs.filter((j) => j.status === '已排产');
       const rows: DailyPlanRow[] = [];
       const scopedJobs = schedJobs
@@ -2521,7 +2520,7 @@ export default function ApsPage() {
                   onClick={() => {
                     if (!mb.id) return;
                     setEditingMaint(mb);
-                    setMaintDate(mb.start_date || effectiveData?.start_date || '2026-12-10');
+                    setMaintDate(mb.start_date || effectiveData?.start_date || '');
                     setMaintHours(mb.impact_h || mb.hours || 4);
                     setDegradeSpeedPct(mb.degraded_speed_pct && mb.degraded_speed_pct < 100 ? mb.degraded_speed_pct : 70);
                     setExtendDeltaH(2);

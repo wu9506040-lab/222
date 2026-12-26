@@ -15,7 +15,7 @@ from backend.app.api.auth_guard import (
     require_roles,
 )
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_cache_write_session, db_read_session, db_session
 from backend.app.services import autonomy_and_docs, industry_intel, weather
 
 router = APIRouter()
@@ -84,7 +84,8 @@ def weather_current(
     force: bool = False,
 ) -> Any:
     try:
-        with db_session() as conn:
+        ctx = db_cache_write_session() if force else db_read_session()
+        with ctx as conn:
             return ok(weather.current_weather(conn, location=location, factory=factory, force=force))
     except ValueError as exc:
         return err("WEATHER_QUERY_ERROR", str(exc), 422)
@@ -99,7 +100,8 @@ def weather_query(
     force: bool = False,
 ) -> Any:
     try:
-        with db_session() as conn:
+        ctx = db_cache_write_session() if force else db_read_session()
+        with ctx as conn:
             return ok(
                 weather.query_weather(
                     conn,
@@ -117,7 +119,8 @@ def weather_query(
 @router.get("/weather/business-context")
 def weather_business_context(factory: str = "all", force: bool = False) -> Any:
     try:
-        with db_session() as conn:
+        ctx = db_cache_write_session() if force else db_read_session()
+        with ctx as conn:
             return ok(weather.get_business_context(conn, factory=factory, force=force))
     except ValueError as exc:
         return err("WEATHER_CONTEXT_ERROR", str(exc), 422)

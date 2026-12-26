@@ -31,7 +31,7 @@ import { InfoTip } from '../components/InfoTip';
 import { RichHoverCard, type HoverRow } from '../components/RichHoverCard';
 import { SlideDrawer } from '../components/SlideDrawer';
 import { TermTip } from '../components/TermTip';
-import { useAppContext, useAsOfDate, useUnitConfig } from '../store/AppContext';
+import { useAppContext, useAsOfDate, useFactoryLabel, useUnitConfig } from '../store/AppContext';
 import ChartToolbarActions from '../components/ChartToolbarActions';
 import { formatWeekTooltipTitle } from '../utils/weekFormat';
 
@@ -276,6 +276,7 @@ interface ChartPoint extends BalancePoint {
 
 export default function CockpitPage() {
   const { baseUom: _uom, rateUom: _rateUom } = useUnitConfig();
+  const factoryLabel = useFactoryLabel();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { version, factory, setFactory, mode, refreshTick, simState, sandbox, startEventSandbox, openGlobalSim, pushToast, currentUser, refreshAll } = useAppContext();
@@ -1367,14 +1368,14 @@ export default function CockpitPage() {
             }}
           >
             <div style={{ padding: '8px 16px', borderRadius: 999, background: '#0f172a', color: '#fff', fontSize: 12.5, fontWeight: 600, boxShadow: '0 6px 20px rgba(15,23,42,0.18)' }}>
-              正在更新 {({ all: '全公司', DG: '鼎峰东莞一厂', FS: '鼎峰佛山二厂', SZ: '鼎峰苏州三厂' } as Record<string, string>)[factory] || factory} 产销图表…
+              正在更新 {factoryLabel(factory)} 产销图表…
             </div>
           </div>
         )}
         <div className="card-head v3-chart-head">
           <div>
             <h3 className="card-title">
-              {(data.factory || 'all') === 'all' ? ((data.category || 'all') === 'all' ? '全公司' : `${data.category}品类`) : `${({ DG: '鼎峰东莞一厂', FS: '鼎峰佛山二厂', SZ: '鼎峰苏州三厂' } as Record<string, string>)[data.factory || 'all'] || data.factory}${(data.category || 'all') === 'all' ? '' : ` · ${data.category}品类`}`}产销平衡大盘（
+              {(data.factory || 'all') === 'all' ? ((data.category || 'all') === 'all' ? '全公司' : `${data.category}品类`) : `${factoryLabel(data.factory || 'all')}${(data.category || 'all') === 'all' ? '' : ` · ${data.category}品类`}`}产销平衡大盘（
               {isCustomDateRange
                 ? `${dateStart || '起'} ~ ${dateEnd || '止'} · 按${granularityLabel(granularity)}${effectiveAgg === 'weekly_avg' ? '周均' : ''}`
                 : `${COCKPIT_WINDOW_LABEL[rollingWindow] ?? `未来 ${rollingWindow} 周`}趋势${granularity !== 'week' ? ` · 按${granularityLabel(granularity)}${effectiveAgg === 'weekly_avg' ? '周均' : ''}` : ''}`}

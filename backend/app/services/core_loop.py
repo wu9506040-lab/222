@@ -27,7 +27,9 @@ from backend.app.db.connection import append_audit, now_iso
 
 
 def _cols(conn: sqlite3.Connection, table: str) -> set[str]:
-    return {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    from backend.app.db.adapter import table_columns
+
+    return set(table_columns(conn, table))
 
 
 def _add_col(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> bool:
@@ -228,7 +230,7 @@ def _seed_customer_rules(conn: sqlite3.Connection) -> None:
         ("CSL-DEFAULT", "", "", 33.33, 0.0, 1, "兜底客户允收红线（可在配置中心按客户/渠道覆盖）"),
     ):
         conn.execute(
-            "INSERT OR IGNORE INTO customer_shelf_life_rules (rule_id, customer_name, channel, min_accept_pct, qa_hold_hours, priority, notes, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO customer_shelf_life_rules (rule_id, customer_name, channel, min_accept_pct, qa_hold_hours, priority, notes, updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             (rid, customer, channel, pct, qa, prio, notes, ts),
         )
 
@@ -609,7 +611,7 @@ def upsert_bom_config(conn: sqlite3.Connection, sku_id: str, payload: dict[str, 
         if it["child_type"] != "半成品":
             # 原料/包材登记到 materials（库存记录由采购/库存导入维护，不覆盖已有库存）
             conn.execute(
-                "INSERT OR IGNORE INTO materials (material_id, material_name, unit, supplier, lead_time_days) VALUES (?,?,?,'待补全',7)",
+                "INSERT INTO materials (material_id, material_name, unit, supplier, lead_time_days) VALUES (?,?,?,'待补全',7) ON CONFLICT DO NOTHING",
                 (it["material_id"], it["material_name"], it["unit"]),
             )
     conn.execute("DELETE FROM active_aps_meta")
@@ -945,10 +947,29 @@ def build_executable_plan(
     actor: str = "计划经理",
 ) -> dict[str, Any]:
     """生成按 产线 × 日期 × 班次 组织的可执行生产计划表（含开机起止时刻/工序/换线CIP/领料清单/交期注意事项）。"""
+    from backend.app.db.cache import cached_read
+
+    return cached_read(
+        conn,
+        "core:executable_plan",
+        (str(factory or "all"), int(horizon_days), str(start_date or "")),
+        lambda: _build_executable_plan_uncached(conn, factory=factory, horizon_days=horizon_days, start_date=start_date, actor=actor),
+        ttl_sec=120.0,
+    )
+
+
+def _build_executable_plan_uncached(
+    conn: sqlite3.Connection,
+    *,
+    factory: str = "all",
+    horizon_days: int = 14,
+    start_date: str | None = None,
+    actor: str = "计划经理",
+) -> dict[str, Any]:
     ensure_v8_schema(conn)
     from backend.app.services import aps
 
-    ov = aps.get_aps_overview(conn, factory=factory, horizon_days=horizon_days, start_date=start_date)
+    ov = aps.get_aps_overview(conn, factory=factory, horizon_days=horizon_days, start_date=start_date, include_alternatives=False)
     plan = ov.get("active_plan") or {}
     week_start = str(ov.get("start_date") or date.today().isoformat())[:10]
     day_labels = list(ov.get("day_labels") or [])
@@ -1612,6 +1633,10 @@ def _convert_qty_to_base(
 
 def ensure_initial_finished_batches(conn: sqlite3.Connection) -> int:
     """若 finished_goods_batches 为空但 warehouse_sku_stock 有现货，则按各仓现货与剩余效期自动初始化一批真实已放行成品批次，解除初始死锁。"""
+    from backend.app.db.cache import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return 0
     ensure_v8_schema(conn)
     cnt = int(conn.execute("SELECT COUNT(*) AS c FROM finished_goods_batches").fetchone()["c"] or 0)
     if cnt > 0:
@@ -1653,10 +1678,11 @@ def ensure_initial_finished_batches(conn: sqlite3.Connection) -> int:
         batch_no = f"INIT-{sid}-{wh}-{anchor.strftime('%Y%m%d')}"
         conn.execute(
             """
-            INSERT OR IGNORE INTO finished_goods_batches
+            INSERT INTO finished_goods_batches
             (batch_no, sku_id, sku_name, mo_id, line_code, warehouse_code, production_date, expiry_date,
              total_shelf_life_days, qty, remaining_qty, status, qa_release_at, qa_checked_at, created_at, updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT DO NOTHING
             """,
             (
                 batch_no, sid, str(r["sku_name"]), "INIT-STOCK", str(r["main_line"] or ""), wh,

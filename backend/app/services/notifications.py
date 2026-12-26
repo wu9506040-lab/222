@@ -119,7 +119,7 @@ def list_notifications(
 
     # 1. 14 天产线超载提醒（动态读取 enterprise_config.active_aps_plan，不再硬编码 方案C；严禁读路径造数）
     active_plan_id = _resolve_active_aps_plan(conn)
-    aps_ov = aps.get_aps_overview(conn, factory=factory, plan_id=active_plan_id, horizon_days=14)
+    aps_ov = aps.get_aps_overview(conn, factory=factory, plan_id=active_plan_id, horizon_days=14, include_alternatives=False)
     active = aps_ov["active_plan"]
     for ls in active.get("line_summary") or []:
         lp = float(ls.get("load_pct") or 0.0)

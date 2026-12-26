@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from backend.app.api.auth_guard import ROLE_DATA_OR_DEMAND, ROLE_DATA_WRITE, require_roles
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited, validate_upload_bytes
-from backend.app.db.connection import db_session
+from backend.app.db.connection import db_read_session, db_session
 from backend.app.services import cleaning_orchestrator, factor_studio
 
 router = APIRouter()
@@ -161,7 +161,7 @@ def cleaning_apply_draft_api(
 
 @router.get("/factors/studio")
 def factor_studio_api() -> dict[str, Any]:
-    with db_session() as conn:
+    with db_read_session() as conn:
         return ok(factor_studio.get_factor_studio(conn))
 
 

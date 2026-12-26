@@ -96,7 +96,7 @@ def _compute_all_uncached(
     cap_8w = cap_weeks[:8]
     cap_12w = cap_weeks[:12]
 
-    aps_ov = aps.get_aps_overview(conn, factory=fac, horizon_days=14)
+    aps_ov = aps.get_aps_overview(conn, factory=fac, horizon_days=14, include_alternatives=False)
     active_aps = aps_ov.get("active_plan") or {}
 
     try:

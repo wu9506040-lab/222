@@ -380,6 +380,14 @@ def upsert_material(conn: sqlite3.Connection, data: dict[str, Any], *, actor: st
             str(data.get("notes") or "").strip(),
         ),
     )
+    try:
+        has_wo = conn.execute("SELECT 1 FROM work_orders LIMIT 1").fetchone()
+        if has_wo:
+            from backend.app.services import aps
+
+            aps.sync_all_work_order_material_etas(conn)
+    except Exception:
+        pass
     bump_write_version(conn)
     append_audit(
         conn, actor=actor, action_type="修改物料" if existed else "新增物料",

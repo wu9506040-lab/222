@@ -1122,7 +1122,7 @@ export function CreateWoModal({
   const [skuId, setSkuId] = useState(skus[0]?.sku_id || '');
   const [lineCode, setLineCode] = useState(skus[0]?.main_line || lines[0]?.line_code || 'L1');
   const [qty, setQty] = useState(600);
-  const [dueDate, setDueDate] = useState(dayLabels[5]?.date || '2026-12-12');
+  const [dueDate, setDueDate] = useState(dayLabels[5]?.date || dayLabels[0]?.date || '');
   const [priority, setPriority] = useState('急');
   const [isUrgent, setIsUrgent] = useState(true);
   const [pinnedStart, setPinnedStart] = useState('');
@@ -1617,7 +1617,7 @@ export function ParallelAddSkuModal({
   const [stationSlot, setStationSlot] = useState(2);
   const [overlapPct, setOverlapPct] = useState(40);
   const [ssBorrow, setSsBorrow] = useState(0);
-  const [replDate, setReplDate] = useState(flexDays[Math.min(4, Math.max(0, flexDays.length - 1))]?.date || '2026-12-16');
+  const [replDate, setReplDate] = useState(flexDays[Math.min(4, Math.max(0, flexDays.length - 1))]?.date || '');
   const [note, setNote] = useState('');
 
   useEffect(() => {

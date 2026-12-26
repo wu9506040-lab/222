@@ -381,7 +381,7 @@ export default function GlobalSimBar() {
   async function handleFetchMttr(it: BasketItem) {
     const p = it.parsed?.params || {};
     const lc = String(p.line_code || 'L4');
-    const sd = String(p.start_date || '2026-12-07');
+    const sd = String(p.start_date || new Date().toISOString().slice(0, 10));
     setMttrLoadingId(it.id);
     try {
       const resp = await apiPost<(typeof mttrMap)[string]>('/sandbox/mttr-scenarios', {

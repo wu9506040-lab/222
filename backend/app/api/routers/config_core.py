@@ -12,6 +12,7 @@ from backend.app.api.auth_guard import (
     ROLE_DATA_OR_DEMAND,
     ROLE_DATA_WRITE,
     require_authenticated,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
@@ -68,7 +69,7 @@ class LlmTestReq(BaseModel):
     model: str | None = None
 
 
-@router.get("/config/bundle", deprecated=True)
+@router.get("/config/bundle", deprecated=True, dependencies=[Depends(require_authenticated_in_production)])
 def config_bundle() -> dict[str, Any]:
     with db_session() as conn:
         return ok(governance.get_enterprise_config_bundle(conn))
@@ -153,7 +154,7 @@ def config_screen_factors(
         return ok(forecasting.screen_factors(conn, bid, actor="计划员"))
 
 
-@router.get("/config/llm")
+@router.get("/config/llm", dependencies=[Depends(require_authenticated_in_production)])
 def config_llm_get() -> dict[str, Any]:
     with db_session() as conn:
         return ok(llm_client.get_public_llm_config(conn))
@@ -196,7 +197,7 @@ def config_llm_test(
         )
 
 
-@router.get("/core/config", deprecated=True)
+@router.get("/core/config", deprecated=True, dependencies=[Depends(require_authenticated_in_production)])
 def core_config_get() -> dict[str, Any]:
     with db_session() as conn:
         return ok(core_loop.get_core_config(conn))

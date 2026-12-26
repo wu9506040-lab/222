@@ -13,6 +13,7 @@ from backend.app.api.auth_guard import (
     ROLE_ALL_OPERATORS,
     ROLE_SOP_WRITE,
     require_authenticated,
+    require_authenticated_in_production,
     require_demo_quick_switch_enabled,
     require_roles,
     resolve_request_user,
@@ -164,7 +165,7 @@ class OnboardingApplyReq(BaseModel):
     actor: str = "AI实施顾问"
 
 
-@router.get("/demo-pack/status")
+@router.get("/demo-pack/status", dependencies=[Depends(require_authenticated_in_production)])
 def demo_pack_status_api() -> dict[str, Any]:
     from backend.app.services import demo_pack
 
@@ -491,7 +492,7 @@ def sop_briefing_api(
         return ok(sop_briefing.generate_sop_briefing(conn, factory=factory, focus_month=focus_month))
 
 
-@router.get("/sop/briefing/export")
+@router.get("/sop/briefing/export", dependencies=[Depends(require_authenticated_in_production)])
 def sop_briefing_export_api(
     factory: str = Query(default="all"),
     focus_month: str | None = Query(default=None),
@@ -509,7 +510,7 @@ def sop_briefing_export_api(
 
 # --- C3: 计划失真体检官 ---
 
-@router.get("/ops/root-cause-audit")
+@router.get("/ops/root-cause-audit", dependencies=[Depends(require_authenticated_in_production)])
 def root_cause_audit_api(factory: str = Query(default="all")) -> dict[str, Any]:
     with db_session() as conn:
         return ok(root_cause.audit_plan_distortion(conn, factory=factory))
@@ -686,7 +687,7 @@ def update_notification_state_api(
         return ok(res)
 
 
-@router.get("/config/alert-rules")
+@router.get("/config/alert-rules", dependencies=[Depends(require_authenticated_in_production)])
 def get_alert_rules_api() -> dict[str, Any]:
     with db_session() as conn:
         return ok(notifications.get_alert_rules(conn))

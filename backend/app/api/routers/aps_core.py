@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from backend.app.api.auth_guard import (
     ROLE_APS_WRITE,
     ROLE_SOP_WRITE,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import err, ok
@@ -219,7 +220,7 @@ def aps_dispatch_sheet(
         )
 
 
-@router.get("/aps/dispatch-sheet/export")
+@router.get("/aps/dispatch-sheet/export", dependencies=[Depends(require_authenticated_in_production)])
 def aps_dispatch_sheet_export(
     factory: str = Query(default="all"),
     target_date: str = Query(default="all"),
@@ -302,29 +303,8 @@ def aps_urgent_commit(
 
 @router.get("/aps/diagnostics")
 def aps_workbench_diagnostics(factory: str = Query(default="all")) -> dict[str, Any]:
-    importer_trace = None  # noqa: F841
-    with db_session() as conn:
+    with db_read_session() as conn:
         res = aps_orchestrator.get_aps_workbench_diagnostics(conn, factory=factory)
-        try:
-            from backend.app.services import tracing as _tracing
-
-            _tracing.record_span(
-                conn,
-                span_kind="aps_diag",
-                name="排产诊断（瓶颈/齐套/冻结/约束体检）",
-                elapsed_ms=25,
-                status="ok",
-                attributes={
-                    "module": "aps_diag", "ok": True, "args": {"factory": factory},
-                    "input": {"factory": factory},
-                    "output": _tracing.json.dumps(res, ensure_ascii=False, default=str)[:1200],
-                    "result_preview": _tracing.json.dumps(res, ensure_ascii=False, default=str)[:8000],
-                    "data_recalled": {"keys": list(res.keys())[:12] if isinstance(res, dict) else []},
-                    "rules": [{"rule_id": "APS-DIAG", "label": "排产体检规则", "detail": "冻结区/物料齐套/产能负荷/换线约束统一诊断"}],
-                },
-            )
-        except Exception as exc:
-            _LOG.warning("aps_workbench_diagnostics record_span failed: %s", exc)
         return ok(res)
 
 
@@ -479,7 +459,7 @@ def aps_executable_plan(
         return err("EXEC_PLAN_ERROR", str(exc), 422)
 
 
-@router.get("/aps/executable-plan/export")
+@router.get("/aps/executable-plan/export", dependencies=[Depends(require_authenticated_in_production)])
 def aps_executable_plan_export(
     factory: str = Query(default="all"),
     horizon_days: int = Query(default=14, ge=3, le=90),

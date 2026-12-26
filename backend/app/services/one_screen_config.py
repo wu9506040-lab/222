@@ -613,9 +613,9 @@ def save_one_screen_card(
         return {"saved": False, "reason": "empty_updates", "config": get_one_screen_config(conn)}
 
     if preview_branch:
-        from backend.app.services import plan_branch
+        from backend.app.services import plan_branch_store
 
-        br = plan_branch.create_branch(
+        br = plan_branch_store.create_branch(
             conn,
             kind="config_change_preview",
             title=f"配置试算：{card_id}（{len(updates)} 项参数变更）",

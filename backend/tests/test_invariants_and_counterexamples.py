@@ -238,3 +238,127 @@ def test_law_10_invalid_and_extreme_inputs_never_500(path: str):
     client = TestClient(app)
     resp = client.get(path)
     assert resp.status_code < 500, f"极端输入触发 HTTP 500: {path} -> {resp.status_code} {resp.text[:200]}"
+
+
+# ── Law 11: 生产态敏感 GET 鉴权门禁 (31/31) ───────────────────────────────────
+SENSITIVE_GET_ENDPOINTS = [
+    "/api/v1/aps/dispatch-sheet/export",
+    "/api/v1/aps/executable-plan/export",
+    "/api/v1/ops/exports/cockpit",
+    "/api/v1/config-center/processes",
+    "/api/v1/config-center/sku-line-rates",
+    "/api/v1/config-center/bootstrap",
+    "/api/v1/config-center/units",
+    "/api/v1/config-center/units/SKU-1001",
+    "/api/v1/config-center/quarantine",
+    "/api/v1/config/effective-constraints",
+    "/api/v1/config/one-screen",
+    "/api/v1/config/bundle",
+    "/api/v1/config/llm",
+    "/api/v1/core/config",
+    "/api/v1/demand/forecast-config",
+    "/api/v1/demand/fva-audit",
+    "/api/v1/demo-pack/status",
+    "/api/v1/sop/briefing/export",
+    "/api/v1/ops/root-cause-audit",
+    "/api/v1/config/alert-rules",
+    "/api/v1/governance/center",
+    "/api/v1/governance/change-requests/next",
+    "/api/v1/master-data/factories",
+    "/api/v1/master-data/warehouses",
+    "/api/v1/master-data/channels",
+    "/api/v1/master-data/production-lines",
+    "/api/v1/master-data/skus",
+    "/api/v1/master-data/materials",
+    "/api/v1/master-data/bom-items",
+    "/api/v1/master-data/unit-conversions",
+    "/api/v1/config-center/industry-packs/custom",
+]
+
+
+def test_law_11_sensitive_gets_require_auth_in_production(monkeypatch):
+    """生产态下 31 个敏感 GET 接口未登录一律返回 401；开发态保持免登录可看。"""
+    client = TestClient(app)
+    assert len(SENSITIVE_GET_ENDPOINTS) == 31
+    monkeypatch.setenv("PLATFORM_ENV", "production")
+    for ep in SENSITIVE_GET_ENDPOINTS:
+        r = client.get(ep)
+        assert r.status_code == 401, f"生产态未拦阻敏感 GET: {ep} -> {r.status_code}"
+
+    monkeypatch.setenv("PLATFORM_ENV", "development")
+    for ep in (
+        "/api/v1/config-center/bootstrap",
+        "/api/v1/config/one-screen",
+        "/api/v1/master-data/factories",
+        "/api/v1/governance/center",
+        "/api/v1/demo-pack/status",
+    ):
+        r = client.get(ep)
+        assert r.status_code == 200, f"开发态误拦阻演示 GET: {ep} -> {r.status_code}"
+
+
+# ── Law 12: 核心 GET 接口零副作用 / 零写库门禁 ─────────────────────────────────
+def test_law_12_fixed_mutating_gets_never_mutate_db():
+    """修复后的 7 个原写库 GET 接口调用后，写版本号与审计日志行数均不得增长。"""
+    from backend.app.db.cache import get_write_version
+
+    client = TestClient(app)
+    # 预热一次确保非空库只读稳定
+    client.get("/api/v1/config-center/bootstrap")
+    with connection.db_read_session() as conn:
+        wv_before = get_write_version(conn)
+        aud_before = int(conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0])
+
+    for ep in (
+        "/api/v1/aps/diagnostics",
+        "/api/v1/factors/studio",
+        "/api/v1/config-center/bootstrap",
+        "/api/v1/execution/dashboard",
+        "/api/v1/weather/current",
+        "/api/v1/weather/query",
+        "/api/v1/weather/business-context",
+    ):
+        r = client.get(ep)
+        assert r.status_code == 200, f"GET 异常: {ep} -> {r.status_code}"
+
+    with connection.db_read_session() as conn:
+        wv_after = get_write_version(conn)
+        aud_after = int(conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0])
+
+    assert wv_after == wv_before, f"GET 请求偷增了写版本号: {wv_before} -> {wv_after}"
+    assert aud_after == aud_before, f"GET 请求偷写了审计日志: {aud_before} -> {aud_after}"
+
+
+# ── Law 13: PG15 schema 对齐与 SQLite 专有语法清零 ────────────────────────────
+def test_law_13_pg15_schema_parity_and_zero_forbidden_sqlite_idioms():
+    """schema.sql 与 schema_pg.sql 表集合对齐、skus.shelf_life_days 可空、服务层 0 sqlite_master/INSERT OR REPLACE。"""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app"
+    sqlite_sql = (root / "db" / "schema.sql").read_text(encoding="utf-8")
+    pg_sql = (root / "db" / "schema_pg.sql").read_text(encoding="utf-8")
+
+    pat = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z0-9_]+)", re.IGNORECASE)
+    sq_tables = {m.group(1).lower() for m in pat.finditer(sqlite_sql)}
+    pg_tables = {m.group(1).lower() for m in pat.finditer(pg_sql)}
+
+    for req_tbl in ("autonomy_green_digest", "planning_feature_registry", "seed_state"):
+        assert req_tbl in sq_tables, f"schema.sql 缺少 {req_tbl}"
+        assert req_tbl in pg_tables, f"schema_pg.sql 缺少 {req_tbl}"
+    assert sq_tables == pg_tables, f"SQLite/PG15 表集合不一致: only_sqlite={sq_tables - pg_tables}, only_pg={pg_tables - sq_tables}"
+
+    for label, txt in (("schema.sql", sqlite_sql), ("schema_pg.sql", pg_sql)):
+        m_skus = re.search(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+skus\s*\((.*?)\);", txt, re.IGNORECASE | re.DOTALL)
+        assert m_skus is not None
+        m_col = re.search(r"shelf_life_days[^\n,]+", m_skus.group(1))
+        assert m_col is not None and "NOT NULL" not in m_col.group(0).upper(), f"{label} 中 skus.shelf_life_days 不应为 NOT NULL: {m_col.group(0) if m_col else None}"
+
+    offenders: list[str] = []
+    for folder in ("services", "core"):
+        for fp in sorted((root / folder).glob("*.py")):
+            src = fp.read_text(encoding="utf-8")
+            for forbidden in ("sqlite_master", "INSERT OR REPLACE"):
+                if forbidden in src:
+                    offenders.append(f"{folder}/{fp.name}: {forbidden}")
+    assert not offenders, f"残留禁止的 SQLite 专有语法: {offenders}"

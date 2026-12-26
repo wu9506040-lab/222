@@ -15,6 +15,7 @@ from backend.app.api.auth_guard import (
     ROLE_ALL_OPERATORS,
     ROLE_DATA_WRITE,
     ROLE_SOP_WRITE,
+    require_authenticated_in_production,
     require_roles,
 )
 from backend.app.api.deps import UploadTooLargeError, err, ok, read_upload_bytes_limited
@@ -329,7 +330,7 @@ async def ops_import_upload(
         return err("UPLOAD_IMPORT_ERROR", str(exc), 422)
 
 
-@router.get("/ops/exports/{report_type}")
+@router.get("/ops/exports/{report_type}", dependencies=[Depends(require_authenticated_in_production)])
 def ops_export_report(
     report_type: str,
     version: str | None = Query(default=None),
