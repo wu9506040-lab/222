@@ -66,7 +66,7 @@ def ensure_sfg_and_vtype_schema(conn: sqlite3.Connection) -> dict[str, Any]:
     seeded_sfg = 0
     seeded_links = 0
     seeded_sfg_meta: list[tuple[str, str, str]] = []
-    top_procs = sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:2]
+    top_procs = sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:3]
     for pc, members in top_procs:
         if len(members) < 2:
             continue
@@ -117,17 +117,39 @@ def ensure_sfg_and_vtype_schema(conn: sqlite3.Connection) -> dict[str, Any]:
                 seeded_links += 1
                 changed = True
 
-    # A型合流（N 半成品 -> 1 总装/组合装成品）：动态挑选最多 2 个非前道工艺的在售成品绑定全部公共半成品
+    # A型合流（N 半成品 -> 1 真实多线总装/组合装成品）：仅选择已有跨线多工序路线或非 SFG 半成品前置的总装品
+    valid_assembly_ids: set[str] = set()
     if len(seeded_sfg_meta) >= 2:
         used_procs = {pc for _, _, pc in seeded_sfg_meta}
+        multi_line_fgs = {
+            str(r["sku_id"])
+            for r in conn.execute(
+                "SELECT sku_id FROM routing_operations WHERE COALESCE(line_code, '') != '' "
+                "GROUP BY sku_id HAVING COUNT(DISTINCT line_code) >= 2"
+            ).fetchall()
+        }
+        prior_assembly_fgs = {
+            str(r["fg_sku_id"])
+            for r in conn.execute(
+                "SELECT DISTINCT fg_sku_id FROM bom_stage_precedence WHERE semi_sku_id NOT LIKE 'SFG-%'"
+            ).fetchall()
+        }
+        assembly_hints = ("套装", "组合", "总装", "礼包")
         assembly_candidates = [
             d
             for members_list in (v for k, v in grouped.items() if k not in used_procs)
             for d in members_list
+            if (
+                str(d["sku_id"]) in multi_line_fgs
+                or str(d["sku_id"]) in prior_assembly_fgs
+                or any(h in str(d.get("sku_name") or "") for h in assembly_hints)
+            )
         ]
         assembly_candidates.sort(key=lambda x: str(x["sku_id"]))
-        for fg in assembly_candidates[:2]:
-            for idx_s, (sfg_id, sfg_name, _pc) in enumerate(seeded_sfg_meta):
+        selected_assemblies = assembly_candidates[:2]
+        valid_assembly_ids = {str(x["sku_id"]) for x in selected_assemblies}
+        for fg in selected_assemblies:
+            for idx_s, (sfg_id, sfg_name, _pc) in enumerate(seeded_sfg_meta[:2]):
                 if mfg_engineering_repo.ensure_bom_stage_link(
                     conn,
                     fg_sku_id=str(fg["sku_id"]),
@@ -139,6 +161,10 @@ def ensure_sfg_and_vtype_schema(conn: sqlite3.Connection) -> dict[str, Any]:
                 ):
                     seeded_links += 1
                     changed = True
+
+    cleaned_stale = mfg_engineering_repo.cleanup_non_assembly_atype_links(conn, valid_assembly_ids)
+    if cleaned_stale > 0:
+        changed = True
 
     if changed:
         conn.commit()

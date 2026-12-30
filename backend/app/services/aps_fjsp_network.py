@@ -676,6 +676,8 @@ def build_fjsp_routing_network(
         })
     divergent_groups: list[dict[str, Any]] = []
     for semi_id, branches in sorted(div_by_semi.items()):
+        if len(branches) < 2:
+            continue
         s_info = sku_by_id.get(semi_id, {})
         s_items = items_by_sku.get(semi_id, [])
         divergent_groups.append({

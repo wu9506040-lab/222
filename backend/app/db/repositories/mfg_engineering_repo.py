@@ -777,3 +777,17 @@ def replace_bom_stage_links_for_fg(
             ),
         )
 
+
+def cleanup_non_assembly_atype_links(conn: sqlite3.Connection, valid_fg_ids: set[str]) -> int:
+    """清理自动种子误挂到非总装单品上的 A 型合流关系（Wave 6.1）。"""
+    ensure_bom_stage_precedence_table(conn)
+    if not valid_fg_ids:
+        cur = conn.execute("DELETE FROM bom_stage_precedence WHERE stage_note LIKE 'A型合流子件：%'")
+        return int(cur.rowcount or 0)
+    ph = ",".join("?" for _ in valid_fg_ids)
+    cur = conn.execute(
+        f"DELETE FROM bom_stage_precedence WHERE stage_note LIKE 'A型合流子件：%' AND fg_sku_id NOT IN ({ph})",
+        tuple(sorted(valid_fg_ids)),
+    )
+    return int(cur.rowcount or 0)
+
