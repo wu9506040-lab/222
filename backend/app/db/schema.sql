@@ -2598,3 +2598,169 @@ CREATE TABLE IF NOT EXISTS bom_versions (
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );
+
+-- Wave 4B (M3/M4/M8/M9/M10/M11/M15/M16/M17) 供应链与行业通用化建模表
+CREATE TABLE IF NOT EXISTS dealer_channel_inventory (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dealer_code TEXT NOT NULL,
+    dealer_name TEXT NOT NULL DEFAULT '',
+    region TEXT NOT NULL DEFAULT '',
+    channel TEXT NOT NULL DEFAULT '经销商',
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    channel_on_hand_qty REAL NOT NULL DEFAULT 0.0,
+    sell_in_30d_qty REAL NOT NULL DEFAULT 0.0,
+    sell_out_30d_qty REAL NOT NULL DEFAULT 0.0,
+    channel_dos_days REAL NOT NULL DEFAULT 0.0,
+    stuffing_alert_level TEXT NOT NULL DEFAULT '正常',
+    suggested_replenish_factor REAL NOT NULL DEFAULT 1.0,
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(dealer_code, sku_id)
+);
+
+CREATE TABLE IF NOT EXISTS promo_lifecycle_campaigns (
+    campaign_id TEXT PRIMARY KEY,
+    campaign_name TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '全渠道',
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    discount_pct REAL NOT NULL DEFAULT 15.0,
+    price_elasticity REAL NOT NULL DEFAULT 1.8,
+    baseline_qty REAL NOT NULL DEFAULT 0.0,
+    incremental_uplift_qty REAL NOT NULL DEFAULT 0.0,
+    prebuild_weeks INTEGER NOT NULL DEFAULT 2,
+    post_promo_dip_pct REAL NOT NULL DEFAULT 20.0,
+    gift_sku_id TEXT NOT NULL DEFAULT '',
+    gift_sku_name TEXT NOT NULL DEFAULT '',
+    gift_ratio REAL NOT NULL DEFAULT 0.0,
+    gift_planned_qty REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT '已生效',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS tooling_molds (
+    mold_id TEXT PRIMARY KEY,
+    mold_name TEXT NOT NULL,
+    line_code TEXT NOT NULL DEFAULT '',
+    compatible_family_id TEXT NOT NULL DEFAULT '',
+    current_shots INTEGER NOT NULL DEFAULT 0,
+    max_shots INTEGER NOT NULL DEFAULT 100000,
+    changeover_min REAL NOT NULL DEFAULT 35.0,
+    maintenance_window_start TEXT NOT NULL DEFAULT '',
+    maintenance_window_end TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '在用',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS labor_skill_matrix (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    line_code TEXT NOT NULL,
+    line_name TEXT NOT NULL DEFAULT '',
+    factory_code TEXT NOT NULL DEFAULT '',
+    skill_code TEXT NOT NULL,
+    skill_name TEXT NOT NULL DEFAULT '',
+    required_per_shift INTEGER NOT NULL DEFAULT 2,
+    certified_headcount INTEGER NOT NULL DEFAULT 2,
+    shift_pattern TEXT NOT NULL DEFAULT '两班倒',
+    is_critical INTEGER NOT NULL DEFAULT 1,
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(line_code, skill_code)
+);
+
+CREATE TABLE IF NOT EXISTS utility_constraints (
+    utility_id TEXT PRIMARY KEY,
+    factory_code TEXT NOT NULL DEFAULT '',
+    utility_type TEXT NOT NULL DEFAULT '电力',
+    utility_name TEXT NOT NULL,
+    max_concurrent_capacity REAL NOT NULL DEFAULT 100.0,
+    unit TEXT NOT NULL DEFAULT 'kW',
+    peak_tariff_yuan REAL NOT NULL DEFAULT 1.18,
+    flat_tariff_yuan REAL NOT NULL DEFAULT 0.72,
+    valley_tariff_yuan REAL NOT NULL DEFAULT 0.34,
+    peak_hours_desc TEXT NOT NULL DEFAULT '10:00-12:00, 14:00-19:00',
+    valley_hours_desc TEXT NOT NULL DEFAULT '00:00-08:00',
+    current_peak_load REAL NOT NULL DEFAULT 0.0,
+    bound_lines TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS supplier_sourcing_tiers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_id TEXT NOT NULL,
+    material_name TEXT NOT NULL DEFAULT '',
+    supplier_code TEXT NOT NULL,
+    supplier_name TEXT NOT NULL,
+    tier_role TEXT NOT NULL DEFAULT '主供',
+    quota_split_pct REAL NOT NULL DEFAULT 70.0,
+    moq_qty REAL NOT NULL DEFAULT 500.0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    tier1_max_qty REAL NOT NULL DEFAULT 2000.0,
+    tier1_price REAL NOT NULL DEFAULT 12.5,
+    tier2_max_qty REAL NOT NULL DEFAULT 5000.0,
+    tier2_price REAL NOT NULL DEFAULT 11.8,
+    tier3_price REAL NOT NULL DEFAULT 11.2,
+    avg_lead_days REAL NOT NULL DEFAULT 7.0,
+    lead_time_std_days REAL NOT NULL DEFAULT 1.5,
+    on_time_rate_pct REAL NOT NULL DEFAULT 96.0,
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(material_id, supplier_code)
+);
+
+CREATE TABLE IF NOT EXISTS coproduct_rework_rules (
+    rule_id TEXT PRIMARY KEY,
+    main_sku_id TEXT NOT NULL,
+    main_sku_name TEXT NOT NULL DEFAULT '',
+    coproduct_code TEXT NOT NULL,
+    coproduct_name TEXT NOT NULL DEFAULT '',
+    rule_type TEXT NOT NULL DEFAULT '联副产品',
+    output_ratio_pct REAL NOT NULL DEFAULT 5.0,
+    rework_recovery_pct REAL NOT NULL DEFAULT 80.0,
+    scrap_loss_pct REAL NOT NULL DEFAULT 1.5,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    unit_value_yuan REAL NOT NULL DEFAULT 0.0,
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS inter_plant_transfers (
+    transfer_id TEXT PRIMARY KEY,
+    from_factory TEXT NOT NULL,
+    to_factory TEXT NOT NULL,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    transfer_qty REAL NOT NULL DEFAULT 0.0,
+    in_transit_qty REAL NOT NULL DEFAULT 0.0,
+    lead_time_days INTEGER NOT NULL DEFAULT 2,
+    freight_per_unit_yuan REAL NOT NULL DEFAULT 1.8,
+    min_shipment_qty REAL NOT NULL DEFAULT 200.0,
+    eta_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '在途',
+    notes TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS oem_subcontract_orders (
+    sub_order_id TEXT PRIMARY KEY,
+    vendor_code TEXT NOT NULL,
+    vendor_name TEXT NOT NULL,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    supply_mode TEXT NOT NULL DEFAULT '客供主料',
+    plan_qty REAL NOT NULL DEFAULT 0.0,
+    completed_qty REAL NOT NULL DEFAULT 0.0,
+    unit_process_fee_yuan REAL NOT NULL DEFAULT 3.5,
+    monthly_cap_qty REAL NOT NULL DEFAULT 20000.0,
+    due_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '生产中',
+    notes TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);

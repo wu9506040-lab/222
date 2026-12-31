@@ -29,6 +29,7 @@ from backend.app.api.routers.sandbox import router as sandbox_router
 from backend.app.api.routers.simulation import router as simulation_router
 from backend.app.api.routers.sku_profile import router as sku_profile_router
 from backend.app.api.routers.sop import router as sop_router
+from backend.app.api.routers.supply_chain_ext import router as supply_chain_ext_router
 
 ALL_DOMAIN_ROUTERS = (
     cockpit_router,
@@ -43,6 +44,7 @@ ALL_DOMAIN_ROUTERS = (
     execution_loop_router,
     master_data_router,
     mfg_modeling_router,
+    supply_chain_ext_router,
     platform_extensibility_router,
     platform_p4_router,
     sandbox_router,
@@ -93,4 +95,5 @@ __all__ = [
     "simulation_router",
     "sku_profile_router",
     "sop_router",
+    "supply_chain_ext_router",
 ]

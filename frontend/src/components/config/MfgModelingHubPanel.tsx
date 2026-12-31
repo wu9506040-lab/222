@@ -8,6 +8,19 @@ import {
   M7FefoDisposalTab,
 } from './MfgModelingCoreTabs';
 import { M13CustomerPoTab, M14BomTraceTab } from './MfgModelingOrderTraceTabs';
+import {
+  M3DealerChannelTab,
+  M4PromoLifecycleTab,
+  M11SuppliersTab,
+  M16TransfersTab,
+  M17SubcontractTab,
+} from './SupplyChainChannelTabs';
+import {
+  M8ToolingMoldsTab,
+  M9LaborSkillsTab,
+  M10UtilitiesTab,
+  M15CoproductReworkTab,
+} from './PlantResourcesTabs';
 import type {
   BatchGenealogyRow,
   BomVersionGroup,
@@ -24,10 +37,25 @@ import type {
   SfgWorkOrderRow,
   ValidVGroupRow,
 } from './mfgModelingTypes';
+import type {
+  CoproductReworkRow,
+  DealerChannelRow,
+  InterPlantTransferRow,
+  LaborSkillRow,
+  PromoCampaignRow,
+  SubcontractOrderRow,
+  SupplierTierRow,
+  ToolingMoldRow,
+  UtilityConstraintRow,
+} from './supplyChainExtTypes';
 
-type SubTab = 'm1' | 'm2' | 'm5' | 'm6' | 'm7' | 'm13' | 'm14';
+type SubTab =
+  | 'm1' | 'm2' | 'm5' | 'm6' | 'm7' | 'm13' | 'm14'
+  | 'm3' | 'm4' | 'm8' | 'm9' | 'm10' | 'm11' | 'm15' | 'm16' | 'm17';
 
-const SUB_TABS: Array<{ key: SubTab; label: string }> = [
+type HubGroup = 'wave4a' | 'wave4b';
+
+const WAVE4A_TABS: Array<{ key: SubTab; label: string }> = [
   { key: 'm1', label: 'M1 产品族与同源' },
   { key: 'm2', label: 'M2 半成品与前道' },
   { key: 'm5', label: 'M5 换线/过敏原/CIP' },
@@ -37,11 +65,25 @@ const SUB_TABS: Array<{ key: SubTab; label: string }> = [
   { key: 'm14', label: 'M14 BOM版本与谱系' },
 ];
 
+const WAVE4B_TABS: Array<{ key: SubTab; label: string }> = [
+  { key: 'm3', label: 'M3 经销商压货预警' },
+  { key: 'm4', label: 'M4 促销全生命周期' },
+  { key: 'm8', label: 'M8 模具寿命保养' },
+  { key: 'm9', label: 'M9 人力技能认证' },
+  { key: 'm10', label: 'M10 能源峰谷/蒸汽' },
+  { key: 'm11', label: 'M11 供应商阶梯价' },
+  { key: 'm15', label: 'M15 联副产品返工' },
+  { key: 'm16', label: 'M16 多厂调拨在途' },
+  { key: 'm17', label: 'M17 委外OEM代工' },
+];
+
 export const MfgModelingHubPanel: React.FC = () => {
+  const [group, setGroup] = useState<HubGroup>('wave4a');
   const [sub, setSub] = useState<SubTab>('m1');
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
 
+  // Wave 4A state
   const [m1Data, setM1Data] = useState<{ families: ProductFamilyGroup[]; repack_transfers: RepackTransferRecord[] }>({ families: [], repack_transfers: [] });
   const [m2Data, setM2Data] = useState<{ sfg_inventory: SfgInventoryRow[]; upstream_work_orders: SfgWorkOrderRow[]; valid_v_groups: ValidVGroupRow[]; filtered_fake_v_groups: number }>({ sfg_inventory: [], upstream_work_orders: [], valid_v_groups: [], filtered_fake_v_groups: 0 });
   const [m5Data, setM5Data] = useState<{ rules: ChangeoverCipRule[]; allergen_sequence: Array<{ tag: string; rank: number }> }>({ rules: [], allergen_sequence: [] });
@@ -55,22 +97,27 @@ export const MfgModelingHubPanel: React.FC = () => {
     customer_batch_locks: CustomerBatchLockRow[];
   }>({ bom_versions: [], work_order_version_bindings: [], batch_genealogy: [], customer_batch_locks: [] });
 
+  // Wave 4B state
+  const [m3Data, setM3Data] = useState<{ rows: DealerChannelRow[]; summary: { red_alert_count: number; total_channel_inventory_qty: number } }>({ rows: [], summary: { red_alert_count: 0, total_channel_inventory_qty: 0 } });
+  const [m4Data, setM4Data] = useState<{ campaigns: PromoCampaignRow[]; summary: { total_incremental_uplift_qty: number; total_gift_planned_qty: number } }>({ campaigns: [], summary: { total_incremental_uplift_qty: 0, total_gift_planned_qty: 0 } });
+  const [m8Data, setM8Data] = useState<{ molds: ToolingMoldRow[]; summary: { maintenance_alert_count: number } }>({ molds: [], summary: { maintenance_alert_count: 0 } });
+  const [m9Data, setM9Data] = useState<{ skills: LaborSkillRow[]; summary: { gap_role_count: number } }>({ skills: [], summary: { gap_role_count: 0 } });
+  const [m10Data, setM10Data] = useState<{ utilities: UtilityConstraintRow[]; summary: { tight_alert_count: number } }>({ utilities: [], summary: { tight_alert_count: 0 } });
+  const [m11Data, setM11Data] = useState<{ suppliers: SupplierTierRow[] }>({ suppliers: [] });
+  const [m15Data, setM15Data] = useState<{ rules: CoproductReworkRow[] }>({ rules: [] });
+  const [m16Data, setM16Data] = useState<{ transfers: InterPlantTransferRow[]; summary: { in_transit_total_qty: number } }>({ transfers: [], summary: { in_transit_total_qty: 0 } });
+  const [m17Data, setM17Data] = useState<{ orders: SubcontractOrderRow[]; summary: { total_plan_qty: number; total_fee_yuan: number } }>({ orders: [], summary: { total_plan_qty: 0, total_fee_yuan: 0 } });
+
   const loadTab = useCallback(async (target: SubTab, traceQ = '') => {
     setLoading(true);
     try {
-      if (target === 'm1') {
-        setM1Data(await apiGet('/mfg-modeling/families'));
-      } else if (target === 'm2') {
-        setM2Data(await apiGet('/mfg-modeling/sfg'));
-      } else if (target === 'm5') {
-        setM5Data(await apiGet('/mfg-modeling/changeover-cip'));
-      } else if (target === 'm6') {
-        setM6Data(await apiGet('/mfg-modeling/oee'));
-      } else if (target === 'm7') {
-        setM7Data(await apiGet('/mfg-modeling/fefo-disposal'));
-      } else if (target === 'm13') {
-        setM13Data(await apiGet('/mfg-modeling/customers-po'));
-      } else if (target === 'm14') {
+      if (target === 'm1') setM1Data(await apiGet('/mfg-modeling/families'));
+      else if (target === 'm2') setM2Data(await apiGet('/mfg-modeling/sfg'));
+      else if (target === 'm5') setM5Data(await apiGet('/mfg-modeling/changeover-cip'));
+      else if (target === 'm6') setM6Data(await apiGet('/mfg-modeling/oee'));
+      else if (target === 'm7') setM7Data(await apiGet('/mfg-modeling/fefo-disposal'));
+      else if (target === 'm13') setM13Data(await apiGet('/mfg-modeling/customers-po'));
+      else if (target === 'm14') {
         setM14Data(
           await apiGet(
             traceQ
@@ -78,9 +125,17 @@ export const MfgModelingHubPanel: React.FC = () => {
               : '/mfg-modeling/bom-trace?sku_id=SKU-1004'
           )
         );
-      }
+      } else if (target === 'm3') setM3Data(await apiGet('/supply-chain-ext/dealer-channel'));
+      else if (target === 'm4') setM4Data(await apiGet('/supply-chain-ext/promo-lifecycle'));
+      else if (target === 'm8') setM8Data(await apiGet('/supply-chain-ext/molds'));
+      else if (target === 'm9') setM9Data(await apiGet('/supply-chain-ext/labor-skills'));
+      else if (target === 'm10') setM10Data(await apiGet('/supply-chain-ext/utilities'));
+      else if (target === 'm11') setM11Data(await apiGet('/supply-chain-ext/suppliers'));
+      else if (target === 'm15') setM15Data(await apiGet('/supply-chain-ext/coproduct-rework'));
+      else if (target === 'm16') setM16Data(await apiGet('/supply-chain-ext/transfers'));
+      else if (target === 'm17') setM17Data(await apiGet('/supply-chain-ext/subcontract'));
     } catch (e) {
-      setMsg(`加载核心建模数据失败：${String(e)}`);
+      setMsg(`加载建模数据失败：${String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -90,19 +145,48 @@ export const MfgModelingHubPanel: React.FC = () => {
     void loadTab(sub);
   }, [sub, loadTab]);
 
+  const reloadCurrent = useCallback(async () => {
+    await loadTab(sub);
+  }, [loadTab, sub]);
+
+  const switchGroup = (next: HubGroup) => {
+    setGroup(next);
+    setSub(next === 'wave4a' ? 'm1' : 'm3');
+  };
+
+  const activeTabs = group === 'wave4a' ? WAVE4A_TABS : WAVE4B_TABS;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-w4a-hub="1">
-      <div className="settings-subtabs" style={{ flexWrap: 'wrap' }}>
-        {SUB_TABS.map((t) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: 16 }}>制造与供应链核心建模中心（M1–M17）</h3>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+            覆盖产品族/半成品/换线CIP/OEE/FEFO/客户PO/BOM谱系（M1–M14）与渠道压货/促销/模具/技能/能源/供应商/返工/调拨/委外（M3–M17）。
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            className={group === 'wave4a' ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
+            onClick={() => switchGroup('wave4a')}
+          >
+            核心制造建模 (M1/M2/M5/M6/M7/M13/M14)
+          </button>
+          <button
+            className={group === 'wave4b' ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
+            onClick={() => switchGroup('wave4b')}
+          >
+            供应链与资源扩展 (M3/M4/M8–M11/M15–M17)
+          </button>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
+        {activeTabs.map((t) => (
           <button
             key={t.key}
-            type="button"
-            data-w4a-tab={t.key}
-            className={`settings-subtab ${sub === t.key ? 'active' : ''}`}
-            onClick={() => {
-              setMsg('');
-              setSub(t.key);
-            }}
+            className={sub === t.key ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
+            onClick={() => setSub(t.key)}
           >
             {t.label}
           </button>
@@ -110,66 +194,31 @@ export const MfgModelingHubPanel: React.FC = () => {
       </div>
 
       {msg && (
-        <div
-          data-w4a-toast="1"
-          style={{
-            padding: '8px 12px',
-            borderRadius: 6,
-            background: msg.includes('失败') || msg.includes('拦截') ? '#fef2f2' : '#ecfdf5',
-            border: `1px solid ${msg.includes('失败') || msg.includes('拦截') ? '#fca5a5' : '#6ee7b7'}`,
-            color: msg.includes('失败') || msg.includes('拦截') ? '#991b1b' : '#065f46',
-            fontSize: 12,
-          }}
-        >
-          {msg}
+        <div style={{ padding: '7px 12px', borderRadius: 6, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: 12, display: 'flex', justifyContent: 'space-between' }}>
+          <span>{msg}</span>
+          <button onClick={() => setMsg('')} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#065f46' }}>✕</button>
         </div>
       )}
 
-      {loading && <div style={{ fontSize: 12, color: '#64748b', padding: 8 }}>正在加载核心制造建模账套数据…</div>}
+      {loading && <div style={{ fontSize: 12, color: '#64748b' }}>正在加载建模数据...</div>}
 
-      {!loading && sub === 'm1' && (
-        <M1FamiliesTab families={m1Data.families} repacks={m1Data.repack_transfers} onMsg={setMsg} onReload={() => loadTab('m1')} />
-      )}
-      {!loading && sub === 'm2' && (
-        <M2SfgTab
-          inventory={m2Data.sfg_inventory}
-          orders={m2Data.upstream_work_orders}
-          vGroups={m2Data.valid_v_groups}
-          filteredFake={m2Data.filtered_fake_v_groups}
-          onMsg={setMsg}
-          onReload={() => loadTab('m2')}
-        />
-      )}
-      {!loading && sub === 'm5' && (
-        <M5ChangeoverCipTab rules={m5Data.rules} allergens={m5Data.allergen_sequence} onMsg={setMsg} onReload={() => loadTab('m5')} />
-      )}
-      {!loading && sub === 'm6' && (
-        <M6OeeTab lines={m6Data.lines} formula={m6Data.denominator_formula} avgOeePct={m6Data.avg_oee_pct} onMsg={setMsg} onReload={() => loadTab('m6')} />
-      )}
-      {!loading && sub === 'm7' && (
-        <M7FefoDisposalTab
-          kaMinPct={m7Data.ka_min_accept_pct}
-          blockedTotal={m7Data.fefo_blocked_total_qty}
-          batches={m7Data.near_expiry_batches}
-          disposals={m7Data.disposal_orders}
-          onMsg={setMsg}
-          onReload={() => loadTab('m7')}
-        />
-      )}
-      {!loading && sub === 'm13' && (
-        <M13CustomerPoTab customers={m13Data.customers} purchaseOrders={m13Data.purchase_orders} onMsg={setMsg} onReload={() => loadTab('m13')} />
-      )}
-      {!loading && sub === 'm14' && (
-        <M14BomTraceTab
-          bomVersions={m14Data.bom_versions}
-          moBindings={m14Data.work_order_version_bindings}
-          genealogy={m14Data.batch_genealogy}
-          batchLocks={m14Data.customer_batch_locks}
-          onMsg={setMsg}
-          onReload={() => loadTab('m14')}
-          onSearchTrace={(q) => loadTab('m14', q)}
-        />
-      )}
+      {sub === 'm1' && <M1FamiliesTab families={m1Data.families} repacks={m1Data.repack_transfers} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm2' && <M2SfgTab inventory={m2Data.sfg_inventory} orders={m2Data.upstream_work_orders} vGroups={m2Data.valid_v_groups} filteredFake={m2Data.filtered_fake_v_groups} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm5' && <M5ChangeoverCipTab rules={m5Data.rules} allergens={m5Data.allergen_sequence} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm6' && <M6OeeTab formula={m6Data.denominator_formula} avgOeePct={m6Data.avg_oee_pct} lines={m6Data.lines} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm7' && <M7FefoDisposalTab kaMinPct={m7Data.ka_min_accept_pct} blockedTotal={m7Data.fefo_blocked_total_qty} batches={m7Data.near_expiry_batches} disposals={m7Data.disposal_orders} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm13' && <M13CustomerPoTab customers={m13Data.customers} purchaseOrders={m13Data.purchase_orders} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm14' && <M14BomTraceTab bomVersions={m14Data.bom_versions} moBindings={m14Data.work_order_version_bindings} genealogy={m14Data.batch_genealogy} batchLocks={m14Data.customer_batch_locks} onSearchTrace={(q: string) => loadTab('m14', q)} onMsg={setMsg} onReload={reloadCurrent} />}
+
+      {sub === 'm3' && <M3DealerChannelTab rows={m3Data.rows} redCount={m3Data.summary.red_alert_count} totalInv={m3Data.summary.total_channel_inventory_qty} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm4' && <M4PromoLifecycleTab campaigns={m4Data.campaigns} totalUplift={m4Data.summary.total_incremental_uplift_qty} totalGift={m4Data.summary.total_gift_planned_qty} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm8' && <M8ToolingMoldsTab molds={m8Data.molds} alertCount={m8Data.summary.maintenance_alert_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm9' && <M9LaborSkillsTab skills={m9Data.skills} gapCount={m9Data.summary.gap_role_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm10' && <M10UtilitiesTab utilities={m10Data.utilities} tightCount={m10Data.summary.tight_alert_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm11' && <M11SuppliersTab suppliers={m11Data.suppliers} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm15' && <M15CoproductReworkTab rules={m15Data.rules} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm16' && <M16TransfersTab transfers={m16Data.transfers} inTransitTotal={m16Data.summary.in_transit_total_qty} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm17' && <M17SubcontractTab orders={m17Data.orders} totalPlan={m17Data.summary.total_plan_qty} totalFee={m17Data.summary.total_fee_yuan} onMsg={setMsg} onReload={reloadCurrent} />}
     </div>
   );
 };
