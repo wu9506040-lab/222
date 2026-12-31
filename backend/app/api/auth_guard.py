@@ -18,7 +18,7 @@ _AUDIT_WRITE_FAILURES = 0
 # 4 大岗位页面访问范围与能力说明（/governance 为双层治理中心）
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
     "管理层": ["/", "/ops", "/demand", "/sop", "/aps", "/execution", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/config", "/governance"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/execution", "/config", "/governance"],
     "排程主管": ["/", "/ops", "/sop", "/aps", "/execution", "/config", "/governance"],
     "数据管理员": ["/", "/ops", "/config", "/demand", "/governance"],
 }

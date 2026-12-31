@@ -696,8 +696,13 @@ def _get_consensus_board_uncached(
             (ws, ws, factory or "all", factory or "all"),
         ).fetchone()
         order_target = float(target_row["qty"] or 0.0) if target_row else 0.0
-        # 销售申报目标仅读取真实订单目标，绝不按共识 ×1.02 编造
-        sales_target = round(order_target, 1)
+        # A2: 真实销售申报优先；未录入则返回订单目标（无订单时诚实为 0），绝不按 ×1.02 派生
+        try:
+            dr = conn.execute("SELECT COALESCE(SUM(declared_qty), 0) AS q FROM sales_declarations WHERE week_start = ?", (ws,)).fetchone()
+            decl_qty = float(dr["q"] or 0.0) if dr else 0.0
+        except sqlite3.OperationalError:
+            decl_qty = 0.0
+        sales_target = round(decl_qty if decl_qty > 0 else order_target, 1)
         # 中时钟实单冲减：GR_t = max(F_t, O_t)
         gross_req = round(max(consensus, order_target), 1)
         prev = round(prev_by_week.get(ws, 0.0), 1)

@@ -343,6 +343,13 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     except Exception as exc:
         _LOG.debug("cny calendar hours migration skipped: %s", exc)
 
+    # Batch 2 / Wave 2A: 幂等确保后半段执行闭环表存在
+    try:
+        from backend.app.services import execution_loop as _exec_loop
+        _exec_loop.ensure_wave2a_schema(conn)
+    except Exception as exc:
+        _LOG.debug("wave2a schema migration skipped: %s", exc)
+
     if get_dialect(conn) == "sqlite":
         conn.execute("PRAGMA user_version = 6")
     return applied
@@ -445,6 +452,13 @@ def _mig_db_key(conn: Any) -> str:
     from backend.app.db.tenant_context import get_current_tenant
 
     tenant = get_current_tenant() or "default"
+    # Batch 2 / Wave 2A: 幂等确保后半段执行闭环表存在
+    try:
+        from backend.app.services import execution_loop as _exec_loop
+        _exec_loop.ensure_wave2a_schema(conn)
+    except Exception as exc:
+        _LOG.debug("wave2a schema migration skipped: %s", exc)
+
     if get_dialect(conn) == "sqlite":
         try:
             row = conn.execute("PRAGMA database_list").fetchone()

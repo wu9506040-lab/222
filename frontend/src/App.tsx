@@ -28,6 +28,7 @@ const MpsPage = lazy(() => import('./pages/MpsPage'));
 const InventoryKittingPage = lazy(() => import('./pages/InventoryKittingPage'));
 const DecisionCenterPage = lazy(() => import('./pages/DecisionCenterPage'));
 const OnboardingWizardPage = lazy(() => import('./pages/OnboardingWizardPage'));
+const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -47,6 +48,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/mps', label: '主生产计划 (MPS)', permPath: '/aps' },
   { path: '/aps', label: '高级排程 (APS)', permPath: '/aps' },
   { path: '/inventory', label: '库存齐套', permPath: '/sop' },
+  { path: '/execution', label: '执行闭环', permPath: '/execution' },
   { path: '/decisions', label: '异常决策中心', permPath: '/' },
 ];
 
@@ -751,7 +753,14 @@ function ShellLayout() {
                     />
                     <Route path="/decisions" element={<DecisionCenterPage />} />
                     <Route path="/onboarding" element={<OnboardingWizardPage />} />
-                    <Route path="/execution" element={<Navigate to="/aps" replace />} />
+                    <Route
+                      path="/execution"
+                      element={
+                        <RequireRole path="/execution" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
+                          <ExecutionLoopPage />
+                        </RequireRole>
+                      }
+                    />
                     <Route
                       path="/config"
                       element={

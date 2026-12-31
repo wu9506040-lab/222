@@ -2318,3 +2318,97 @@ CREATE TABLE IF NOT EXISTS mrp_purchase_orders (
     created_at         TEXT NOT NULL DEFAULT '',
     updated_at         TEXT NOT NULL DEFAULT ''
 );
+
+-- Wave 2A (Batch 2): 后半段闭环（客户/多行销售订单/真实销售申报/供应商/采购PO与收货/车间安灯）
+CREATE TABLE IF NOT EXISTS customers (
+    customer_code TEXT PRIMARY KEY,
+    customer_name TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '商超',
+    tier TEXT NOT NULL DEFAULT 'KA',
+    credit_limit_yuan REAL NOT NULL DEFAULT 0,
+    payment_terms_days INTEGER NOT NULL DEFAULT 30,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sales_order_headers (
+    header_id TEXT PRIMARY KEY,
+    customer_code TEXT NOT NULL DEFAULT '',
+    customer_name TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '商超',
+    order_date TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT '高',
+    status TEXT NOT NULL DEFAULT '已确认',
+    notes TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sales_declarations (
+    decl_id TEXT PRIMARY KEY,
+    sku_id TEXT NOT NULL,
+    week_start TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT '全渠道',
+    declared_qty REAL NOT NULL DEFAULT 0,
+    actor TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+    supplier_code TEXT PRIMARY KEY,
+    supplier_name TEXT NOT NULL,
+    material_id TEXT NOT NULL DEFAULT '',
+    lead_time_days INTEGER NOT NULL DEFAULT 7,
+    moq REAL NOT NULL DEFAULT 100,
+    unit_price REAL NOT NULL DEFAULT 0,
+    weekly_capacity REAL NOT NULL DEFAULT 0,
+    contact TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    po_id TEXT PRIMARY KEY,
+    supplier_code TEXT NOT NULL DEFAULT '',
+    supplier_name TEXT NOT NULL,
+    material_id TEXT NOT NULL,
+    material_name TEXT NOT NULL,
+    ordered_qty REAL NOT NULL DEFAULT 0,
+    received_qty REAL NOT NULL DEFAULT 0,
+    qc_passed_qty REAL NOT NULL DEFAULT 0,
+    unit_cost REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    eta_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '已下发',
+    actor TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS purchase_receipts (
+    receipt_id TEXT PRIMARY KEY,
+    po_id TEXT NOT NULL,
+    material_id TEXT NOT NULL,
+    received_qty REAL NOT NULL DEFAULT 0,
+    qc_status TEXT NOT NULL DEFAULT '合格入库',
+    warehouse_code TEXT NOT NULL DEFAULT 'WH-DG',
+    actor TEXT NOT NULL DEFAULT '',
+    received_at TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS shopfloor_andon_reports (
+    andon_id TEXT PRIMARY KEY,
+    line_code TEXT NOT NULL,
+    mo_id TEXT NOT NULL DEFAULT '',
+    incident_type TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT '中',
+    description TEXT NOT NULL DEFAULT '',
+    photo_data_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '待处理',
+    reporter TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
