@@ -5,6 +5,7 @@ import { apiGet, apiPost, subscribeNetActivity } from './api/client';
 import { BRAND } from './brand';
 import AiSidebar from './components/AiSidebar';
 import { CommandPalette } from './components/common/CommandPalette';
+import { QuickStartRail, ShortcutHelpModal } from './components/common/QuickStartAndShortcuts';
 import { hasActiveOverlay } from './utils/overlayStack';
 import ErrorBoundary from './components/ErrorBoundary';
 import GlobalSimBar from './components/GlobalSimBar';
@@ -680,6 +681,7 @@ function ShellLayout() {
         )}
 
         {(sandbox.active || Boolean(sandbox.lastCommitReceipt)) && <GlobalSimBar />}
+        {isAuthenticated && <QuickStartRail />}
 
         <div className="shell-body">
           <div className="main-col">
@@ -943,6 +945,7 @@ function ShellLayout() {
 
       <WeatherCenterDrawer open={weatherOpen} onClose={() => setWeatherOpen(false)} />
       <TraceDrawer />
+      <ShortcutHelpModal />
       <IntelRadarDrawer
         open={intelOpen}
         onClose={() => setIntelOpen(false)}

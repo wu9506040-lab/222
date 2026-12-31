@@ -12,7 +12,7 @@ export interface CommandPaletteEntity {
 
 interface CommandItem {
   id: string;
-  category: 'AI 助手' | '页面导航' | '工单 (MO)' | '商品 (SKU)' | '产线' | '物料';
+  category: 'AI 助手' | '页面导航' | '配置与建模' | '工单 (MO)' | '商品 (SKU)' | '产线' | '物料';
   title: string;
   subtitle: string;
   keywords: string;
@@ -69,6 +69,39 @@ const STATIC_PAGES: Array<{ path: string; title: string; subtitle: string; keywo
   { path: '/review?tab=executive', title: '老板汇报包与大屏轮播', subtitle: '全屏轮播、打印PDF与限期只读分享链接', keywords: 'executive share 老板 汇报 分享 大屏' },
   { path: '/config', title: '系统配置中心', subtitle: '策略参数、主数据、行业包与连接器', keywords: 'config 配置 设置 主数据' },
   { path: '/onboarding', title: '开账向导', subtitle: '6 步初始化工厂、商品与产线约束', keywords: 'onboarding 开账 初始化' },
+];
+
+
+const CONFIG_AND_MODELING_ITEMS: Array<{ path: string; title: string; subtitle: string; keywords: string }> = [
+  { path: '/config?tab=overview', title: '配置总览与一屏治理', subtitle: '系统配置中心 · 全局参数健康度', keywords: 'config overview 配置 总览' },
+  { path: '/config?tab=lines', title: '产线与主数据配置', subtitle: '工厂、产线产能、商品 SKU 与物料', keywords: 'config lines master 产线 主数据 sku' },
+  { path: '/config?tab=calendar', title: '工厂日历与班次配置', subtitle: '工作日历、法定假日、三班倒与检修', keywords: 'config calendar 日历 班次 检修' },
+  { path: '/config?tab=changeover', title: '换型矩阵与 CIP 清洗规则', subtitle: '切换耗时、过敏原顺序与清洗成本', keywords: 'config changeover cip 换型 清洗' },
+  { path: '/config?tab=rules', title: '排程策略与安全库存规则', subtitle: '冻结期、服务水平、加班与缺料权重', keywords: 'config rules policy 策略 规则 冻结 安全库存' },
+  { path: '/config?tab=features', title: '功能特性与扩展注册表', subtitle: '行业能力开关与模块清单', keywords: 'config features 功能 开关' },
+  { path: '/config?tab=data', title: '连接器与 ERP/MES 数据接入', subtitle: 'Outbox 同步、导入模板与数据源', keywords: 'config data erp mes 连接器 同步' },
+  { path: '/config?tab=modeling&sub=m1', title: 'M1 产品族与同源翻包', subtitle: '建模中心 · 产品族归集与同源半成品转包装', keywords: 'm1 产品族 同源 翻包 modeling' },
+  { path: '/config?tab=modeling&sub=m2', title: 'M2 半成品与前道工序', subtitle: '建模中心 · SFG 库存、前道工单与有效 V 组', keywords: 'm2 半成品 sfg 前道 modeling' },
+  { path: '/config?tab=modeling&sub=m3', title: 'M3 经销商压货预警', subtitle: '建模中心 · 渠道库存、动销率与压货红灯', keywords: 'm3 经销商 渠道 压货 modeling' },
+  { path: '/config?tab=modeling&sub=m4', title: 'M4 促销全生命周期', subtitle: '建模中心 · 促销增量预测与赠品配额', keywords: 'm4 促销 活动 赠品 modeling' },
+  { path: '/config?tab=modeling&sub=m5', title: 'M5 换线 / 过敏原 / CIP', subtitle: '建模中心 · 过敏原排序与强制 CIP 规则', keywords: 'm5 换线 过敏原 cip modeling' },
+  { path: '/config?tab=modeling&sub=m6', title: 'M6 OEE 三率产能', subtitle: '建模中心 · 时间开动率 × 性能开动率 × 良品率', keywords: 'm6 oee 产能 良品率 modeling' },
+  { path: '/config?tab=modeling&sub=m7', title: 'M7 FEFO 与临期处置', subtitle: '建模中心 · KA 允收期拦截与临期处置工单', keywords: 'm7 fefo 临期 效期 处置 modeling' },
+  { path: '/config?tab=modeling&sub=m8', title: 'M8 模具寿命与保养', subtitle: '建模中心 · 模次计数、保养预警与更换周期', keywords: 'm8 模具 寿命 保养 modeling' },
+  { path: '/config?tab=modeling&sub=m9', title: 'M9 人力技能认证', subtitle: '建模中心 · 岗位技能矩阵与缺口预警', keywords: 'm9 人力 技能 认证 班组 modeling' },
+  { path: '/config?tab=modeling&sub=m10', title: 'M10 能源峰谷 / 蒸汽约束', subtitle: '建模中心 · 峰谷电价、蒸汽负荷与节能排产', keywords: 'm10 能源 峰谷 蒸汽 电价 modeling' },
+  { path: '/config?tab=modeling&sub=m11', title: 'M11 供应商阶梯价与交期', subtitle: '建模中心 · MOQ、阶梯报价与准交率', keywords: 'm11 供应商 阶梯价 moq modeling' },
+  { path: '/config?tab=modeling&sub=m13', title: 'M13 客户多行 PO 与锁定', subtitle: '建模中心 · 客户主档、多行采购订单与交付追踪', keywords: 'm13 客户 po 订单 modeling' },
+  { path: '/config?tab=modeling&sub=m14', title: 'M14 BOM 版本与批次谱系', subtitle: '建模中心 · BOM 锁定、正反向追溯与客户批号锁定', keywords: 'm14 bom 版本 谱系 追溯 modeling' },
+  { path: '/config?tab=modeling&sub=m15', title: 'M15 联副产品与返工规则', subtitle: '建模中心 · 联产品产出比与返工折损', keywords: 'm15 联副产品 返工 modeling' },
+  { path: '/config?tab=modeling&sub=m16', title: 'M16 多厂调拨在途', subtitle: '建模中心 · 跨厂调拨单、在途时长与运费', keywords: 'm16 调拨 在途 多厂 modeling' },
+  { path: '/config?tab=modeling&sub=m17', title: 'M17 委外 OEM 代工', subtitle: '建模中心 · 委外产能、加工费与来料核销', keywords: 'm17 委外 oem 代工 modeling' },
+  { path: '/config?tab=modeling&sub=m18', title: 'M18 质量 MRB 与 8D 闭环', subtitle: '建模中心 · 质检隔离、MRB 评审与 8D 整改', keywords: 'm18 质量 mrb 8d 隔离 modeling' },
+  { path: '/config?tab=modeling&sub=m19', title: 'M19 成本差异与毛利分析', subtitle: '建模中心 · 标准成本 vs 实际成本偏差与低毛利预警', keywords: 'm19 成本 差异 毛利 modeling' },
+  { path: '/config?tab=modeling&sub=m22', title: 'M22 NPI 爬坡与 EOL 退市', subtitle: '建模中心 · 新品爬坡良率与退市呆滞风险', keywords: 'm22 npi eol 新品 退市 modeling' },
+  { path: '/config?tab=modeling&sub=m23', title: 'M23 物流配载与温区管理', subtitle: '建模中心 · 冷链温区、满载率与配载优化', keywords: 'm23 物流 配载 温区 冷链 modeling' },
+  { path: '/config?tab=modeling&sub=m24', title: 'M24 设备 PM 与备件库存', subtitle: '建模中心 · 预防性维护计划与关键备件短缺', keywords: 'm24 设备 pm 备件 保养 modeling' },
+  { path: '/config?tab=modeling&sub=m25', title: 'M25 ESG 碳排与合规证照', subtitle: '建模中心 · Scope1/2 碳排、绿电占比与证照效期', keywords: 'm25 esg 碳排 绿电 证照 modeling' },
 ];
 
 export function CommandPalette({ open, onClose, onOpenAi, onSelectEntity }: Props) {
@@ -160,6 +193,23 @@ export function CommandPalette({ open, onClose, onOpenAi, onSelectEntity }: Prop
           onSelect: () => {
             closeSafely();
             navigate(p.path);
+          },
+        });
+      }
+    }
+
+
+    for (const c of CONFIG_AND_MODELING_ITEMS) {
+      if (q && `${c.title} ${c.subtitle} ${c.keywords} ${c.path}`.toLowerCase().includes(q)) {
+        list.push({
+          id: `cfg:${c.path}`,
+          category: '配置与建模',
+          title: c.title,
+          subtitle: c.subtitle,
+          keywords: c.keywords,
+          onSelect: () => {
+            closeSafely();
+            navigate(c.path);
           },
         });
       }

@@ -10,6 +10,8 @@ import { TermTip } from '../components/TermTip';
 import TraceNumber from '../components/TraceNumber';
 import { useAppContext, useAsOfDate, useTerminology, useUnitConfig } from '../store/AppContext';
 import { PageStateBanner } from '../components/common/PageStateBanner';
+import { DecisionTasksTable } from '../components/DecisionTasksTable';
+import { UndoStackBadge, type UndoStackItem } from '../components/common/QuickStartAndShortcuts';
 import { downloadCsv } from '../utils/csv';
 import { buildDecisionRows, countDecisionCategories, type DecisionRow } from '../utils/decisionRows';
 
@@ -72,7 +74,7 @@ export default function DecisionCenterPage() {
   const [catFilter, setCatFilter] = useState<'all' | DecisionRow['category']>('all');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'red' | 'yellow'>('all');
   const [autoResolvedCases, setAutoResolvedCases] = useState<number>(0);
-  const [search, setSearch] = usePersistedFilter<string>('decisions_search', ''); const [autonomyExpanded, setAutonomyExpanded] = useState(false); const [intelExpanded, setIntelExpanded] = useState(false);
+  const [search, setSearch] = usePersistedFilter<string>('decisions_search', '', { urlParam: 'q' }); const [autonomyExpanded, setAutonomyExpanded] = useState(false); const [intelExpanded, setIntelExpanded] = useState(false);
   const [scorecardOpen, setScorecardOpen] = useState(false);
   const [shadowPkOpen, setShadowPkOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<'tasks' | 'orders'>('tasks');
@@ -212,6 +214,27 @@ export default function DecisionCenterPage() {
     });
   }, [rows, catFilter, zoneFilter, search]);
 
+  const undoStackItems = useMemo<UndoStackItem[]>(() => {
+    if (!lastMergedBranch) return [];
+    return [{ id: lastMergedBranch.branch_id, label: `合并分支 ${lastMergedBranch.branch_id}（${lastMergedBranch.title}）`, timestamp: '刚刚' }];
+  }, [lastMergedBranch]);
+
+  const handleUndoTopBranch = async () => {
+    if (!lastMergedBranch) return;
+    setRevertingBranchId(lastMergedBranch.branch_id);
+    try {
+      await apiPost(`/plan-branches/${encodeURIComponent(lastMergedBranch.branch_id)}/revert`, { actor: currentUser?.display_name || '计划主管' });
+      setLastMergedBranch(null);
+      pushToast('ok', `已回滚合并分支 ${lastMergedBranch.branch_id}，异常计数与涉险额已还原`);
+      refreshAll();
+      void loadAll();
+    } catch (e) {
+      pushToast('err', `撤销合并失败：${e instanceof Error ? e.message : '未知错误'}`);
+    } finally {
+      setRevertingBranchId('');
+    }
+  };
+
   const getOwnerSla = (r: DecisionRow): { owner: string; sla: string; cls: string } => {
     if (r.category === 'breakdown') return { owner: '设备/生产主管', sla: 'SLA 2h 响应', cls: 'pill-err' };
     if (r.category === 'shortage' || r.alertId === 'ALT-MAT' || r.title.includes('缺料') || r.title.includes('质检隔离')) {
@@ -342,15 +365,20 @@ export default function DecisionCenterPage() {
           <span className="v136-toolbar-sub">按涉险销售金额与紧急度排序，支持当场生成处置分支或直达排程救火</span>
         </div>
         <div className="v136-toolbar-right">
-          <button type="button" className="btn btn-sm" onClick={() => setShadowPkOpen(true)}>
-            🧪 8周滚动仿真 · 影子PK
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => setScorecardOpen(true)}>
-            跨部门归因记分卡
-          </button>
-          <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
-            导出 CSV
-          </button>
+          <div className="ui-toolbar-group" aria-label="仿真与归因分析">
+            <button type="button" className="btn btn-sm" onClick={() => setShadowPkOpen(true)}>
+              🧪 8周滚动仿真 · 影子PK
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setScorecardOpen(true)}>
+              跨部门归因记分卡
+            </button>
+          </div>
+          <div className="ui-toolbar-group" aria-label="导出与撤销栈">
+            <UndoStackBadge stack={undoStackItems} onUndo={() => void handleUndoTopBranch()} disabled={Boolean(revertingBranchId)} />
+            <button type="button" className="btn btn-sm" onClick={handleExportCsv}>
+              导出 CSV
+            </button>
+          </div>
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -585,90 +613,17 @@ export default function DecisionCenterPage() {
               </table>
             </div>
           ) : (
-          <div className="v136-card-scroll">
-            <table className="v136-table">
-              <thead>
-                <tr>
-                  <th>级别</th>
-                  <th>异常事项与影响说明</th>
-                  <th>责任岗位 / SLA</th>
-                  <th className="num">金额口径 / 数值</th>
-                  <th style={{ textAlign: 'right' }}>处置动作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((r) => {
-                  const os = getOwnerSla(r);
-                  return (
-                  <tr key={r.id}>
-                    <td>
-                      <span className={`v136-status ${r.severity === 'high' ? 'is-risk' : 'is-warn'}`}>
-                        {r.severity === 'high' ? '高优' : '关注'}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: '#0f172a' }}>{r.title}</div>
-                      <div style={{ fontSize: 11.5, color: '#64748b' }}>{r.detail}</div>
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <div style={{ fontSize: 11.5, fontWeight: 600, color: '#334155' }}>{os.owner}</div>
-                      <span className={`pill ${os.cls}`} style={{ fontSize: 11, padding: '1px 5px', marginTop: 2 }}>{os.sla}</span>
-                    </td>
-                    <td
-                      className="num tnum"
-                      style={{ fontWeight: 600, whiteSpace: 'nowrap', color: r.amountKind === '资金占用' ? '#b45309' : '#0f172a' }}
-                      title={r.salesImpactYuan > 0 ? `精确金额：¥${fmtNum(r.salesImpactYuan)}` : undefined}
-                    >
-                      {r.salesImpactYuan > 0 ? (
-                        <span>
-                          <small style={{ fontSize: 11, fontWeight: 500, color: '#64748b', marginRight: 4 }}>{r.amountKind}</small>
-                          {r.salesImpactYuan >= 10000
-                            ? `¥${(r.salesImpactYuan / 10000).toFixed(1)}万`
-                            : `¥${fmtNum(r.salesImpactYuan)}`}
-                        </span>
-                      ) : '—'}
-                    </td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-soft"
-                          disabled={branchBusyId === r.id}
-                          onClick={() => void handleOpenDecisionBranch(r)}
-                        >
-                          {branchBusyId === r.id ? '算中…' : '生成分支'}
-                        </button>
-                        <button type="button" className="btn btn-xs btn-ghost" onClick={() => navigate(r.targetPath)}>
-                          {r.actionLabel}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-                {filtered.length === 0 && (
-                  <tr>
-                    <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: 22 }}>
-                      {rows.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
-                          <span>当前筛选或搜索条件下无匹配异常（全厂共 {rows.length} 条）</span>
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-soft"
-                            onClick={() => { setCatFilter('all'); setZoneFilter('all'); setSearch(''); }}
-                          >
-                            清空全部筛选条件
-                          </button>
-                        </div>
-                      ) : (
-                        <span style={{ color: '#059669', fontWeight: 600 }}>当前全厂无待处置异常</span>
-                      )}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          <DecisionTasksTable
+            rows={filtered}
+            totalRowCount={rows.length}
+            asOfDate={asOfDate}
+            branchBusyId={branchBusyId}
+            getOwnerSla={getOwnerSla}
+            onOpenBranch={(r) => void handleOpenDecisionBranch(r)}
+            onNavigate={(path) => navigate(path)}
+            onClearFilters={() => { setCatFilter('all'); setZoneFilter('all'); setSearch(''); }}
+            onToast={(kind, msg) => pushToast(kind, msg)}
+          />
           )}
         </div>
 

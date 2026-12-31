@@ -9,6 +9,7 @@ import './styles/aps-gantt.css';
 import './styles/modals.css';
 import './styles/termtip.css';
 import './styles/ui-baseline-v5a.css';
+import './styles/ui-interaction-v5b.css';
 
 document.title = `${BRAND.name} · ${BRAND.tagline}`;
 

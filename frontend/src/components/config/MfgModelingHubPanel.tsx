@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { apiGet } from '../../api/client';
 import {
   M1FamiliesTab,
@@ -103,9 +104,44 @@ const WAVE4C_TABS: Array<{ key: SubTab; label: string }> = [
   { key: 'm25', label: 'M25 ESG碳排证照' },
 ];
 
+const ALL_HUB_TABS: Array<{ key: SubTab; label: string; group: HubGroup }> = [
+  ...WAVE4A_TABS.map((t) => ({ ...t, group: 'wave4a' as HubGroup })),
+  ...WAVE4B_TABS.map((t) => ({ ...t, group: 'wave4b' as HubGroup })),
+  ...WAVE4C_TABS.map((t) => ({ ...t, group: 'wave4c' as HubGroup })),
+];
+
 export const MfgModelingHubPanel: React.FC = () => {
-  const [group, setGroup] = useState<HubGroup>('wave4a');
-  const [sub, setSub] = useState<SubTab>('m1');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSub = (searchParams.get('sub') || '').toLowerCase() as SubTab;
+  const initialMatch = ALL_HUB_TABS.find((t) => t.key === initialSub);
+  const [group, setGroup] = useState<HubGroup>(initialMatch ? initialMatch.group : 'wave4a');
+  const [sub, setSub] = useState<SubTab>(initialMatch ? initialMatch.key : 'm1');
+  const [hubQuery, setHubQuery] = useState('');
+
+  useEffect(() => {
+    const paramSub = (searchParams.get('sub') || '').toLowerCase() as SubTab;
+    const hit = ALL_HUB_TABS.find((t) => t.key === paramSub);
+    if (hit && hit.key !== sub) {
+      setGroup(hit.group);
+      setSub(hit.key);
+    }
+  }, [searchParams, sub]);
+
+  const selectSubTab = useCallback((nextSub: SubTab, nextGroup?: HubGroup) => {
+    const hit = ALL_HUB_TABS.find((t) => t.key === nextSub);
+    setGroup(nextGroup || (hit ? hit.group : 'wave4a'));
+    setSub(nextSub);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', 'modeling');
+    nextParams.set('sub', nextSub);
+    setSearchParams(nextParams, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const quickMatches = useMemo(() => {
+    const kw = hubQuery.trim().toLowerCase();
+    if (!kw) return [];
+    return ALL_HUB_TABS.filter((t) => `${t.key} ${t.label}`.toLowerCase().includes(kw));
+  }, [hubQuery]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -190,10 +226,9 @@ export const MfgModelingHubPanel: React.FC = () => {
   }, [loadTab, sub]);
 
   const switchGroup = (next: HubGroup) => {
-    setGroup(next);
-    if (next === 'wave4a') setSub('m1');
-    else if (next === 'wave4b') setSub('m3');
-    else setSub('m18');
+    if (next === 'wave4a') selectSubTab('m1', 'wave4a');
+    else if (next === 'wave4b') selectSubTab('m3', 'wave4b');
+    else selectSubTab('m18', 'wave4c');
   };
 
   const activeTabs = group === 'wave4a' ? WAVE4A_TABS : group === 'wave4b' ? WAVE4B_TABS : WAVE4C_TABS;
@@ -229,16 +264,44 @@ export const MfgModelingHubPanel: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
-        {activeTabs.map((t) => (
-          <button
-            key={t.key}
-            className={sub === t.key ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
-            onClick={() => setSub(t.key)}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {activeTabs.map((t) => (
+            <button
+              key={t.key}
+              className={sub === t.key ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
+              onClick={() => selectSubTab(t.key, group)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <input
+            type="search"
+            data-testid="mfg-hub-search"
+            value={hubQuery}
+            onChange={(e) => setHubQuery(e.target.value)}
+            placeholder="快速直达 M1–M25（如 M18 / 模具 / 碳排）…"
+            aria-label="搜索 M1 到 M25 建模模块"
+            style={{ width: 220, height: 28, padding: '0 10px', fontSize: 12, borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff' }}
+          />
+          {quickMatches.length > 0 && (
+            <div style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 40, minWidth: 240, maxHeight: 240, overflowY: 'auto', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 10px 24px rgba(15,23,42,0.14)', padding: 4 }}>
+              {quickMatches.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => { selectSubTab(m.key, m.group); setHubQuery(''); }}
+                  style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', border: 'none', background: m.key === sub ? '#eff6ff' : 'transparent', borderRadius: 6, cursor: 'pointer', fontSize: 12, textAlign: 'left', color: '#0f172a' }}
+                >
+                  <span>{m.label}</span>
+                  <span style={{ fontSize: 10.5, color: '#64748b' }}>{m.key.toUpperCase()}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {msg && (
