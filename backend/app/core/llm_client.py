@@ -134,6 +134,7 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "DeepSeek",
         "base_url": "https://api.deepseek.com/v1",
         "default_model": "deepseek-chat",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
         "requires_key": True,
     },
     {
@@ -141,6 +142,7 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "通义千问 (DashScope)",
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen-plus",
+        "models": ["qwen-plus", "qwen-max", "qwen-turbo"],
         "requires_key": True,
     },
     {
@@ -148,6 +150,7 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "OpenAI",
         "base_url": "https://api.openai.com/v1",
         "default_model": "gpt-4o-mini",
+        "models": ["gpt-4o-mini", "gpt-4o"],
         "requires_key": True,
     },
     {
@@ -155,6 +158,7 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "火山方舟 / 豆包",
         "base_url": "https://ark.cn-beijing.volces.com/api/v3",
         "default_model": "doubao-1-5-pro-32k-250115",
+        "models": ["doubao-1-5-pro-32k-250115"],
         "requires_key": True,
     },
     {
@@ -162,6 +166,7 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "本地 Ollama（私有化部署）",
         "base_url": "http://127.0.0.1:11434/v1",
         "default_model": "qwen2.5:14b",
+        "models": ["qwen2.5:14b", "deepseek-r1:14b"],
         "requires_key": False,
     },
     {
@@ -169,9 +174,31 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "name": "自定义 OpenAI 兼容接口",
         "base_url": "",
         "default_model": "",
+        "models": [],
         "requires_key": True,
     },
 ]
+
+
+def _is_reasoning_model(model: str) -> bool:
+    ml = (model or "").strip().lower()
+    return ("reasoner" in ml) or ("deepseek-r1" in ml) or ml.startswith(("o1", "o3"))
+
+
+def _infer_preset_from_env(base_url: str, model: str) -> str:
+    u = (base_url or "").lower()
+    m = (model or "").lower()
+    if "deepseek" in u or m.startswith("deepseek"):
+        return "deepseek"
+    if "dashscope" in u or m.startswith("qwen"):
+        return "qwen"
+    if "openai.com" in u or m.startswith(("gpt-", "o1", "o3")):
+        return "openai"
+    if "volces.com" in u or "doubao" in m:
+        return "doubao"
+    if "11434" in u or "ollama" in u:
+        return "ollama"
+    return "custom"
 
 
 @dataclass(frozen=True)
@@ -230,10 +257,22 @@ def get_effective_llm_config(conn: sqlite3.Connection | None = None) -> RuntimeL
     env_llm = get_settings().llm
     if env_llm.configured:
         return RuntimeLLMConfig(
-            provider_preset="env",
+            provider_preset=_infer_preset_from_env(env_llm.base_url, env_llm.model),
             base_url=env_llm.base_url,
             api_key=env_llm.api_key,
             model=env_llm.model,
+            temperature=0.1,
+            enabled=True,
+            source="env",
+        )
+
+    deepseek_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if deepseek_key:
+        return RuntimeLLMConfig(
+            provider_preset="deepseek",
+            base_url=os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").strip() or "https://api.deepseek.com/v1",
+            api_key=deepseek_key,
+            model=os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat",
             temperature=0.1,
             enabled=True,
             source="env",
@@ -415,29 +454,44 @@ def test_llm_connection(
     elif is_local:
         headers["Authorization"] = "Bearer ollama"
 
+    is_reasoning = _is_reasoning_model(target_model)
+    test_payload: dict[str, Any] = {
+        "model": target_model,
+        "messages": [{"role": "user", "content": "请回复 OK"}],
+        "max_tokens": 64 if is_reasoning else 16,
+    }
+    if not is_reasoning:
+        test_payload["temperature"] = 0
+
     t0 = time.perf_counter()
     try:
-        with httpx.Client(timeout=httpx.Timeout(12.0, connect=4.0), follow_redirects=False) as client:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=5.0), follow_redirects=False) as client:
             resp = client.post(
                 endpoint,
                 headers=headers,
-                json={
-                    "model": target_model,
-                    "messages": [{"role": "user", "content": "请回复 OK"}],
-                    "max_tokens": 16,
-                    "temperature": 0,
-                },
+                json=test_payload,
             )
         ms = int((time.perf_counter() - t0) * 1000)
         if resp.status_code >= 400:
             err_cat = "auth_failed" if resp.status_code in (401, 403) else ("rate_limited" if resp.status_code == 429 else f"http_{resp.status_code}")
-            err_msg = f"上游模型返回错误（{err_cat}）"
+            detail = ""
+            try:
+                err_obj = (resp.json() or {}).get("error")
+                raw_detail = str(err_obj.get("message") if isinstance(err_obj, dict) else err_obj or "").strip()
+                if target_key and target_key in raw_detail:
+                    raw_detail = raw_detail.replace(target_key, "***")
+                if raw_detail:
+                    detail = f"：{raw_detail[:100]}"
+            except Exception:
+                detail = ""
+            err_msg = f"上游模型返回错误（{err_cat}）{detail}"
             status_str = f"失败 ({resp.status_code})"
             ok_flag = False
             reply = ""
         else:
             data = resp.json()
-            reply = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            msg = ((data.get("choices") or [{}])[0].get("message") or {})
+            reply = str(msg.get("content") or msg.get("reasoning_content") or "").strip()
             ok_flag = True
             err_msg = ""
             status_str = f"连通正常 ({ms}ms)"
@@ -510,8 +564,9 @@ def chat_json(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": cfg.temperature if temperature is None else temperature,
     }
+    if not _is_reasoning_model(cfg.model):
+        payload["temperature"] = cfg.temperature if temperature is None else temperature
     data, _err = _post_with_retry(endpoint, headers=headers, payload=payload, timeout=timeout, max_retries=1)
     if data is None:
         return None, "local_fallback"
@@ -543,12 +598,14 @@ def chat_with_tools_ex(
     else:
         headers["Authorization"] = "Bearer ollama"
 
+    is_reasoning = _is_reasoning_model(cfg.model)
     body: dict[str, Any] = {
         "model": cfg.model,
         "messages": messages,
-        "temperature": cfg.temperature if temperature is None else temperature,
-        "max_tokens": 850,
+        "max_tokens": 2048 if is_reasoning else 850,
     }
+    if not is_reasoning:
+        body["temperature"] = cfg.temperature if temperature is None else temperature
     if tools_schema and tool_choice != "none":
         body["tools"] = tools_schema
         body["tool_choice"] = tool_choice
@@ -581,14 +638,17 @@ def build_agno_model(cfg: RuntimeLLMConfig) -> Any:
     from agno.models.openai.like import OpenAILike
 
     api_key = cfg.api_key or "ollama-local"
-    return OpenAILike(
-        id=cfg.model,
-        name=f"{cfg.provider_preset}:{cfg.model}",
-        provider=cfg.provider_preset or "openai-compatible",
-        api_key=api_key,
-        base_url=cfg.base_url,
-        temperature=cfg.temperature,
-        max_tokens=900,
-        timeout=12.0,
-        max_retries=0,
-    )
+    is_r = _is_reasoning_model(cfg.model)
+    model_kwargs: dict[str, Any] = {
+        "id": cfg.model,
+        "name": f"{cfg.provider_preset}:{cfg.model}",
+        "provider": cfg.provider_preset or "openai-compatible",
+        "api_key": api_key,
+        "base_url": cfg.base_url,
+        "max_tokens": 2048 if is_r else 900,
+        "timeout": 45.0 if is_r else 30.0,
+        "max_retries": 0,
+    }
+    if not is_r:
+        model_kwargs["temperature"] = cfg.temperature
+    return OpenAILike(**model_kwargs)

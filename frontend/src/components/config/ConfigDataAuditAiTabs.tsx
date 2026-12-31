@@ -367,65 +367,106 @@ export function ConfigDataAuditAiTabs({
       )}
 
       {/* 8. AI 与排障 */}
-      {tab === 'ai' && subTab === 'llm' && (
-        <div className="cc-grid-2">
-          <section className="card cc-card">
-            <div className="cc-card-head">
-              <div><h3>大模型服务接入</h3><p>支持 OpenAI 兼容协议，密钥脱敏存储。</p></div>
-              <span className={`pill ${llm?.has_api_key ? 'pill-ok' : 'pill-warn'}`}>{llm?.has_api_key ? '已配置' : '待配置'}</span>
-            </div>
-            <div className="cc-form-grid">
-              <label>服务预设
-                <select className="text-input" value={llmDraft.provider_preset} onChange={(e) => setLlmDraft((d) => ({ ...d, provider_preset: e.target.value }))}>
-                  {(llm?.presets || []).map((p, i) => {
-                    const code = txt(p.code || p.preset, `preset${i}`);
-                    return <option key={code} value={code}>{txt(p.name, code)}</option>;
-                  })}
-                  {(!llm?.presets || llm.presets.length === 0) && <option value="qwen">通义千问（兼容模式）</option>}
-                </select>
-              </label>
-              <label>Base URL<input className="text-input" value={llmDraft.base_url} onChange={(e) => setLlmDraft((d) => ({ ...d, base_url: e.target.value }))} /></label>
-              <label>模型名称<input className="text-input" value={llmDraft.model} onChange={(e) => setLlmDraft((d) => ({ ...d, model: e.target.value }))} /></label>
-              <label>API Key（{llm?.api_key_masked || '未配置'}）<input className="text-input" type="password" placeholder="留空保留现有密钥" value={llmDraft.api_key} onChange={(e) => setLlmDraft((d) => ({ ...d, api_key: e.target.value }))} /></label>
-              <label>温度<input className="text-input tnum" type="number" step="0.05" value={llmDraft.temperature} onChange={(e) => setLlmDraft((d) => ({ ...d, temperature: e.target.value }))} /></label>
-              <label className="cc-check-label"><input type="checkbox" checked={llmDraft.enabled} onChange={(e) => setLlmDraft((d) => ({ ...d, enabled: e.target.checked }))} /> 启用模型服务</label>
-            </div>
-            <div className="cc-actions">
-              <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'llm'} onClick={onSaveLlm}>{busy === 'llm' ? '保存中…' : '保存配置'}</button>
-              <button type="button" className="btn btn-sm btn-soft" disabled={busy === 'llm-test'} onClick={onTestLlm}>{busy === 'llm-test' ? '测试中…' : '测试连通性'}</button>
-            </div>
-          </section>
+      {tab === 'ai' && subTab === 'llm' && (() => {
+        const presets = llm?.presets || [];
+        const activePreset = presets.find((p) => txt(p.id || p.code || p.preset) === llmDraft.provider_preset);
+        const quickModels = Array.isArray(activePreset?.models) ? activePreset.models : [];
+        const sourceLabel = llm?.source === 'db' ? '数据库配置' : llm?.source === 'env' ? '环境变量 (.env)' : '未配置';
+        return (
+          <div className="cc-grid-2">
+            <section className="card cc-card">
+              <div className="cc-card-head">
+                <div><h3>大模型服务接入</h3><p>支持 OpenAI 兼容协议（推荐 DeepSeek），密钥脱敏加密存储。</p></div>
+                <span className={`pill ${llm?.has_api_key ? 'pill-ok' : 'pill-warn'}`}>{llm?.has_api_key ? '已配置' : '待配置'}</span>
+              </div>
+              <div className="cc-form-grid">
+                <label>服务预设
+                  <select
+                    className="text-input"
+                    data-cc-llm-preset="1"
+                    value={llmDraft.provider_preset}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const matched = presets.find((p) => txt(p.id || p.code || p.preset) === nextId);
+                      setLlmDraft((d) => ({
+                        ...d,
+                        provider_preset: nextId,
+                        base_url: matched?.base_url ? txt(matched.base_url) : d.base_url,
+                        model: matched?.default_model ? txt(matched.default_model) : d.model,
+                      }));
+                    }}
+                  >
+                    {presets.map((p, i) => {
+                      const code = txt(p.id || p.code || p.preset, `preset${i}`);
+                      return <option key={code} value={code}>{txt(p.name, code)}</option>;
+                    })}
+                    {presets.length === 0 && <option value="deepseek">DeepSeek</option>}
+                  </select>
+                </label>
+                <label>Base URL<input className="text-input" placeholder="https://api.deepseek.com/v1" value={llmDraft.base_url} onChange={(e) => setLlmDraft((d) => ({ ...d, base_url: e.target.value }))} /></label>
+                <label>模型名称
+                  <input className="text-input" placeholder="deepseek-chat" value={llmDraft.model} onChange={(e) => setLlmDraft((d) => ({ ...d, model: e.target.value }))} />
+                  {quickModels.length > 0 && (
+                    <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                      {quickModels.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`btn btn-xs ${llmDraft.model === m ? 'btn-primary' : 'btn-soft'}`}
+                          data-cc-llm-model-pill={m}
+                          onClick={() => setLlmDraft((d) => ({ ...d, model: m }))}
+                        >
+                          {m === 'deepseek-chat' ? 'deepseek-chat（推荐·工具调用）' : m === 'deepseek-reasoner' ? 'deepseek-reasoner（R1 深度推理）' : m}
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                </label>
+                <label>API Key（{llm?.api_key_masked || '未配置'}）<input className="text-input" type="password" placeholder="sk-...（留空保留现有密钥）" value={llmDraft.api_key} onChange={(e) => setLlmDraft((d) => ({ ...d, api_key: e.target.value }))} /></label>
+                <label>温度<input className="text-input tnum" type="number" step="0.05" value={llmDraft.temperature} onChange={(e) => setLlmDraft((d) => ({ ...d, temperature: e.target.value }))} /></label>
+                <label className="cc-check-label"><input type="checkbox" checked={llmDraft.enabled} onChange={(e) => setLlmDraft((d) => ({ ...d, enabled: e.target.checked }))} /> 启用模型服务</label>
+              </div>
+              <div className="cc-actions">
+                <button type="button" className="btn btn-sm btn-primary" disabled={busy === 'llm'} onClick={onSaveLlm}>{busy === 'llm' ? '保存中…' : '保存配置'}</button>
+                <button type="button" className="btn btn-sm btn-soft" disabled={busy === 'llm-test'} onClick={onTestLlm}>{busy === 'llm-test' ? '测试中…' : '测试连通性'}</button>
+              </div>
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--text-muted, #64748b)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <span>生效来源：{sourceLabel}</span>
+                {llm?.last_test_status ? <span>最近测试：{llm.last_test_status}</span> : null}
+              </div>
+            </section>
 
-          <section className="card cc-card">
-            <div className="cc-card-head"><div><h3>外部系统连接器</h3><p>ERP / WMS / MES 接口运行状态。</p></div></div>
-            <div className="tbl-wrap">
-              <table className="tbl cc-table">
-                <thead><tr><th>名称</th><th>系统</th><th>方向</th><th>状态</th><th>上次同步</th></tr></thead>
-                <tbody>
-                  {connectors.length === 0 && <tr><td colSpan={5} className="cc-empty">暂无外部连接器</td></tr>}
-                  {connectors.map((c) => (
-                    <tr key={c.connector_id}>
-                      <td><strong>{c.name}</strong></td>
-                      <td>{c.system_type}</td>
-                      <td>{c.direction}</td>
-                      <td>
-                        {!c.is_enabled ? (
-                          <span className="pill pill-neutral">已停用</span>
-                        ) : !c.last_sync_at ? (
-                          <span className="pill pill-neutral">未接入（待首次同步）</span>
-                        ) : (
-                          <span className={`pill ${c.last_status.includes('失败') ? 'pill-risk' : 'pill-ok'}`}>{c.last_status}</span>
-                        )}
-                      </td>
-                      <td className="tnum">{c.last_sync_at || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      )}
+            <section className="card cc-card">
+              <div className="cc-card-head"><div><h3>外部系统连接器</h3><p>ERP / WMS / MES 接口运行状态。</p></div></div>
+              <div className="tbl-wrap">
+                <table className="tbl cc-table">
+                  <thead><tr><th>名称</th><th>系统</th><th>方向</th><th>状态</th><th>上次同步</th></tr></thead>
+                  <tbody>
+                    {connectors.length === 0 && <tr><td colSpan={5} className="cc-empty">暂无外部连接器</td></tr>}
+                    {connectors.map((c) => (
+                      <tr key={c.connector_id}>
+                        <td><strong>{c.name}</strong></td>
+                        <td>{c.system_type}</td>
+                        <td>{c.direction}</td>
+                        <td>
+                          {!c.is_enabled ? (
+                            <span className="pill pill-neutral">已停用</span>
+                          ) : !c.last_sync_at ? (
+                            <span className="pill pill-neutral">未接入（待首次同步）</span>
+                          ) : (
+                            <span className={`pill ${c.last_status.includes('失败') ? 'pill-risk' : 'pill-ok'}`}>{c.last_status}</span>
+                          )}
+                        </td>
+                        <td className="tnum">{c.last_sync_at || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
 
       {tab === 'ai' && subTab === 'trace' && (
         <section className="card cc-card">

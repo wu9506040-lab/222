@@ -134,11 +134,13 @@ export interface LlmConfig {
   model: string;
   temperature: number;
   enabled: boolean;
+  configured?: boolean;
+  source?: string;
   has_api_key: boolean;
   api_key_masked: string;
   last_test_status: string;
   last_test_at: string;
-  presets?: { preset?: string; code?: string; name?: string; base_url?: string; default_model?: string; models?: string[] }[];
+  presets?: { id?: string; preset?: string; code?: string; name?: string; base_url?: string; default_model?: string; models?: string[] }[];
 }
 
 export interface ConnectorRow extends Dict {

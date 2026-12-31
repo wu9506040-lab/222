@@ -165,20 +165,23 @@ def config_llm_get() -> dict[str, Any]:
 def config_llm_save(
     body: LlmConfigSaveReq,
     _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
-) -> dict[str, Any]:
-    with db_session() as conn:
-        return ok(
-            llm_client.save_llm_config(
-                conn,
-                provider_preset=body.provider_preset,
-                base_url=body.base_url,
-                api_key=body.api_key,
-                model=body.model,
-                temperature=body.temperature,
-                enabled=body.enabled,
-                actor=trusted_actor_name(_user),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                llm_client.save_llm_config(
+                    conn,
+                    provider_preset=body.provider_preset,
+                    base_url=body.base_url,
+                    api_key=body.api_key,
+                    model=body.model,
+                    temperature=body.temperature,
+                    enabled=body.enabled,
+                    actor=trusted_actor_name(_user),
+                )
             )
-        )
+    except ValueError as exc:
+        return err("LLM_CONFIG_ERROR", str(exc), 422)
 
 
 @router.post("/config/llm/test")
