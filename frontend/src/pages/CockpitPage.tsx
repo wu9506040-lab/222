@@ -1372,7 +1372,7 @@ export default function CockpitPage() {
                   axisLine={{ stroke: '#e2e8f0' }}
                   width={54}
                 />
-                <Tooltip position={{ y: 2 }} wrapperStyle={{ zIndex: 60, pointerEvents: 'none' }} allowEscapeViewBox={{ x: false, y: true }} cursor={{ stroke: '#4f46e5', strokeWidth: 1, strokeDasharray: '3 3' }} content={chartTooltip} />
+                <Tooltip position={{ y: 2 }} wrapperStyle={{ zIndex: 1200, pointerEvents: 'none' }} allowEscapeViewBox={{ x: true, y: true }} cursor={{ stroke: '#4f46e5', strokeWidth: 1, strokeDasharray: '3 3' }} content={chartTooltip} />
                 {!hiddenSeries.has('band') && (
                   <Area yAxisId="left" isAnimationActive={false} type="linear" dataKey="band" name="P10–P90" fill="url(#cockpitCiGrad)" stroke="none" activeDot={false} />
                 )}
@@ -1409,7 +1409,7 @@ export default function CockpitPage() {
                       futureCount: forecastPoints.length,
                       hasBars: hasBarsRendered,
                       anchorAtStart: useStartAnchor,
-                      badgeText: '今日',
+                      badgeText: `基准日 ${asOfDate.slice(5)}`,
                       badgeOffsetY: -22,
                     })}
                   />
@@ -1581,6 +1581,9 @@ export default function CockpitPage() {
                   width={44}
                 />
                 <Tooltip
+                  wrapperStyle={{ zIndex: 1200, pointerEvents: 'none' }}
+                  allowEscapeViewBox={{ x: true, y: true }}
+                  position={{ y: 4 }}
                   content={({ active, payload }) => {
                     if (!active || !payload?.length) return null;
                     const row = payload[0]?.payload as {
@@ -1601,39 +1604,33 @@ export default function CockpitPage() {
                       prebuild_use_qty?: number | null;
                     } | undefined;
                     if (!row) return null;
+                    const bandTxt = row.ss_red_min != null && row.ss_green_max != null
+                      ? `红 ${fmtNum(row.ss_red_min, tooltipDecimals)} / 黄 ${fmtNum(row.ss_yellow_trigger ?? row.safety_stock, tooltipDecimals)} / 绿 ${fmtNum(row.ss_green_max, tooltipDecimals)} ${chartUnit}`
+                      : `${fmtNum(row.ss_yellow_trigger ?? row.safety_stock, tooltipDecimals)} ${chartUnit}`;
                     return (
                       <ChartTooltipCard
                         theme="light"
-                        minWidth={240}
+                        minWidth={248}
                         title={row.week ? (granularity === 'quarter' ? `${row.axis || '—'} · 全网库存与可售天数` : formatWeekTooltipTitle(row.week, row.phase === 'history' ? 'history' : 'forecast', anchorWeek, granularity, '未来预测')) : `${row.axis || '—'} · 全网库存与可售天数`}
                         rows={[
-                          { label: row.week === anchorWeek ? '当前起点在库' : '预计在库库存', value: `${fmtNum(row.inventory, tooltipDecimals)} ${chartUnit}`, color: '#2563eb', bold: true },
+                          { label: row.week === anchorWeek ? '当前起点在库' : (row.phase === 'history' ? '历史估算在库' : '预计在库库存'), value: `${fmtNum(row.inventory, tooltipDecimals)} ${chartUnit}`, color: '#2563eb', bold: true },
                           ...(row.week === anchorWeek
                             ? [{ label: '当前在途库存', value: `${fmtNum(kpis.inventory_transit_qty * chartFactor, tooltipDecimals)} ${chartUnit}`, color: '#0ea5e9' }]
                             : []),
-                          { label: '安全库存线（黄区触发）', value: `${fmtNum(row.ss_yellow_trigger ?? row.safety_stock, tooltipDecimals)} ${chartUnit}`, color: '#f59e0b' },
-                          ...(row.ss_green_max != null
-                            ? [{ label: '绿区缓冲上限', value: `${fmtNum(row.ss_green_max, tooltipDecimals)} ${chartUnit}`, color: '#10b981' }]
-                            : []),
-                          ...(row.ss_red_min != null
-                            ? [{ label: '红区预警底线', value: `${fmtNum(row.ss_red_min, tooltipDecimals)} ${chartUnit}`, color: '#ef4444' }]
-                            : []),
+                          { label: '红/黄/绿安全带', value: bandTxt, color: '#f59e0b' },
                           ...(row.ddmrp_zone
                             ? [{
-                                label: '当前 DDMRP 区间',
-                                value: row.ddmrp_zone === 'red' ? '🔴 红区告急' : row.ddmrp_zone === 'yellow' ? '🟡 黄区触发' : '🟢 绿区健康（免碎单补货）',
+                                label: 'DDMRP 区间',
+                                value: row.ddmrp_zone === 'red' ? '🔴 红区告急' : row.ddmrp_zone === 'yellow' ? '🟡 黄区触发' : '🟢 绿区健康',
                                 color: row.ddmrp_zone === 'red' ? '#dc2626' : row.ddmrp_zone === 'yellow' ? '#d97706' : '#059669',
                                 bold: true,
                               }]
                             : []),
                           ...(row.network_dos_days != null
-                            ? [{ label: '全网可售天数', value: `${fmtNum(row.network_dos_days, 1)} 天`, color: '#059669', bold: true }]
+                            ? [{ label: `全网可售 / 目标`, value: `${fmtNum(row.network_dos_days, 1)} 天${row.target_dos_days != null ? ` / ${fmtNum(row.target_dos_days, 1)} 天` : ''}`, color: '#059669', bold: true }]
                             : []),
                           ...(row.bottleneck_wh_dos_days != null
-                            ? [{ label: `最紧缺仓可售天数${row.bottleneck_wh_name ? ` (${row.bottleneck_wh_name})` : ''}`, value: `${fmtNum(row.bottleneck_wh_dos_days, 1)} 天`, color: '#e11d48', bold: true }]
-                            : []),
-                          ...(row.target_dos_days != null
-                            ? [{ label: '目标安全覆盖天数', value: `${fmtNum(row.target_dos_days, 1)} 天`, color: '#64748b' }]
+                            ? [{ label: `最紧缺仓${row.bottleneck_wh_name ? ` (${row.bottleneck_wh_name})` : ''}`, value: `${fmtNum(row.bottleneck_wh_dos_days, 1)} 天`, color: '#e11d48', bold: true }]
                             : []),
                           ...((row.prebuild_in_qty ?? 0) > 0
                             ? [{ label: '跨周提前备库入库', value: `+${fmtNum(row.prebuild_in_qty, tooltipDecimals)} ${chartUnit}`, color: '#0d9488', bold: true }]
@@ -1664,7 +1661,7 @@ export default function CockpitPage() {
                       futureCount: invForecastPoints.length,
                       hasBars: false,
                       anchorAtStart: useInvStartAnchor,
-                      badgeText: '今日',
+                      badgeText: `基准日 ${asOfDate.slice(5)}`,
                       badgeOffsetY: -24,
                     })}
                   />

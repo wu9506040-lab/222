@@ -507,6 +507,7 @@ export interface AppContextValue {
   isAuthenticated: boolean;
   sessionChecked: boolean;
   loginUser: (username: string, password: string) => Promise<void>;
+  logout: () => void;
   canAct: (allowedRoles: string[]) => boolean;
   roleDenyReason: (allowedRoles: string[]) => string;
   simState: SimState;

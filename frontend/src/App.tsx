@@ -15,8 +15,9 @@ import TraceDrawer from './components/TraceDrawer';
 import { TraceProvider } from './components/TraceContext';
 import { ModalShell } from './components/Phase9Panels';
 import { SlideDrawer } from './components/SlideDrawer';
+import { LoginGate } from './components/common/PageStateBanner';
 import { SparklesIcon } from './components/Icons';
-import { AppProvider, useAppContext } from './store/AppContext';
+import { AppProvider, useAppContext, useAsOfDate } from './store/AppContext';
 
 const ApsPage = lazy(() => import('./pages/ApsPage'));
 const CockpitPage = lazy(() => import('./pages/CockpitPage'));
@@ -113,6 +114,7 @@ function ShellLayout() {
     isAuthenticated,
     sessionChecked,
     loginUser,
+    logout,
     pushToast,
     sandbox,
     startSandbox,
@@ -122,6 +124,7 @@ function ShellLayout() {
     platformCaps,
   } = useAppContext();
 
+  const asOfDate = useAsOfDate();
   const [loginOpen, setLoginOpen] = useState(false);
   const [freshOpen, setFreshOpen] = useState(false);
   const [freshLines, setFreshLines] = useState<FreshnessLine[]>([]);
@@ -134,9 +137,10 @@ function ShellLayout() {
       .then((res) => setIsBlankTenant(Boolean(res?.is_blank)))
       .catch(() => {});
   }, [meta]);
-  const [loginName, setLoginName] = useState('admin');
+  const [loginName, setLoginName] = useState('');
   const [loginPwd, setLoginPwd] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [pendingBranchCount, setPendingBranchCount] = useState(0);
   const isLocalHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '127.0.0.2', '::1'].includes(window.location.hostname);
   const [isOnline, setIsOnline] = useState(() => (isLocalHost ? true : typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -530,8 +534,22 @@ function ShellLayout() {
                       📺 展厅大屏模式：{showroomMode ? '已开启' : '关闭'}
                     </button>
                     <button type="button" className="btn btn-xs btn-ghost" onClick={() => { setUserMenuOpen(false); setLoginOpen(true); }}>
-                      {isAuthenticated ? '切换账号 / 登出' : '账号登录'}
+                      {isAuthenticated ? '切换账号' : '账号登录'}
                     </button>
+                    {isAuthenticated && (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        data-logout-btn="1"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          logout();
+                          pushToast('ok', '已退出登录');
+                        }}
+                      >
+                        退出登录
+                      </button>
+                    )}
                   </div>,
                   document.body,
                 )}
@@ -628,11 +646,65 @@ function ShellLayout() {
           </div>
         )}
 
+        {!isBlankTenant && isAuthenticated && (
+          <span
+            data-demo-watermark="1"
+            title="当前运行官方演示账套数据，非企业真实生产实绩"
+            style={{
+              position: 'fixed',
+              bottom: 10,
+              left: 12,
+              zIndex: 900,
+              pointerEvents: 'none',
+              padding: '3px 9px',
+              borderRadius: 999,
+              fontSize: 11,
+              fontWeight: 600,
+              color: '#92400e',
+              background: 'rgba(254, 243, 199, 0.92)',
+              border: '1px solid #fcd34d',
+              boxShadow: '0 2px 6px rgba(15, 23, 42, 0.08)',
+            }}
+          >
+            演示账套 · 非生产实绩{asOfDate ? ` · 基准日 ${asOfDate}` : ''}
+          </span>
+        )}
+
         {(sandbox.active || Boolean(sandbox.lastCommitReceipt)) && <GlobalSimBar />}
 
         <div className="shell-body">
           <div className="main-col">
             <main id="main-content" className={`page-scroll v136-viewport-main ${inGovernance || sandbox.active ? 'is-scrollable' : 'is-onepage'}`}>
+              {sessionChecked && !isAuthenticated ? (
+                <LoginGate
+                  loginName={loginName}
+                  setLoginName={setLoginName}
+                  loginPwd={loginPwd}
+                  setLoginPwd={setLoginPwd}
+                  loginBusy={loginBusy}
+                  loginError={loginError}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (loginBusy) return;
+                    const u = loginName.trim();
+                    const p = loginPwd.trim();
+                    if (!u || !p) {
+                      setLoginError('请输入用户名和密码后再登录');
+                      return;
+                    }
+                    setLoginError('');
+                    setLoginBusy(true);
+                    try {
+                      await loginUser(u, loginPwd);
+                      setLoginPwd('');
+                    } catch (err) {
+                      setLoginError(err instanceof Error ? err.message : '登录失败');
+                    } finally {
+                      setLoginBusy(false);
+                    }
+                  }}
+                />
+              ) : (
               <ErrorBoundary key={pathname} scope={pathname}>
                 <Suspense fallback={<div className="empty-state">页面模块加载中…</div>}>
                   <Routes>
@@ -701,6 +773,7 @@ function ShellLayout() {
                   </Routes>
                 </Suspense>
               </ErrorBoundary>
+              )}
             </main>
           </div>
 
@@ -771,25 +844,36 @@ function ShellLayout() {
 
       <ModalShell
         open={loginOpen}
-        onClose={() => { setLoginOpen(false); setLoginPwd(''); setLoginPwd(''); }}
+        onClose={() => { setLoginOpen(false); setLoginPwd(''); setLoginError(''); }}
         width={390}
         title="岗位账号密码登录（RBAC）"
         subtitle="切换真实签名 Token 会话（24小时有效期）"
       >
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-          请使用企业分配的岗位账号与密码登录（<code>admin</code> / <code>planner</code> / <code>scheduler</code> / <code>data_mgr</code>）
+          请使用企业分配的岗位账号与密码登录。
         </div>
         <form
           style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          noValidate
           onSubmit={async (e) => {
             e.preventDefault();
             if (loginBusy) return;
+            const u = loginName.trim();
+            const p = loginPwd.trim();
+            if (!u || !p) {
+              setLoginError('请输入用户名和密码');
+              pushToast('err', '请输入用户名和密码');
+              return;
+            }
+            setLoginError('');
             setLoginBusy(true);
             try {
-              await loginUser(loginName, loginPwd);
+              await loginUser(u, loginPwd);
               setLoginOpen(false); setLoginPwd('');
             } catch (err) {
-              pushToast('err', err instanceof Error ? err.message : '登录失败');
+              const msg = err instanceof Error ? err.message : '登录失败';
+              setLoginError(msg);
+              pushToast('err', msg);
             } finally {
               setLoginBusy(false);
             }

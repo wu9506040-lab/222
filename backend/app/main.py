@@ -283,6 +283,7 @@ def _warmup_hot_caches() -> None:
     jobs: list[tuple[str, Any]] = [
         ("aps", lambda c: aps.get_aps_overview(c, factory="all", horizon_days=14)),
         ("cockpit", lambda c: cockpit.get_cockpit_overview(c, version=active_ver, factory="all", category="all", mode="adj", horizon_weeks=104)),
+        ("cockpit_12w", lambda c: cockpit.get_cockpit_overview(c, version=active_ver, factory="all", category="all", mode="adj", horizon_weeks=12)),
         ("consensus_board", lambda c: consensus.get_consensus_board(c, version=active_ver, factory="all")),
         ("demand_scope", lambda c: consensus.get_scope(c, version=active_ver, factory="all", horizon_weeks=52)),
         ("sop_health", lambda c: sop.get_inventory_health_v3(c, version=active_ver, factory="all", warehouse="all", category="all", horizon_weeks=8)),

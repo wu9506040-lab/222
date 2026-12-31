@@ -13,6 +13,7 @@ import {
 import { apiDelete, apiGet, apiPost, apiPut, fmtNum } from '../api/client';
 import { ChartTooltipCard, TooltipRow, fmtSignedQty as fmtSignedQtyBase, formatQtyAxis } from '../components/ChartUtils';
 import { RichHoverCard } from '../components/RichHoverCard';
+import { PageStateBanner } from '../components/common/PageStateBanner';
 import { renderForecastSeamDivider, renderForecastZoneBg } from '../components/ForecastSeamOverlay';
 import {
   type AggregationMode,
@@ -77,8 +78,8 @@ export default function DemandPage() {
     meta, version, setVersion, factory, selectedSku, setSelectedSku, refreshTick, refreshAll,
     pushToast, currentUser, simState, openGlobalSim, sandbox, runSandboxOp, platformCaps,
   } = useAppContext();
-
   const [overview, setOverview] = useState<DemandOverview | null>(null);
+  const [loadError, setLoadError] = useState<string>('');
   const [scope, setScope] = useState<ScopeData | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
   const [detail, setDetail] = useState<SkuDetail | null>(null);
@@ -157,11 +158,9 @@ export default function DemandPage() {
   const [demandBranch, setDemandBranch] = useState<PlanBranchDiffRecord | null>(null);
   const [branchBusy, setBranchBusy] = useState<boolean>(false);
   const urlIntentHandled = useRef(false);
-
   const activeVersion = meta?.enterprise.active_version || '';
   const effectiveVersion = version || overview?.version || activeVersion;
   const archived = Boolean(activeVersion && effectiveVersion && effectiveVersion !== activeVersion);
-
   useEffect(() => {
     const ctrl = new AbortController();
     apiGet<DemandOverview>('/demand/overview', { version: version || undefined, factory, mode: 'adj' }, { signal: ctrl.signal })
@@ -169,7 +168,6 @@ export default function DemandPage() {
       .catch((e) => { if (!isAbortError(e) && !ctrl.signal.aborted) pushToast('err', `需求总览加载失败：${(e as Error).message}`); });
     return () => { ctrl.abort(); };
   }, [version, factory, refreshTick, pushToast]);
-
   useEffect(() => {
     if (!dateCheck.valid) {
       pushToast('err', dateCheck.error || '起止日期无效');
@@ -183,11 +181,10 @@ export default function DemandPage() {
       start_date: dateStart || undefined,
       end_date: dateEnd || undefined,
     }, { signal: ctrl.signal })
-      .then((res) => { if (!ctrl.signal.aborted) setScope(res); })
-      .catch((e) => { if (!isAbortError(e) && !ctrl.signal.aborted) pushToast('err', `商品层级树加载失败：${(e as Error).message}`); });
+      .then((res) => { if (!ctrl.signal.aborted) { setScope(res); setLoadError(''); } })
+      .catch((e) => { if (!isAbortError(e) && !ctrl.signal.aborted) { const msg = (e as Error).message; setLoadError(msg); pushToast('err', `商品层级树加载失败：${msg}`); } });
     return () => { ctrl.abort(); };
   }, [version, factory, futureN, dateStart, dateEnd, refreshTick, pushToast]);
-
   useEffect(() => {
     if (!dateCheck.valid) return;
     const ctrl = new AbortController();
@@ -203,10 +200,9 @@ export default function DemandPage() {
         setBoard(res);
         setSelectedWeek((prev) => (prev && res.weeks.includes(prev) ? prev : res.weeks[0] || ''));
       })
-      .catch((e) => { if (!isAbortError(e) && !ctrl.signal.aborted) pushToast('err', `S&OP 共识矩阵加载失败：${(e as Error).message}`); });
+      .catch((e) => { if (!isAbortError(e) && !ctrl.signal.aborted) { const msg = (e as Error).message; setLoadError(msg); pushToast('err', `S&OP 共识矩阵加载失败：${msg}`); } });
     return () => { ctrl.abort(); };
   }, [version, factory, futureN, dateStart, dateEnd, refreshTick, pushToast]);
-
   useEffect(() => {
     if (!selectedSku) return;
     let alive = true;
@@ -215,7 +211,6 @@ export default function DemandPage() {
       .catch(() => { if (alive) setDetail(null); });
     return () => { alive = false; };
   }, [selectedSku, version, refreshTick]);
-
   useEffect(() => {
     let alive = true;
     const skuKey = skuOfNode(selectedNodeId);
@@ -232,7 +227,6 @@ export default function DemandPage() {
       .catch(() => { /* ignore */ });
     return () => { alive = false; };
   }, [factory, selectedNodeId, refreshTick]);
-
   async function handleSaveForecastConfig() {
     setFcSaving(true);
     try {
@@ -650,7 +644,11 @@ export default function DemandPage() {
     );
   }, [overview, treeFilter, treeSearch]);
 
-  if (!overview || !scope || !activeBoard) return <div className="empty-state"><div>正在加载销售预测工作台…</div></div>;
+  if (!overview || !scope || !activeBoard) {
+    return loadError
+      ? <PageStateBanner error={loadError} errorTitle="销售预测工作台加载失败" onRetry={() => { setLoadError(''); refreshAll(); }} />
+      : <div className="empty-state"><div>正在加载销售预测工作台…</div></div>;
+  }
   const effectiveBoard = activeBoard;
 
   const summary = scope.summary;
@@ -1782,7 +1780,7 @@ export default function DemandPage() {
                         hasBars: false,
                         anchorAtStart: useAnchorStart,
                         minBadgeX: 78,
-                        badgeText: '今日',
+                        badgeText: `基准日 ${asOfDate.slice(5)}`,
                         badgeOffsetY: -22,
                       })}
                     />
@@ -1811,7 +1809,7 @@ export default function DemandPage() {
           </div>
           <div className="v3-demand-chart-foot">
             <span>当前范围：<strong>{scopedLabel}</strong> · {scopedRow ? `优选模型 ${scopedRow.selected_model || detail?.model_selection?.selected_model || 'LightGBM'}` : '集团组合预测'}</span>
-            <span>未来 {activeFutureN} 周共识 <strong>{fmtNum(ledgerTotal, 0)} {displayUnit}</strong></span>
+            <span>未来 {activeFutureN} 周共识 <strong>{fmtNum(metric === 'amount' ? total8AmountWan : ledgerTotal, metric === 'amount' ? 1 : 0)} {displayUnit}</strong></span>
           </div>
           </section>
           ) : (

@@ -299,6 +299,7 @@ export function ConfigDataAuditAiTabs({
             {boot.change_requests.items.length === 0 && <div className="cc-empty">暂无变更审批单</div>}
             {boot.change_requests.items.map((cr) => {
               const diffs = Array.isArray(cr.diff) ? (cr.diff as Dict[]) : [];
+              const isSelfCr = Boolean(currentUserDisplayName && txt(cr.actor).trim() === currentUserDisplayName.trim());
               return (
                 <div key={txt(cr.cr_no)} className={`cc-cr-item ${txt(cr.status) === '待审批' ? 'pending' : ''}`} data-cc-cr={txt(cr.cr_no)}>
                   <div className="cc-cr-head">
@@ -309,7 +310,16 @@ export function ConfigDataAuditAiTabs({
                     </div>
                     {txt(cr.status) === '待审批' && (
                       <div className="cc-row-actions">
-                        <button type="button" className="btn btn-xs btn-primary" disabled={busy === `cr-${txt(cr.cr_no)}`} data-cc-approve-cr={txt(cr.cr_no)} onClick={() => onDecideCr(txt(cr.cr_no), 'approve')}>批准生效</button>
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-primary"
+                          disabled={busy === `cr-${txt(cr.cr_no)}` || isSelfCr}
+                          title={isSelfCr ? '发起人与审批人不能为同一人（禁止自审自批）' : '批准此变更单生效'}
+                          data-cc-approve-cr={txt(cr.cr_no)}
+                          onClick={() => onDecideCr(txt(cr.cr_no), 'approve')}
+                        >
+                          {isSelfCr ? '不可自批' : '批准生效'}
+                        </button>
                         <button type="button" className="btn btn-xs btn-ghost" disabled={busy === `cr-${txt(cr.cr_no)}`} data-cc-reject-cr={txt(cr.cr_no)} onClick={() => onDecideCr(txt(cr.cr_no), 'reject')}>驳回</button>
                       </div>
                     )}

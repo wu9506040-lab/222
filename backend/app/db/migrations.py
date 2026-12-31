@@ -322,6 +322,27 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
     ensure_v15_2_industrial_schema(conn)
     repair_forecast_truth_tables(conn)
 
+    # Batch 1A (T20): 幂等对齐周历 hours_per_day（以 production_lines 为准）并修正节假日/停机周可用工时
+    try:
+        conn.execute(
+            "UPDATE line_weekly_calendar "
+            "SET hours_per_day = COALESCE((SELECT pl.hours_per_day FROM production_lines pl WHERE pl.line_code = line_weekly_calendar.line_code), hours_per_day) "
+            "WHERE EXISTS (SELECT 1 FROM production_lines pl WHERE pl.line_code = line_weekly_calendar.line_code AND pl.hours_per_day > 0)"
+        )
+        cny_sql = (
+            "UPDATE line_weekly_calendar "
+            "SET available_hours = ROUND(actual_workdays * hours_per_day, 2), "
+            "theoretical_cap = ROUND(actual_workdays * hours_per_day * std_rate, 1), "
+            "effective_cap = ROUND(actual_workdays * hours_per_day * net_rate, 1) "
+            "WHERE base_workdays > 0 AND actual_workdays >= 0 AND actual_workdays < base_workdays "
+            "AND ABS(available_hours - ROUND(actual_workdays * hours_per_day, 2)) > 0.01"
+        )
+        cur_cny = conn.execute(cny_sql)
+        if getattr(cur_cny, "rowcount", 0) and cur_cny.rowcount > 0:
+            applied.append(f"line_weekly_calendar.cny_hours_fixed:{cur_cny.rowcount}")
+    except Exception as exc:
+        _LOG.debug("cny calendar hours migration skipped: %s", exc)
+
     if get_dialect(conn) == "sqlite":
         conn.execute("PRAGMA user_version = 6")
     return applied

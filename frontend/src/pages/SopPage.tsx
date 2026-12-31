@@ -39,7 +39,6 @@ export default function SopPage() {
     simState, openGlobalSim, runGlobalSimEvent, updateSimStrategies, platformCaps,
   } = useAppContext();
   const activePackLabel = platformCaps?.active_pack?.name || '食品饮料快消';
-
   const [view, setView] = useState<ViewTab>('balance');
   const [unit, setUnit] = useState<MetricUnit>('qty');
   const [whFilter, setWhFilter] = useState<string>('all');
@@ -49,7 +48,6 @@ export default function SopPage() {
   const [productSubView, setProductSubView] = useState<'alerts' | 'expiry' | 'ledger' | 'allocation'>('alerts');
   const [balanceData, setBalanceData] = useState<SopBalanceOverview | null>(null);
   const [expiryBoard, setExpiryBoard] = useState<ExpiryBoardData | null>(null);
-
   useEffect(() => {
     let alive = true;
     apiGet<typeof expiryBoard>(`/sop/expiry-clearance?factory=${encodeURIComponent(factory || 'all')}`)
@@ -57,7 +55,6 @@ export default function SopPage() {
       .catch(() => { if (alive) setExpiryBoard(null); });
     return () => { alive = false; };
   }, [factory, refreshTick]);
-
   const handleExportExpiryCsv = () => {
     const items = expiryBoard?.items || [];
     if (!items.length) {
@@ -82,10 +79,10 @@ export default function SopPage() {
   const [horizonWeeks, setHorizonWeeks] = useState<number>(8);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
-
   const [health, setHealth] = useState<InventoryHealthResponse | null>(null);
   const [matData, setMatData] = useState<MaterialsV3Response | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string>('');
   const [selectedAlertId, setSelectedAlertId] = useState<string>('');
   const [editingSsKey, setEditingSsKey] = useState<string>('');
   const [ssBranch, setSsBranch] = useState<PlanBranchDiffRecord | null>(null);
@@ -102,7 +99,6 @@ export default function SopPage() {
   const [autoSchedBusy, setAutoSchedBusy] = useState<boolean>(false);
   const [autoSchedBanner, setAutoSchedBanner] = useState<string | null>(null);
   const [branchBusyKey, setBranchBusyKey] = useState<string>('');
-
   async function handleOpenBalanceBranch(week?: string, bottleneckLine?: string, netGap?: number) {
     const busyKey = week || 'balance-all';
     setBranchBusyKey(busyKey);
@@ -133,7 +129,6 @@ export default function SopPage() {
       setBranchBusyKey('');
     }
   }
-
   async function handleOpenExpiryBranch(alert: InventoryAlert) {
     setBranchBusyKey(`expiry-${alert.alert_id}`);
     try {
@@ -152,7 +147,6 @@ export default function SopPage() {
       setBranchBusyKey('');
     }
   }
-
   async function handleOpenOverstockBranch(alert: InventoryAlert) {
     setBranchBusyKey(`overstock-${alert.alert_id}`);
     try {
@@ -182,7 +176,6 @@ export default function SopPage() {
       setBranchBusyKey('');
     }
   }
-
   async function handleAutoScheduleShortage(targetSkuId?: string, targetWh?: string, topN = 5) {
     setAutoSchedBusy(true);
     setAutoSchedBanner(null);
@@ -211,7 +204,6 @@ export default function SopPage() {
       setAutoSchedBusy(false);
     }
   }
-
   useEffect(() => {
     const tab = searchParams.get('tab');
     const skuParam = searchParams.get('sku');
@@ -255,6 +247,7 @@ export default function SopPage() {
     }
     const ctrl = new AbortController();
     setLoading(true);
+    setLoadError('');
     Promise.all([
       apiGet<InventoryHealthResponse>('/sop/health', {
         version: version || undefined,
@@ -285,7 +278,9 @@ export default function SopPage() {
       })
       .catch((e: unknown) => {
         if (isAbortError(e) || ctrl.signal.aborted) return;
-        pushToast('err', `库存健康数据加载失败：${e instanceof Error ? e.message : '未知错误'}`);
+        const msg = e instanceof Error ? e.message : '未知错误';
+        setLoadError(msg);
+        pushToast('err', `库存健康数据加载失败：${msg}`);
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setLoading(false);
@@ -972,6 +967,9 @@ export default function SopPage() {
       {view === 'balance' ? (
         <SopBalancePanel
           balanceData={balanceData}
+          loading={loading}
+          error={loadError}
+          onRetry={() => refreshAll()}
           uom={_uom}
           branchBusyKey={branchBusyKey}
           onOpenBalanceBranch={(wk, line, gap) => { void handleOpenBalanceBranch(wk, line, gap); }}

@@ -203,6 +203,15 @@ def _thaw_value(kind: str, payload: Any) -> Any:
     return copy.deepcopy(payload)
 
 
+def _should_bypass_cache(conn: Any) -> bool:
+    """写事务或已有未提交变更时旁路读缓存；物理只读连接即使 in_transaction=True 也允许命中缓存。"""
+    if getattr(conn, "total_changes", 0) > 0:
+        return True
+    if getattr(conn, "in_transaction", False):
+        return not is_readonly_conn(conn)
+    return False
+
+
 def cached_fast(
     conn: Any,
     namespace: str,
@@ -212,7 +221,7 @@ def cached_fast(
     ttl_sec: float = 30.0,
 ) -> T:
     """高频轻量只读缓存（#016）：纳入跨进程 db_write_version 校验并对可变容器做冻结拷贝隔离。"""
-    if getattr(conn, "in_transaction", False) or getattr(conn, "total_changes", 0) > 0:
+    if _should_bypass_cache(conn):
         return loader()
     db_key = get_conn_db_key(conn)
     ver = max(_LOCAL_WRITE_VERSION, _read_db_write_version(conn))
@@ -248,7 +257,7 @@ def cached_read(
     ttl_sec: float = 300.0,
 ) -> T:
     """按 (db_key, 跨进程 db_write_version, namespace, key_parts) 缓存只读视图；事务/沙箱内自动旁路。"""
-    if getattr(conn, "in_transaction", False) or getattr(conn, "total_changes", 0) > 0:
+    if _should_bypass_cache(conn):
         with _LOCK:
             _STATS["bypasses"] += 1
         return loader()

@@ -7009,7 +7009,7 @@ body.nonblocking-drawer-open .toast-stack {
 }
 
 /* ===================== V8 核心主闭环：配置中心 / 车间执行 / 可执行生产计划表 / 工时双视角 ===================== */
-.v3-cap-view-strip { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 20px 0 60px; padding: 6px 9px; border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 10.5px; color: #475569; }
+.v3-cap-view-strip { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 16px 4px 16px; padding: 7px 10px; border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 11px; line-height: 1.5; color: #475569; }
 .v3-cap-view-strip strong { color: #1d4ed8; }
 .v3-exec-plan-modal .modal-body { padding-top: 8px; }
 .v3-exec-plan-strip { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 8px 10px; border-radius: 7px; background: #eff6ff; border: 1px solid #bfdbfe; font-size: 11.5px; color: #1e3a8a; margin-bottom: 8px; }
@@ -8426,8 +8426,9 @@ body {
   max-width: 1560px;
   width: 100%;
   margin: 0 auto;
-  padding: 10px 16px 10px;
-  overflow: hidden;
+  padding: 10px 16px 20px;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -8625,18 +8626,18 @@ body {
 
 /* 现有 4 页单屏适配（零外层上下滚动，内容区内部平滑滚动） */
 .v136-viewport-main.is-onepage .v3-cockpit {
-  flex: 1;
+  flex: none;
   min-height: 0;
-  height: 100%;
-  gap: 8px;
-  overflow: hidden;
+  height: auto;
+  gap: 10px;
+  overflow: visible;
 }
 .v136-viewport-main.is-onepage .v3-cockpit .v3-balance-card {
-  flex: 1;
-  min-height: 0;
+  flex: none;
+  min-height: 410px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .v136-viewport-main.is-onepage .v3-demand {

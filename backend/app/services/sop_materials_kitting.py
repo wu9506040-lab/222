@@ -581,9 +581,9 @@ def _get_materials_v3_uncached(
         valid_in_transit = round(float(tm.get("valid_in_transit") or 0.0), 1)
         qms_blocked_mos = sorted(qms_mos_by_mid.get(mid, set()))
 
-        tm_raw_gap = round(max(0.0, demand - usable_onhand), 1)
-        base_true_gap = round(max(0.0, demand - usable_onhand - valid_in_transit), 1)
-        in_transit_covered = bool(tm_raw_gap > 0 and base_true_gap == 0.0 and valid_in_transit > 0)
+        tm_raw_gap, base_true_gap = round(max(0.0, demand - usable_onhand), 1), round(max(0.0, demand - usable_onhand - valid_in_transit), 1)
+        ss_val, projected_ending_stock = float(m.get("safety_stock") or 0.0), round(usable_onhand + valid_in_transit - demand, 1)
+        in_transit_covers_week_demand = bool(tm_raw_gap > 0 and base_true_gap == 0.0 and valid_in_transit > 0)
 
         alt_credit = 0.0
         if alt_obj and alt_obj["is_enabled"]:
@@ -596,16 +596,17 @@ def _get_materials_v3_uncached(
             truth_status = "质检隔离拦截"
         elif true_effective_gap > 0:
             truth_status = "真缺料"
-        elif in_transit_covered and (raw_gap > 0 or float(tm.get("raw_gap") or 0.0) > 0):
-            truth_status = "在途已覆盖"
         elif alt_obj and alt_obj["is_enabled"] and (raw_gap > 0 or blocked_for_mat):
             truth_status = "替代料已齐套"
         elif ov is not None and override_credit > 0 and (raw_gap > 0 or blocked_for_mat):
             truth_status = "物控已处置"
-        elif on_hand < float(m.get("safety_stock") or 0.0):
+        elif projected_ending_stock < ss_val:
             truth_status = "低于安全库存"
+        elif (usable_onhand - demand) < ss_val and projected_ending_stock >= ss_val and valid_in_transit > 0:
+            truth_status = "在途已覆盖"
         else:
             truth_status = "齐套充足"
+        in_transit_covered = truth_status == "在途已覆盖"
 
         enriched.append(
             {
@@ -621,6 +622,8 @@ def _get_materials_v3_uncached(
                 "safety_stock": float(m.get("safety_stock") or 0.0),
                 "in_transit": in_transit,
                 "in_transit_covered": in_transit_covered,
+                "in_transit_covers_week_demand": in_transit_covers_week_demand,
+                "projected_ending_stock": projected_ending_stock,
                 "eta_date": str(m.get("eta_date") or ""),
                 "plan_week_demand": demand,
                 "raw_gap": raw_gap,

@@ -6,6 +6,9 @@ import type { SopBalanceOverview } from './sopTypes';
 
 export interface SopBalancePanelProps {
   balanceData: SopBalanceOverview | null;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
   uom: string;
   branchBusyKey: string;
   onOpenBalanceBranch: (week?: string, bottleneckLine?: string, gapQty?: number) => void;
@@ -16,6 +19,9 @@ export interface SopBalancePanelProps {
 
 export function SopBalancePanel({
   balanceData,
+  loading = false,
+  error = '',
+  onRetry,
   uom,
   branchBusyKey,
   onOpenBalanceBranch,
@@ -24,6 +30,31 @@ export function SopBalancePanel({
   onNavigateAps,
 }: SopBalancePanelProps) {
   const [onlyGapWeeks, setOnlyGapWeeks] = useState(false);
+  if (!balanceData) {
+    return (
+      <div className="v1413-balance-wrap" data-sop-balance-panel="1">
+        <div
+          role={error ? 'alert' : 'status'}
+          data-state-banner={error ? 'error' : 'loading'}
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+            padding: '16px 20px', borderRadius: 10,
+            background: error ? '#fef2f2' : '#f8fafc',
+            border: `1px solid ${error ? '#fecaca' : '#e2e8f0'}`,
+            color: error ? '#991b1b' : '#475569',
+          }}
+        >
+          <div>
+            <strong>{error ? '产销平衡数据加载失败（不展示虚假 0 缺口）' : loading ? '正在计算产销平衡与跨线分流数据…' : '暂无产销平衡数据'}</strong>
+            {error && <div style={{ fontSize: 12, marginTop: 2 }}>{error}</div>}
+          </div>
+          {error && onRetry && (
+            <button type="button" className="btn btn-sm" onClick={onRetry}>重试加载</button>
+          )}
+        </div>
+      </div>
+    );
+  }
   const fcRows = (balanceData?.balance_trend || []).filter((pt) => pt.phase === 'forecast');
   const visibleRows = onlyGapWeeks
     ? fcRows.filter((pt) => Math.round(Number(pt.net_gap_after_balance ?? pt.net_gap_after_prebuild ?? pt.gap ?? 0)) > 0)

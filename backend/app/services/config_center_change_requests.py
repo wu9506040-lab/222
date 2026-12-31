@@ -194,6 +194,10 @@ def approve_change_request(
         raise ValueError(f"未找到变更单 {cr_no}")
     if str(row["status"]) != "待审批":
         raise ValueError(f"变更单 {cr_no} 当前状态为「{row['status']}」，不可重复审批")
+    submitter = str(row["actor"] or "").strip()
+    approver = str(actor or "").strip()
+    if submitter and approver and submitter.lower() == approver.lower():
+        raise ValueError("发起人与审批人不能为同一人（禁止自审自批），请由其他具备审批权限的账号审核")
     cr = _hydrate_cr(row)
     kind = str(cr.get("kind") or "policy")
     snap_id = ""

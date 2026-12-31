@@ -67,15 +67,6 @@ from backend.app.services.aps_pegging_svc import (
     get_work_order_pegging_trace as _get_work_order_pegging_trace_impl,
 )
 
-
-
-
-
-
-
-
-
-
 from backend.app.services.aps_calendar import (
     _build_day_labels,
     _normalize_wo_rates_and_hours,
@@ -94,7 +85,6 @@ from backend.app.services.aps_solver_kernel import (
     _solve_single_plan,
 )
 
-
 from backend.app.services.aps_timeline_and_eta import (  # noqa: E402,F401
     _compute_work_order_material_eta,
     _downtime_windows,
@@ -105,7 +95,6 @@ from backend.app.services.aps_timeline_and_eta import (  # noqa: E402,F401
     _repair_plan_slots,
     sync_all_work_order_material_etas,
 )
-
 
 def solve_with_operators(
     conn: sqlite3.Connection,
@@ -241,9 +230,6 @@ def solve_with_operators(
     ]
     return result
 
-
-
-
 def load_active_aps_schedule(
     conn: sqlite3.Connection,
     *,
@@ -284,7 +270,6 @@ def load_active_aps_schedule(
     plan["approved_by"] = str(meta["approved_by"])
     plan["approved_at"] = str(meta["approved_at"])
     return plan, dict(meta)
-
 
 def select_optimal_line_for_sku(
     conn: sqlite3.Connection,
@@ -1288,13 +1273,14 @@ def _get_aps_overview_uncached(
 
     urgent_orders = [dict(r) for r in conn.execute("SELECT * FROM urgent_orders ORDER BY insert_id").fetchall()]
     whatif_options = [dict(r) for r in conn.execute("SELECT * FROM whatif_options ORDER BY option_name").fetchall()]
-    available_skus = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT sku_id, sku_name, main_line, category, unit FROM skus WHERE status != '停产' AND (? = 'all' OR factory_code = ?) ORDER BY sku_id",
-            (factory or "all", factory or "all"),
-        ).fetchall()
-    ]
+    from backend.app.db.adapter import table_columns
+    has_it = "item_type" in set(table_columns(conn, "skus"))
+    it_sel, it_flt = ("COALESCE(item_type,'finished')", "AND COALESCE(item_type,'finished')!='semi_finished'") if has_it else ("'finished'", "")
+    available_skus = [dict(r) for r in conn.execute(
+        f"SELECT sku_id,sku_name,main_line,category,unit,{it_sel} AS item_type FROM skus "
+        f"WHERE COALESCE(status,'') NOT IN ('停产','半成品') {it_flt} AND sku_id NOT LIKE 'SFG-%' "
+        f"AND (?='all' OR factory_code=?) ORDER BY sku_id", (factory or "all", factory or "all"),
+    ).fetchall()]
 
     factories_list = [
         dict(r) for r in conn.execute("SELECT factory_code, factory_name FROM factories ORDER BY factory_code").fetchall()
@@ -1510,7 +1496,22 @@ def _get_aps_overview_uncached(
         "available_skus": available_skus,
         "factories": factories_list,
         "categories": categories_list,
+        "policy_targets": {
+            "overtime_cost_per_hour": float((v3_meta.get("cost_breakdown") or {}).get("overtime_cost_per_hour") or _pp_aps_rate(conn, "overtime_cost_per_hour", 1240.0)),
+            "night_shift_premium_ratio": _pp_aps_rate(conn, "night_shift_premium_ratio", 0.35),
+            "otd_target_pct": _pp_aps_rate(conn, "otd_target_pct", 95.0),
+            "bottleneck_load_warn_pct": _pp_aps_rate(conn, "bottleneck_load_warn_pct", 90.0),
+        },
     }
+
+
+def _pp_aps_rate(conn: sqlite3.Connection, key: str, default: float) -> float:
+    try:
+        from backend.app.services import planning_policy as _pp
+        val = (_pp.get_shared_policy(conn).get("policy") or {}).get(key)
+        return float(val) if val is not None else default
+    except Exception:
+        return default
 
 
 def _safe_smart_batching_summary(

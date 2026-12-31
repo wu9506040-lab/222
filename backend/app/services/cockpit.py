@@ -36,22 +36,6 @@ from backend.app.services.cockpit_helpers import (  # noqa: E402,F401
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def get_cockpit_overview(
     conn: sqlite3.Connection,
     *,
@@ -834,52 +818,58 @@ def _compute_cockpit_overview(
     bn_running = bn_wh_oh
     future_inv: dict[str, float] = {}
     future_bn_inv: dict[str, float] = {}
+    future_pab_ledger: dict[str, dict[str, float]] = {}
     ss_repl_by_wk: dict[str, float] = {}
     future_items = [it for it in balance_trend if it["phase"] == "forecast"]
     for idx_f, item in enumerate(future_items):
-        if idx_f == 0:
-            future_inv[str(item["week"])] = round(on_hand_qty, 1)
-            future_bn_inv[str(item["week"])] = round(bn_wh_oh, 1)
+        wk_cur = str(item["week"])
+        opening_inv = round(running, 1)
+        cur_demand = round(float(item["forecast_need"] or 0.0), 1)
+        cur_pb_in = float(item.get("prebuild_in_qty") or 0.0)
+        # W1-W2 严格衔接真实 APS 排程产出（plan_by_week），W3+ 使用粗产能规划产出 + 跨周提前备库入库量
+        if item.get("plan_source") == "aps" and item.get("aps_scheduled_output") is not None:
+            cur_supply = round(float(item["aps_scheduled_output"]) + cur_pb_in, 1)
         else:
-            prev_item = future_items[idx_f - 1]
-            prev_wk = str(prev_item["week"])
-            prev_demand = float(prev_item["forecast_need"] or 0.0)
-            prev_pb_in = float(prev_item.get("prebuild_in_qty") or 0.0)
-            # W1-W2 严格衔接真实 APS 排程产出（plan_by_week），W3+ 使用粗产能规划产出 + 跨周提前备库入库量
-            if prev_item.get("plan_source") == "aps" and prev_item.get("aps_scheduled_output") is not None:
-                prev_supply = float(prev_item["aps_scheduled_output"]) + prev_pb_in
-            else:
-                prev_supply = float(prev_item["planned_output"] or 0.0) + prev_pb_in
-            transit_in = (transit_qty * 0.6) if idx_f == 1 else ((transit_qty * 0.4) if idx_f == 2 else 0.0)
-            raw_end = running + prev_supply + transit_in - prev_demand
-            # DDMRP 受限产能补货闭环：预计结余跌破动态安全库存黄区触发线时，在当周剩余有效产能内自动补货至绿区中下沿（自然锯齿波，杜绝掉零）
-            _, _, prev_yellow, prev_green = _dyn_bands_by_wk.get(prev_wk, (_fallback_daily, 0.0, safety_stock, safety_stock))
-            prev_eff_cap = float(prev_item.get("effective_capacity") or 0.0)
-            ss_repl = 0.0
-            if raw_end < prev_yellow and prev_eff_cap > prev_supply:
-                target_level = prev_yellow + 0.65 * max(0.0, prev_green - prev_yellow)
-                need_repl = max(0.0, target_level - raw_end)
-                spare_cap = max(0.0, prev_eff_cap - prev_supply)
-                ss_repl = round(min(need_repl, spare_cap), 1)
-            if ss_repl > 0:
-                ss_repl_by_wk[prev_wk] = ss_repl
-                prev_item["ss_replenish_qty"] = ss_repl
-                if prev_item.get("plan_source") != "aps":
-                    prev_item["planned_output_with_prebuild"] = round(
-                        float(prev_item.get("planned_output_with_prebuild") or prev_supply) + ss_repl, 1
-                    )
-                    prev_item["effective_supply_qty"] = round(
-                        float(prev_item.get("effective_supply_qty") or prev_supply) + ss_repl, 1
-                    )
-            running = max(0.0, raw_end + ss_repl)
-            future_inv[str(item["week"])] = round(running, 1)
+            cur_supply = round(float(item["planned_output"] or 0.0) + cur_pb_in, 1)
+        transit_in = round((transit_qty * 0.6) if idx_f == 0 else ((transit_qty * 0.4) if idx_f == 1 else 0.0), 1)
+        raw_end = opening_inv + cur_supply + transit_in - cur_demand
+        # DDMRP 受限产能补货闭环：预计结余跌破动态安全库存黄区触发线时，在当周剩余有效产能内自动补货至绿区中下沿
+        _, _, cur_yellow, cur_green = _dyn_bands_by_wk.get(wk_cur, (_fallback_daily, 0.0, safety_stock, safety_stock))
+        cur_eff_cap = float(item.get("effective_capacity") or 0.0)
+        ss_repl = 0.0
+        if raw_end < cur_yellow and cur_eff_cap > cur_supply:
+            target_level = cur_yellow + 0.65 * max(0.0, cur_green - cur_yellow)
+            need_repl = max(0.0, target_level - raw_end)
+            spare_cap = max(0.0, cur_eff_cap - cur_supply)
+            ss_repl = round(min(need_repl, spare_cap), 1)
+        if ss_repl > 0:
+            ss_repl_by_wk[wk_cur] = ss_repl
+            item["ss_replenish_qty"] = ss_repl
+            if item.get("plan_source") != "aps":
+                item["planned_output_with_prebuild"] = round(
+                    float(item.get("planned_output_with_prebuild") or cur_supply) + ss_repl, 1
+                )
+                item["effective_supply_qty"] = round(
+                    float(item.get("effective_supply_qty") or cur_supply) + ss_repl, 1
+                )
+        ending_inv = round(max(0.0, raw_end + ss_repl), 1)
+        running = ending_inv
+        future_inv[wk_cur] = ending_inv
+        future_pab_ledger[wk_cur] = {
+            "opening_inventory": opening_inv,
+            "planned_supply_qty": cur_supply,
+            "transit_in_qty": transit_in,
+            "ss_replenish_qty": ss_repl,
+            "demand_qty": cur_demand,
+            "ending_inventory": ending_inv,
+        }
 
-            bn_transit_in = (bn_wh_it * 0.6) if idx_f == 1 else ((bn_wh_it * 0.4) if idx_f == 2 else 0.0)
-            bn_running = max(
-                0.0,
-                bn_running + (prev_supply + ss_repl) * bn_wh_share + bn_transit_in - prev_demand * bn_wh_share,
-            )
-            future_bn_inv[str(item["week"])] = round(bn_running, 1)
+        bn_transit_in = (bn_wh_it * 0.6) if idx_f == 0 else ((bn_wh_it * 0.4) if idx_f == 1 else 0.0)
+        bn_running = max(
+            0.0,
+            bn_running + (cur_supply + ss_repl) * bn_wh_share + bn_transit_in - cur_demand * bn_wh_share,
+        )
+        future_bn_inv[wk_cur] = round(bn_running, 1)
 
     for item in balance_trend:
         wk_k = str(item["week"])
@@ -902,12 +892,18 @@ def _compute_cockpit_overview(
                 }
             )
         else:
+            pab = future_pab_ledger.get(wk_k, {})
             inventory_trend.append(
                 {
                     "week": item["week"],
                     "label": item["label"],
                     "phase": "forecast",
                     "inventory": future_inv.get(wk_k, round(running, 1)),
+                    "opening_inventory": pab.get("opening_inventory", round(running, 1)),
+                    "planned_supply_qty": pab.get("planned_supply_qty", 0.0),
+                    "transit_in_qty": pab.get("transit_in_qty", 0.0),
+                    "demand_qty": pab.get("demand_qty", 0.0),
+                    "ending_inventory": pab.get("ending_inventory", future_inv.get(wk_k, round(running, 1))),
                     "safety_stock": dyn_y_item,
                     "prebuild_in_qty": float(item.get("prebuild_in_qty") or 0.0),
                     "prebuild_use_qty": float(item.get("prebuild_use_qty") or 0.0),
@@ -918,15 +914,42 @@ def _compute_cockpit_overview(
                     "target_dos_days": round(ss_days, 1),
                 }
             )
-    # 历史库存倒推：从今天在库减去未来首周前的净变化，保证曲线连续
+    # 历史库存倒推：优先读取真实历史库存快照；无快照时对估算历史产出做补货均值校准，消除 52 周单边累加滑坡
+    hist_items_rev = list(reversed([x for x in balance_trend if x["phase"] == "history"]))
     hist_anchor = on_hand_qty
     bn_hist_anchor = bn_wh_oh
     hist_bn_inv: dict[str, float] = {}
-    for item in reversed([x for x in balance_trend if x["phase"] == "history"]):
-        net_delta = float(item["actual_sales"] or 0.0) - float(item["actual_output"] or 0.0)
-        hist_anchor = max(0.0, hist_anchor + net_delta)
-        bn_hist_anchor = max(0.0, bn_hist_anchor + net_delta * bn_wh_share)
-        hist_bn_inv[str(item["week"])] = round(bn_hist_anchor, 1)
+    mean_net_delta = (
+        sum(float(x["actual_sales"] or 0.0) - float(x["actual_output"] or 0.0) for x in hist_items_rev)
+        / max(1, len(hist_items_rev))
+        if hist_items_rev
+        else 0.0
+    )
+    snap_hist_map: dict[str, float] = {}
+    try:
+        for sr in conn.execute(
+            "SELECT week_start, SUM(on_hand) AS oh FROM inventory_weekly_snapshots "
+            "WHERE (? = 'all' OR factory_code = ?) GROUP BY week_start",
+            (fac, fac),
+        ).fetchall():
+            snap_hist_map[str(sr["week_start"])[:10]] = float(sr["oh"] or 0.0)
+    except Exception:
+        snap_hist_map = {}
+    for item in hist_items_rev:
+        wk_h = str(item["week"])[:10]
+        if wk_h in snap_hist_map:
+            hist_anchor = max(0.0, snap_hist_map[wk_h])
+            bn_hist_anchor = round(hist_anchor * bn_wh_share, 1)
+        else:
+            _, h_red, h_yellow, h_green = _dyn_bands_by_wk.get(
+                wk_h, (_fallback_daily, round(safety_stock * ddmrp_red_ratio, 1), safety_stock, safety_stock)
+            )
+            target_mid = h_yellow + 0.45 * max(0.0, h_green - h_yellow)
+            cal_delta = (float(item["actual_sales"] or 0.0) - float(item["actual_output"] or 0.0)) - mean_net_delta
+            hist_anchor = max(h_red * 0.85, hist_anchor + cal_delta * 0.75 + (target_mid - hist_anchor) * 0.12)
+            bn_target = target_mid * bn_wh_share
+            bn_hist_anchor = max(0.0, bn_hist_anchor + cal_delta * bn_wh_share * 0.75 + (bn_target - bn_hist_anchor) * 0.12)
+        hist_bn_inv[wk_h] = round(bn_hist_anchor, 1)
         for row in inventory_trend:
             if row["week"] == item["week"]:
                 row["inventory"] = round(hist_anchor, 1)
@@ -1681,9 +1704,13 @@ def _compute_cockpit_overview(
     level_rank = {"高": 0, "中": 1, "低": 2}
     risks = sorted(risks, key=lambda r: level_rank.get(str(r.get("level")), 3))
 
+    from backend.app.db.cache import get_write_version
+
     return {
         "version": demand_ov["version"],
         "aps_version": str(active_aps.get("plan_id") or ""),
+        "snapshot_version": get_write_version(conn),
+        "as_of_date": today_key,
         "mode": mode,
         "factory": fac,
         "category": cat,

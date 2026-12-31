@@ -18,11 +18,9 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
-
 def _natural_line_key(val: Any) -> tuple[int, str]:
     s = str(val or "").strip()
     return (int(re.sub(r"\D", "", s) or 9999), s)
-
 
 def _parse_iso_date(raw: str) -> date | None:
     s = str(raw or "").strip()[:10]
@@ -32,7 +30,6 @@ def _parse_iso_date(raw: str) -> date | None:
         return date.fromisoformat(s)
     except ValueError:
         return None
-
 
 def _load_prebuild_policy(conn: sqlite3.Connection) -> tuple[int, bool]:
     """从统一共享策略读取旺季提前备货窗口（周）与效期管控开关。"""
@@ -47,7 +44,6 @@ def _load_prebuild_policy(conn: sqlite3.Connection) -> tuple[int, bool]:
         _LOG.warning("_load_prebuild_policy failed, falling back to default peak_prebuild_weeks=6: %s", exc)
         return 6, True
 
-
 def _load_alt_line_policy(conn: sqlite3.Connection) -> tuple[bool, bool]:
     """从统一共享策略读取同工艺跨线负载均衡与跨厂分流开关。"""
     try:
@@ -60,7 +56,6 @@ def _load_alt_line_policy(conn: sqlite3.Connection) -> tuple[bool, bool]:
         )
     except Exception:
         return True, False
-
 
 def _warehouse_free_headroom(conn: sqlite3.Connection, factory: str = "all") -> float:
     """计算成品仓剩余可用库容（箱），按工厂库存占比可加分配；无仓数据时返回 inf。"""
@@ -79,7 +74,6 @@ def _warehouse_free_headroom(conn: sqlite3.Connection, factory: str = "all") -> 
     except Exception as exc:
         _LOG.error("_warehouse_free_headroom query failed (unverified headroom): %s", exc)
         return float("inf")
-
 
 def load_capacity_base(conn: sqlite3.Connection, *, factory: str | None = None) -> dict[str, Any]:
     """读取产线/周历/SKU 主数据与 SKU×产线节拍，按需合成完整工艺路线（不写库）。"""
@@ -202,10 +196,15 @@ def _calendar_map(conn: sqlite3.Connection, weeks: set[str]) -> dict[tuple[str, 
 
 
 def _line_design_hours(avail_h: float, eff_ratio: float) -> float:
-    if avail_h <= 0:
-        return 0.0
-    ratio = max(0.5, min(1.0, float(eff_ratio or 0.95)))
-    return avail_h / ratio
+    return 0.0 if avail_h <= 0 else avail_h / max(0.5, min(1.0, float(eff_ratio or 0.95)))
+
+
+def _read_cny_clamped_hours(rec: dict[str, Any], linfo: dict[str, Any], h_day: float) -> float:
+    avail = float(rec.get("available_hours") or 0.0)
+    awd, bwd = rec.get("actual_workdays"), rec.get("base_workdays")
+    if awd is not None and bwd is not None and float(bwd or 0.0) > 0 and 0.0 <= float(awd) < float(bwd):
+        return min(avail, float(awd) * float(linfo.get("hours_per_day") or rec.get("hours_per_day") or 12.0))
+    return avail
 
 
 def compute_capacity(
@@ -270,13 +269,13 @@ def compute_capacity(
             return round(max(0.0, float(ov[0])), 2), round(max(float(ov[1]), float(ov[0]), 0.0), 2)
         rec = cal.get((lc, ws))
         linfo = lines.get(lc) or all_lines.get(lc) or {}
+        h_day = float(linfo.get("hours_per_day") or 8.0)
         if rec is not None:
-            avail = float(rec.get("available_hours") or 0.0)
+            avail = _read_cny_clamped_hours(rec, linfo, h_day)
             eff = float(rec.get("eff_ratio") if rec.get("eff_ratio") is not None else linfo.get("eff_ratio") or 0.95)
             if avail <= 0 and bool(rec.get("is_off")):
                 return 0.0, 0.0
         else:
-            h_day = float(linfo.get("hours_per_day") or 8.0)
             wk_days = float(linfo.get("workdays_per_wk") or 6)
             avail = h_day * wk_days
             eff = float(linfo.get("eff_ratio") or 0.95)

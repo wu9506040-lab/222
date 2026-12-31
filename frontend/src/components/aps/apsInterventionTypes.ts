@@ -362,7 +362,7 @@ export interface ShortageAllocationBoard {
 export const SHIFT_PRESETS: { value: string; label: string; base: number; ot: number; off: boolean }[] = [
   { value: 'day_only', label: '仅白班 · 停晚班（08:00–20:00 · 12h）', base: 12, ot: 0, off: false },
   { value: 'two_shift', label: '白+晚两班倒（12h+12h · 24h）', base: 24, ot: 0, off: false },
-  { value: 'day_plus_half_night', label: '白班 + 半晚班（08:00–02:00 · 18h）', base: 12, ot: 6, off: false },
+  { value: 'day_plus_half_night', label: '白班 + 半晚班（08:00–02:00 · 18h）', base: 18, ot: 0, off: false },
   { value: 'shutdown', label: '全天停线 / 轮休（0h）', base: 0, ot: 0, off: true },
 ];
 

@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiPost, fmtNum } from '../../api/client';
 import { useAppContext, useAsOfDate, useUnitConfig } from '../../store/AppContext';
 
@@ -95,13 +95,23 @@ export default function CtpEvaluatorModal({ open, onClose, skus, onCommitted, on
     return base.toISOString().slice(0, 10);
   })();
 
-  const [skuId, setSkuId] = useState<string>(skus[0]?.sku_id || '');
+  const sellableSkus = skus.filter(
+    (s) => !s.sku_id.startsWith('SFG-') && (s as { item_type?: string }).item_type !== 'semi_finished',
+  );
+  const [skuId, setSkuId] = useState<string>(sellableSkus[0]?.sku_id || '');
   const [qty, setQty] = useState<number>(3000);
   const [dueDate, setDueDate] = useState<string>(defaultDue);
   const [rawText, setRawText] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [reserving, setReserving] = useState<boolean>(false);
   const [result, setResult] = useState<CtpResult | null>(null);
+
+  useEffect(() => {
+    if (!open || sellableSkus.length === 0) return;
+    if (!sellableSkus.some((s) => s.sku_id === skuId)) {
+      setSkuId(sellableSkus[0].sku_id);
+    }
+  }, [open, skuId, sellableSkus]);
 
   if (!open) return null;
 
@@ -170,7 +180,7 @@ export default function CtpEvaluatorModal({ open, onClose, skus, onCommitted, on
           <label style={{ fontSize: 12 }}>
             商品 SKU
             <select className="input" style={{ width: '100%', marginTop: 3 }} value={skuId} onChange={(e) => setSkuId(e.target.value)}>
-              {skus.map((s) => (
+              {sellableSkus.map((s) => (
                 <option key={s.sku_id} value={s.sku_id}>{s.sku_id} · {s.sku_name}</option>
               ))}
             </select>

@@ -65,7 +65,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const { toasts, setToasts, pushToast, dismissToast } = useToastSlice();
-  const { currentUser, isAuthenticated, sessionChecked, loginUser, canAct, roleDenyReason } = useAuthSlice(
+  const { currentUser, isAuthenticated, sessionChecked, loginUser, logout, canAct, roleDenyReason } = useAuthSlice(
     refreshAll,
     setToasts,
   );
@@ -192,6 +192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated,
       sessionChecked,
       loginUser,
+      logout,
       canAct,
       roleDenyReason,
       simState,
@@ -237,6 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated,
       sessionChecked,
       loginUser,
+      logout,
       canAct,
       roleDenyReason,
       simState,

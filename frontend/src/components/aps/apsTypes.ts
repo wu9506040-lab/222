@@ -160,6 +160,12 @@ export interface ApsOverviewV3 {
   undo_stack?: UndoStackItem[];
   available_skus?: AvailableSkuItem[];
   smart_batching_summary?: SmartBatchingSummary;
+  policy_targets?: {
+    overtime_cost_per_hour?: number;
+    night_shift_premium_ratio?: number;
+    otd_target_pct?: number;
+    bottleneck_load_warn_pct?: number;
+  };
   regenerate_summary?: {
     mode: string;
     mode_label: string;

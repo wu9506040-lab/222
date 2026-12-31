@@ -2796,6 +2796,8 @@ export default function ApsPage() {
         currentContinuousOps={Boolean(lines.find((l) => l.line_code === shiftModalTarget?.lineCode)?.continuous_ops)}
         currentRestWeekday={lines.find((l) => l.line_code === shiftModalTarget?.lineCode)?.rest_weekday ?? 6}
         currentParallelStations={lines.find((l) => l.line_code === shiftModalTarget?.lineCode)?.parallel_stations ?? 1}
+        overtimeCostPerHour={data?.policy_targets?.overtime_cost_per_hour}
+        nightShiftPremiumRatio={data?.policy_targets?.night_shift_premium_ratio}
         busy={opBusy}
         onClose={() => setShiftModalTarget(null)}
         onSubmit={(p) => { void handleSaveDailyShift(p); }}

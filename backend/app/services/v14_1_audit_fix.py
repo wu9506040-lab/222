@@ -610,13 +610,29 @@ def ensure_v14_1_audit_recalibration(conn: sqlite3.Connection) -> bool:
             conn.execute(
                 """
                 UPDATE line_weekly_calendar
-                SET std_rate = ?,
+                SET hours_per_day = ?,
+                    available_hours = CASE
+                        WHEN base_workdays > 0 AND actual_workdays >= 0 AND actual_workdays < base_workdays
+                            THEN ROUND(actual_workdays * ?, 2)
+                        ELSE available_hours
+                    END,
+                    std_rate = ?,
                     net_rate = ?,
-                    theoretical_cap = ROUND(available_hours * ?, 1),
-                    effective_cap = ROUND(available_hours * ?, 1)
+                    theoretical_cap = ROUND(
+                        (CASE
+                            WHEN base_workdays > 0 AND actual_workdays >= 0 AND actual_workdays < base_workdays
+                                THEN actual_workdays * ?
+                            ELSE available_hours
+                        END) * ?, 1),
+                    effective_cap = ROUND(
+                        (CASE
+                            WHEN base_workdays > 0 AND actual_workdays >= 0 AND actual_workdays < base_workdays
+                                THEN actual_workdays * ?
+                            ELSE available_hours
+                        END) * ?, 1)
                 WHERE line_code = ?
                 """,
-                (new_std, new_net, new_std, new_net, lc),
+                (h_per_day, h_per_day, new_std, new_net, h_per_day, new_std, h_per_day, new_net, lc),
             )
 
     # Step 3: 校准全部历史周销量（含近8周精细波形 + 2025~2026年历史月季同口径）

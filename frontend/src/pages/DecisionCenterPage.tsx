@@ -8,7 +8,8 @@ import RollingShadowPkModal from '../components/RollingShadowPkModal';
 import { SlideDrawer } from '../components/SlideDrawer';
 import { TermTip } from '../components/TermTip';
 import TraceNumber from '../components/TraceNumber';
-import { useAppContext, useTerminology, useUnitConfig } from '../store/AppContext';
+import { useAppContext, useAsOfDate, useTerminology, useUnitConfig } from '../store/AppContext';
+import { PageStateBanner } from '../components/common/PageStateBanner';
 import { downloadCsv } from '../utils/csv';
 import { buildDecisionRows, countDecisionCategories, type DecisionRow } from '../utils/decisionRows';
 
@@ -57,6 +58,7 @@ interface OrderPeggingPayload {
 export default function DecisionCenterPage() {
   const navigate = useNavigate();
   const { baseUom: _uom } = useUnitConfig();
+  const asOfDate = useAsOfDate();
   const _t = useTerminology();
   const { factory, refreshTick, refreshAll, startSandbox, platformCaps, currentUser, pushToast } = useAppContext();
   const slowStockLabel = _t('slow_stock_label', '临期/积压');
@@ -66,6 +68,7 @@ export default function DecisionCenterPage() {
   const [radarTitle, setRadarTitle] = useState('');
   const [bdCount, setBdCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [catFilter, setCatFilter] = useState<'all' | DecisionRow['category']>('all');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'red' | 'yellow'>('all');
   const [autoResolvedCases, setAutoResolvedCases] = useState<number>(0);
@@ -80,6 +83,7 @@ export default function DecisionCenterPage() {
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
+    setLoadError('');
     try {
       const [cockpitRes, apsRes, intelRes, policyRes] = await Promise.all([
         apiGet<{
@@ -162,7 +166,11 @@ export default function DecisionCenterPage() {
       });
       setRows(next); setIntelItems(intelRes?.items || []); setRadarTitle(intelRes?.radar_title || intelRes?.summary?.radar_title || '');
     } catch (e: unknown) {
-      if (!signal?.aborted && !isAbortError(e)) pushToast('err', `异常决策中心加载失败：${e instanceof Error ? e.message : '未知错误'}`);
+      if (!signal?.aborted && !isAbortError(e)) {
+        const msg = e instanceof Error ? e.message : '未知错误';
+        setLoadError(msg);
+        pushToast('err', `异常决策中心加载失败：${msg}`);
+      }
     } finally { if (!signal?.aborted) setLoading(false); }
   }, [factory, _uom, pushToast]);
 
@@ -304,6 +312,18 @@ export default function DecisionCenterPage() {
     pushToast('ok', `已导出 ${filtered.length} 条异常决策记录`);
   };
 
+  if (loadError && rows.length === 0) {
+    return (
+      <div className="page-pad">
+        <PageStateBanner
+          error={loadError}
+          errorTitle="异常决策中心数据加载失败（不展示虚假 0 条异常）"
+          onRetry={() => { void loadAll(); }}
+        />
+      </div>
+    );
+  }
+
   if (loading && rows.length === 0) {
     return <div className="banner banner-info">正在汇总全厂异常池、设备突发故障与行业情报...</div>;
   }
@@ -337,7 +357,7 @@ export default function DecisionCenterPage() {
       </div>
 
       <div className="decision-summary-bar" data-testid="decision-autonomy-summary-bar">
-        <span style={{ fontSize: 12.5, color: '#334155' }}><b>今日自动方案分支</b>：待处置 <b>{rows.length}</b> 条 · 点击右侧展开绿/黄/红自治看板</span>
+        <span style={{ fontSize: 12.5, color: '#334155' }}><b>基准日（{asOfDate}）自动方案分支</b>：待处置 <b>{rows.length}</b> 条 · 点击右侧展开绿/黄/红自治看板</span>
         <button type="button" className="btn btn-xs btn-soft" onClick={() => setAutonomyExpanded((v) => !v)}>{autonomyExpanded ? '▾ 收起自动方案' : '▸ 展开自动方案分支'}</button>
       </div>
       {autonomyExpanded && <AutonomyBranchPanel liveDecisionSummary={liveDecisionSummary} activeZoneFilter={zoneFilter} onSelectZone={setZoneFilter} />}

@@ -19,6 +19,8 @@ export function DailyShiftModal({
   currentContinuousOps = false,
   currentRestWeekday = 6,
   currentParallelStations = 1,
+  overtimeCostPerHour,
+  nightShiftPremiumRatio,
   busy,
   onClose,
   onSubmit,
@@ -33,6 +35,8 @@ export function DailyShiftModal({
   currentContinuousOps?: boolean;
   currentRestWeekday?: number;
   currentParallelStations?: number;
+  overtimeCostPerHour?: number | null;
+  nightShiftPremiumRatio?: number | null;
   busy: boolean;
   onClose: () => void;
   onSubmit: (payload: {
@@ -105,7 +109,12 @@ export function DailyShiftModal({
 
   const isOff = shiftMode === 'shutdown';
   const activeDates = batchMode && selectedDates.length > 0 ? selectedDates : [cell.plan_date];
-  const estExtraCost = isOff ? 0 : Math.round((Math.max(0, baseHours - 12) * 0.35 + otHours) * 1240) * activeDates.length;
+  const hasPolicyRates = overtimeCostPerHour != null && nightShiftPremiumRatio != null;
+  const estExtraCost = !hasPolicyRates
+    ? null
+    : isOff
+      ? 0
+      : Math.round((Math.max(0, baseHours - 12) * nightShiftPremiumRatio + otHours) * overtimeCostPerHour) * activeDates.length;
 
   const toggleDate = (dt: string) => {
     setSelectedDates((prev) => (prev.includes(dt) ? prev.filter((x) => x !== dt) : [...prev, dt]));
@@ -231,7 +240,7 @@ export function DailyShiftModal({
           </label>
           <div className="v3-modal-hint tnum" style={{ marginTop: 10 }}>
             适用天数：<strong>{activeDates.length} 天</strong> · 单日上限：<strong>{isOff ? '0 h（停线）' : `${fmtNum(Math.max(0, baseHours + otHours), 1)} h`}</strong>
-            · 预计额外班次/加班成本：<strong>¥{fmtNum(estExtraCost, 0)}</strong>
+            · 预计额外班次/加班成本：<strong>{estExtraCost == null ? '待策略配置' : `¥${fmtNum(estExtraCost, 0)}`}</strong>
           </div>
 
           {onSubmitLinePolicy && (
