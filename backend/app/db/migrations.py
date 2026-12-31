@@ -829,6 +829,50 @@ def ensure_v15_5_platform_extensibility_schema(conn: Any) -> None:
             _LOG.warning("ensure_v15_5 DDL skipped: %s", exc)
     ensure_v15_6_wave_p4_schema(conn)
     ensure_v16_wave2b_collab_schema(conn)
+    ensure_v16_wave2c_review_schema(conn)
+
+
+def ensure_v16_wave2c_review_schema(conn: Any) -> None:
+    """Wave 2C 幂等迁移：周期复盘 KPI 历史快照表与老板汇报限期只读分享链接表。"""
+    from backend.app.db.adapter import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
+    ddls = (
+        """
+        CREATE TABLE IF NOT EXISTS kpi_snapshots_history (
+            snapshot_key TEXT PRIMARY KEY,
+            period_type TEXT NOT NULL DEFAULT 'week',
+            period_label TEXT NOT NULL,
+            factory_code TEXT NOT NULL DEFAULT 'all',
+            otd_pct REAL,
+            kitting_rate_pct REAL,
+            forecast_wape_pct REAL,
+            forecast_bias_pct REAL,
+            plan_attainment_pct REAL,
+            inventory_dos_days REAL,
+            target_otd_pct REAL NOT NULL DEFAULT 95.0,
+            target_kitting_pct REAL NOT NULL DEFAULT 90.0,
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS executive_share_links (
+            token TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            factory_code TEXT NOT NULL DEFAULT 'all',
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            expires_at TEXT NOT NULL,
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+    )
+    for sql in ddls:
+        try:
+            conn.execute(sql)
+        except Exception as exc:
+            _LOG.warning("ensure_v16_wave2c DDL skipped: %s", exc)
 
 
 def ensure_v16_wave2b_collab_schema(conn: Any) -> None:

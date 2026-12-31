@@ -2,6 +2,7 @@ import AltBomModal from '../components/AltBomModal';
 import ApsExecutionDrawer from '../components/ApsExecutionDrawer';
 import ApsEnterpriseConstraintsPanel from '../components/ApsEnterpriseConstraintsPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScheduleReadinessBanner } from '../components/common/ScheduleReadinessBanner';
 import ExecutablePlanModal from '../components/ExecutablePlanModal';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, apiPut, fmtNum, isAbortError } from '../api/client';
@@ -2344,6 +2345,7 @@ export default function ApsPage() {
 
   return (
     <div className={`v3-aps ${ganttFocusMode ? 'is-gantt-focus' : ''}`}>
+      <ScheduleReadinessBanner factory={factory} />
       {peakPreview && (
         <div
           role="status"

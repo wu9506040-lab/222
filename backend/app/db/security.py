@@ -204,15 +204,15 @@ def revoke_user_tokens(conn: sqlite3.Connection, user_id: str) -> int:
 
 
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
-    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
-    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/governance"],
-    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
-    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace"],
-    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace"],
-    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace"],
-    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace"],
-    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace"],
+    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace", "/review"],
+    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
+    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
+    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace", "/review"],
+    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
 }
 
 

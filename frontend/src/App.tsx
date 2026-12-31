@@ -30,6 +30,8 @@ const DecisionCenterPage = lazy(() => import('./pages/DecisionCenterPage'));
 const OnboardingWizardPage = lazy(() => import('./pages/OnboardingWizardPage'));
 const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
 const WorkspaceHubPage = lazy(() => import('./pages/WorkspaceHubPage'));
+const ReviewReportPage = lazy(() => import('./pages/ReviewReportPage'));
+const ExecutiveShareViewPage = lazy(() => import('./pages/ExecutiveShareViewPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -52,6 +54,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/execution', label: '执行闭环', permPath: '/execution' },
   { path: '/decisions', label: '异常决策中心', permPath: '/' },
   { path: '/workspace', label: '协同工作台', permPath: '/workspace' },
+  { path: '/review', label: '复盘与汇报', permPath: '/review' },
 ];
 
 
@@ -651,27 +654,29 @@ function ShellLayout() {
         )}
 
         {!isBlankTenant && isAuthenticated && (
-          <span
+          <button
+            type="button"
             data-demo-watermark="1"
-            title="当前运行官方演示账套数据，非企业真实生产实绩"
+            onClick={() => navigate('/onboarding')}
+            title="当前运行官方演示账套数据，点击切换为自己公司开账"
             style={{
               position: 'fixed',
               bottom: 10,
               left: 12,
               zIndex: 900,
-              pointerEvents: 'none',
-              padding: '3px 9px',
+              cursor: 'pointer',
+              padding: '3px 10px',
               borderRadius: 999,
               fontSize: 11,
               fontWeight: 600,
               color: '#92400e',
-              background: 'rgba(254, 243, 199, 0.92)',
+              background: 'rgba(254, 243, 199, 0.95)',
               border: '1px solid #fcd34d',
               boxShadow: '0 2px 6px rgba(15, 23, 42, 0.08)',
             }}
           >
-            演示账套 · 非生产实绩{asOfDate ? ` · 基准日 ${asOfDate}` : ''}
-          </span>
+            演示账套 · 换成我的公司{asOfDate ? ` · 基准日 ${asOfDate}` : ''}
+          </button>
         )}
 
         {(sandbox.active || Boolean(sandbox.lastCommitReceipt)) && <GlobalSimBar />}
@@ -771,6 +776,15 @@ function ShellLayout() {
                         </RequireRole>
                       }
                     />
+                    <Route
+                      path="/review"
+                      element={
+                        <RequireRole path="/review" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
+                          <ReviewReportPage />
+                        </RequireRole>
+                      }
+                    />
+                    <Route path="/share/:token" element={<ExecutiveShareViewPage />} />
                     <Route
                       path="/config"
                       element={

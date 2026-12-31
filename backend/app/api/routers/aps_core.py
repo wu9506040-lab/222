@@ -154,6 +154,20 @@ def aps_recompute_v3(
     try:
         actor_name = trusted_actor_name(_user)
         with db_session() as conn:
+            from fastapi.responses import JSONResponse
+            from backend.app.services import review_and_readiness
+
+            gate = review_and_readiness.check_schedule_readiness(conn, factory=body.factory)
+            if not gate["ready"]:
+                missing_txt = "；".join(b["label"] for b in gate["blockers"])
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "code": "SCHEDULE_NOT_READY",
+                        "data": gate,
+                        "message": f"排产前就绪检查未通过：{missing_txt}",
+                    },
+                )
             _ensure_plan_version_writable(conn, "aps")
             res = aps.recompute_aps_v3(
                 conn,
@@ -191,6 +205,20 @@ def aps_optimize_sequence_v3(
 ) -> Any:
     try:
         with db_session() as conn:
+            from fastapi.responses import JSONResponse
+            from backend.app.services import review_and_readiness
+
+            gate = review_and_readiness.check_schedule_readiness(conn, factory=body.factory)
+            if not gate["ready"]:
+                missing_txt = "；".join(b["label"] for b in gate["blockers"])
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "code": "SCHEDULE_NOT_READY",
+                        "data": gate,
+                        "message": f"排产前就绪检查未通过：{missing_txt}",
+                    },
+                )
             _ensure_plan_version_writable(conn, "aps")
             return ok(
                 aps.optimize_changeover_sequence(

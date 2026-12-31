@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { apiGet, apiPost, isAbortError } from '../api/client';
+import { apiGet, apiPost, getActiveTenant, isAbortError } from '../api/client';
 import { useAppContext, useAsOfDate } from '../store/AppContext';
 
 interface PackOption {
@@ -236,7 +236,7 @@ export default function OnboardingWizardPage() {
         <div>
           <h2 style={{ margin: 0, fontSize: 20 }}>新企业 6 步 AI 融合开账向导</h2>
           <p className="sub-text" style={{ margin: '4px 0 0' }}>
-            空账套零预设业务数据 · 每步自动持久化可随时续填
+            当前账套：<code>{getActiveTenant()}</code> · 空账套零预设业务数据 · 默认加班上限 {otCapH}h/日 · 换型 {cipMinutes} 分钟（每步自动持久化）
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -349,9 +349,10 @@ export default function OnboardingWizardPage() {
             <p className="sub-text" style={{ margin: 0 }}>
               支持上传 Excel/CSV 历史销量与期初库存，或联系实施顾问通过标准企业数据包接口一键批量回灌。
             </p>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn" onClick={() => navigate('/review?tab=actuals')}>上传 CSV / 下载标准模板</button>
               <button type="button" className="btn" onClick={() => navigate('/config')}>打开数据导入工作台</button>
-              <button type="button" className="btn btn-primary" onClick={() => setStep(5)}>下一步：行业参数</button>
+              <button type="button" className="btn btn-primary" onClick={() => setStep(5)}>下一步：行业参数与邀请账号</button>
             </div>
           </div>
         )}
@@ -376,8 +377,9 @@ export default function OnboardingWizardPage() {
                 </select>
               </label>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleApplyConfig(false)}>保存策略配置</button>
+              <button type="button" className="btn" onClick={() => navigate('/workspace?tab=admin')}>邀请/创建岗位账号</button>
               <button type="button" className="btn" onClick={() => setStep(6)}>下一步：健康检查</button>
             </div>
           </div>

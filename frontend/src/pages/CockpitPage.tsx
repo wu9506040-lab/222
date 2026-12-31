@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Area, Bar, Brush, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceDot, ReferenceLine,
+  Area, Bar, Brush, CartesianGrid, Cell, ComposedChart, Line, ReferenceArea, ReferenceDot, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { apiGet, fmtNum, isAbortError } from '../api/client';
@@ -666,6 +666,7 @@ export default function CockpitPage() {
       : [
           { label: '历史销量', value: metricLabel(pt.actual_sales), color: '#0f172a', bold: true },
           { label: '实际产出', value: metricLabel(pt.actual_output), color: '#64748b' },
+          ...(pt.actual_output != null ? [{ label: '产出数据来源', value: (!pt.actual_output_source || /est|proxy|fallback|估|反推|sales/i.test(pt.actual_output_source)) ? `估 · 系统估算（${pt.actual_output_source || '非MES实绩'}）` : `MES 实绩（${pt.actual_output_source}）`, color: (!pt.actual_output_source || /est|proxy|fallback|估|反推|sales/i.test(pt.actual_output_source)) ? '#d97706' : '#15803d' }] : []),
           ...(pt.effective_capacity != null
             ? [{ label: '同期有效产能基准', value: metricLabel(pt.effective_capacity), color: '#dc2626' }]
             : []),
@@ -1169,7 +1170,7 @@ export default function CockpitPage() {
                     { key: 'design_capacity', cls: 'is-design', label: '设计最大工时(h)' },
                   ]
                 : [
-                    { key: 'actual_output', cls: 'is-bar', label: '实际产出' },
+                    { key: 'actual_output', cls: 'is-bar', label: '实际产出(灰=实绩/琥珀=估)' },
                     { key: 'planned_output', cls: 'is-plan', label: '计划产出(当周)' },
                     { key: 'prebuild_in_qty', cls: 'is-prebuild', label: '提前备库' },
                     { key: 'actual_sales', cls: 'is-sales', label: '实际销量' },
@@ -1377,7 +1378,9 @@ export default function CockpitPage() {
                   <Area yAxisId="left" isAnimationActive={false} type="linear" dataKey="band" name="P10–P90" fill="url(#cockpitCiGrad)" stroke="none" activeDot={false} />
                 )}
                 {!denseBarsHidden && !hiddenSeries.has('actual_output') && (
-                  <Bar yAxisId="left" stackId="output" isAnimationActive={false} dataKey="actual_output" name="实际产出" fill="#e2e8f0" stroke="#cbd5e1" strokeWidth={0.8} barSize={20} radius={[3, 3, 0, 0]} />
+                  <Bar yAxisId="left" stackId="output" isAnimationActive={false} dataKey="actual_output" name="实际产出" fill="#e2e8f0" stroke="#cbd5e1" strokeWidth={0.8} barSize={20} radius={[3, 3, 0, 0]}>
+                    {chartDataPoints.map((e, i) => { const est = e.actual_output != null && (!e.actual_output_source || /est|proxy|fallback|估|反推|sales/i.test(e.actual_output_source)); return <Cell key={`ao-${i}`} fill={est ? '#fef3c7' : '#e2e8f0'} stroke={est ? '#d97706' : '#cbd5e1'} strokeDasharray={est ? '3 2' : undefined} />; })}
+                  </Bar>
                 )}
                 {!denseBarsHidden && !hiddenSeries.has('planned_output') && (
                   <Bar yAxisId="left" stackId="output" isAnimationActive={false} dataKey="planned_output" name="计划产出" fill="#bfdbfe" stroke="#93c5fd" strokeWidth={0.8} fillOpacity={0.85} barSize={20} radius={[0, 0, 0, 0]} />

@@ -80,6 +80,18 @@ def upsert_enterprise_identity(
     )
 
 
+def update_as_of_date(
+    conn: sqlite3.Connection,
+    new_as_of_date: str,
+    *,
+    updated_at: str | None = None,
+) -> None:
+    conn.execute(
+        "UPDATE enterprise_config SET as_of_date = ?, updated_at = ? WHERE id = 1",
+        (str(new_as_of_date)[:10], _stamp(conn, updated_at)),
+    )
+
+
 def set_kv(
     conn: sqlite3.Connection,
     key: str,

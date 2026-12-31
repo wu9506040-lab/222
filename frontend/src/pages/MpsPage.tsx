@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ScheduleReadinessBanner } from '../components/common/ScheduleReadinessBanner';
 import { apiGet, apiPost, fmtNum, isAbortError } from '../api/client'; import { AsyncState } from '../components/common/AsyncState';
 import { PlanVersionBar } from '../components/PlanVersionBar';
 import PlanBranchDiffModal, { type PlanBranchDiffRecord } from '../components/PlanBranchDiffModal';
@@ -427,6 +428,7 @@ export default function MpsPage() {
         </div>
       </div>
 
+      <ScheduleReadinessBanner factory={factory} />
       {isPeak && (
         <div className="banner banner-warn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <span>

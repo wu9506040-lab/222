@@ -52,14 +52,13 @@ class ScenarioDraftReq(BaseModel):
 @router.post("/ingestion/jobs/{job_id}/rollback")
 def api_rollback_ingestion_job(
     job_id: str,
-    actor: str = "管理员",
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_WRITE)),
 ) -> dict[str, Any]:
     from backend.app.services import ingestion as ing_svc
 
     with db_session() as conn:
         try:
-            res = ing_svc.rollback_ingestion_job(conn, job_id=job_id, actor=actor)
+            res = ing_svc.rollback_ingestion_job(conn, job_id=job_id, actor=trusted_actor_name(_user))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ok(res)

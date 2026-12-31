@@ -63,6 +63,10 @@ const STATIC_PAGES: Array<{ path: string; title: string; subtitle: string; keywo
   { path: '/workspace?tab=approvals', title: '统一审批与变更通知', subtitle: '集中审批变更单、驳回理由与已读回执', keywords: 'approval 审批 变更单 回执 通知' },
   { path: '/workspace?tab=comments', title: '评论 @ 协同与拍板', subtitle: '对象讨论、@提及自动建待办与拍板置顶', keywords: 'comment 评论 拍板 讨论 @' },
   { path: '/workspace?tab=admin', title: '账号权限、审计与租户', subtitle: '9角色矩阵、建号解锁、审计CSV导出与租户隔离', keywords: 'user rbac audit 账号 用户 权限 审计 导出 租户' },
+  { path: '/review?tab=periodic', title: '周期复盘报告', subtitle: '按周/月对比计划 vs 实际与 SKU 偏差排行', keywords: 'review 复盘 偏差 月报 周报' },
+  { path: '/review?tab=kpi', title: 'KPI 构成与历史曲线', subtitle: 'OTD/齐套率/达成率工单级构成与快照趋势', keywords: 'kpi 构成 历史 溯源 达成率' },
+  { path: '/review?tab=actuals', title: '实绩回流与模板导入', subtitle: '4通道回流状态、7表CSV模板校验与整批撤销', keywords: 'actuals import 实绩 回流 导入 模板 校验' },
+  { path: '/review?tab=executive', title: '老板汇报包与大屏轮播', subtitle: '全屏轮播、打印PDF与限期只读分享链接', keywords: 'executive share 老板 汇报 分享 大屏' },
   { path: '/config', title: '系统配置中心', subtitle: '策略参数、主数据、行业包与连接器', keywords: 'config 配置 设置 主数据' },
   { path: '/onboarding', title: '开账向导', subtitle: '6 步初始化工厂、商品与产线约束', keywords: 'onboarding 开账 初始化' },
 ];

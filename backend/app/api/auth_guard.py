@@ -17,15 +17,15 @@ _AUDIT_WRITE_FAILURES = 0
 
 # 9 大岗位页面访问范围与能力说明（A14/A17：细化查看/编辑/审批/配置，补齐销售/采购/仓管/车间/高管只读）
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
-    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
-    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/governance"],
-    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
-    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace"],
-    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace"],
-    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace"],
-    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace"],
-    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace"],
+    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/governance"],
+    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
+    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace", "/review"],
+    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
+    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
+    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace", "/review"],
+    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
 }
 
 # 统一业务域写操作角色矩阵（杜绝裸奔接口与散落硬编码角色名）
@@ -221,6 +221,8 @@ def require_global_api_auth(
     """
     path = request.url.path.rstrip("/") or "/"
     if path in PUBLIC_API_PATHS:
+        return None
+    if request.method == "GET" and path.startswith("/api/v1/executive/share/"):
         return None
     settings = get_settings()
     enforce = settings.platform_env == "production" or os.getenv("AUTH_ENFORCE_READ", "").strip().lower() in (

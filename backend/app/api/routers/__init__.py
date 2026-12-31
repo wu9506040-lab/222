@@ -23,6 +23,7 @@ from backend.app.api.routers.master_data import router as master_data_router
 from backend.app.api.routers.platform_extensibility import router as platform_extensibility_router
 from backend.app.api.routers.platform_p4 import router as platform_p4_router
 from backend.app.api.routers.profiles_ingestion import router as profiles_ingestion_router
+from backend.app.api.routers.review_and_readiness import router as review_and_readiness_router
 from backend.app.api.routers.sandbox import router as sandbox_router
 from backend.app.api.routers.simulation import router as simulation_router
 from backend.app.api.routers.sku_profile import router as sku_profile_router
@@ -49,6 +50,7 @@ ALL_DOMAIN_ROUTERS = (
     collaboration_hub_router,
     governance_router,
     profiles_ingestion_router,
+    review_and_readiness_router,
     config_center_router,
     config_core_router,
     cleaning_factors_router,
@@ -83,6 +85,7 @@ __all__ = [
     "platform_extensibility_router",
     "platform_p4_router",
     "profiles_ingestion_router",
+    "review_and_readiness_router",
     "sandbox_router",
     "simulation_router",
     "sku_profile_router",

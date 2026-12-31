@@ -2420,3 +2420,30 @@ CREATE TABLE IF NOT EXISTS plan_change_notices (
     creator TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );
+
+-- Wave 2C (Batch 2): 周期复盘 KPI 历史快照与老板汇报限期只读分享链接
+CREATE TABLE IF NOT EXISTS kpi_snapshots_history (
+    snapshot_key TEXT PRIMARY KEY,
+    period_type TEXT NOT NULL DEFAULT 'week',
+    period_label TEXT NOT NULL,
+    factory_code TEXT NOT NULL DEFAULT 'all',
+    otd_pct DOUBLE PRECISION,
+    kitting_rate_pct DOUBLE PRECISION,
+    forecast_wape_pct DOUBLE PRECISION,
+    forecast_bias_pct DOUBLE PRECISION,
+    plan_attainment_pct DOUBLE PRECISION,
+    inventory_dos_days DOUBLE PRECISION,
+    target_otd_pct DOUBLE PRECISION NOT NULL DEFAULT 95.0,
+    target_kitting_pct DOUBLE PRECISION NOT NULL DEFAULT 90.0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS executive_share_links (
+    token TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    factory_code TEXT NOT NULL DEFAULT 'all',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    expires_at TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
