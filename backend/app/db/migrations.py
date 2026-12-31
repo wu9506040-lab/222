@@ -832,6 +832,7 @@ def ensure_v15_5_platform_extensibility_schema(conn: Any) -> None:
     ensure_v16_wave2c_review_schema(conn)
     ensure_v16_wave4a_modeling_schema(conn)
     ensure_v16_wave4b_supply_chain_schema(conn)
+    ensure_v16_wave4c_enterprise_ext_schema(conn)
 
 
 def ensure_v16_wave2c_review_schema(conn: Any) -> None:
@@ -1930,6 +1931,120 @@ CREATE TABLE IF NOT EXISTS oem_subcontract_orders (
     notes TEXT NOT NULL DEFAULT '',
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+    ):
+        conn.execute(ddl)
+
+def ensure_v16_wave4c_enterprise_ext_schema(conn: Any) -> None:
+    """Wave 4C (M18/M19/M22/M23/M24/M25) 幂等建表。"""
+    from backend.app.db.adapter import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
+    for ddl in (
+        """
+-- Wave 4C (M18/M19/M22/M23/M24/M25) 质量/成本/生命周期/物流/设备PM/ESG扩展表
+CREATE TABLE IF NOT EXISTS quality_mrb_records (
+    mrb_id TEXT PRIMARY KEY,
+    inspect_stage TEXT NOT NULL DEFAULT 'FQC',
+    batch_no TEXT NOT NULL,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    hold_qty REAL NOT NULL DEFAULT 0.0,
+    defect_code TEXT NOT NULL DEFAULT '',
+    defect_desc TEXT NOT NULL DEFAULT '',
+    mrb_disposition TEXT NOT NULL DEFAULT '待评审',
+    complaint_ref TEXT NOT NULL DEFAULT '',
+    root_cause_8d TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'QA扣留中',
+    actor TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+        """
+CREATE TABLE IF NOT EXISTS sku_cost_variance_ledger (
+    sku_id TEXT PRIMARY KEY,
+    sku_name TEXT NOT NULL DEFAULT '',
+    factory_code TEXT NOT NULL DEFAULT '',
+    std_material_cost REAL NOT NULL DEFAULT 0.0,
+    std_pack_cost REAL NOT NULL DEFAULT 0.0,
+    std_labor_overhead REAL NOT NULL DEFAULT 0.0,
+    std_changeover_energy REAL NOT NULL DEFAULT 0.0,
+    actual_unit_cost REAL NOT NULL DEFAULT 0.0,
+    selling_price_yuan REAL NOT NULL DEFAULT 0.0,
+    monthly_sales_qty REAL NOT NULL DEFAULT 0.0,
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+        """
+CREATE TABLE IF NOT EXISTS npi_eol_lifecycle (
+    lifecycle_id TEXT PRIMARY KEY,
+    lifecycle_type TEXT NOT NULL DEFAULT 'NPI新品',
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    replacement_sku_id TEXT NOT NULL DEFAULT '',
+    milestone_date TEXT NOT NULL DEFAULT '',
+    ramp_up_pct_w1 REAL NOT NULL DEFAULT 30.0,
+    ramp_up_pct_w4 REAL NOT NULL DEFAULT 80.0,
+    trial_yield_pct REAL NOT NULL DEFAULT 92.0,
+    initial_launch_qty REAL NOT NULL DEFAULT 0.0,
+    eol_remaining_mat_yuan REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT '爬坡中',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+        """
+CREATE TABLE IF NOT EXISTS logistics_dispatch_loads (
+    load_id TEXT PRIMARY KEY,
+    route_desc TEXT NOT NULL,
+    carrier_name TEXT NOT NULL DEFAULT '',
+    temp_zone TEXT NOT NULL DEFAULT '常温',
+    truck_capacity_cbm REAL NOT NULL DEFAULT 50.0,
+    loaded_cbm REAL NOT NULL DEFAULT 0.0,
+    truck_capacity_tons REAL NOT NULL DEFAULT 15.0,
+    loaded_tons REAL NOT NULL DEFAULT 0.0,
+    sla_hours INTEGER NOT NULL DEFAULT 24,
+    dispatch_date TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '待配载',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+        """
+CREATE TABLE IF NOT EXISTS equipment_pm_spares (
+    equip_id TEXT PRIMARY KEY,
+    equip_name TEXT NOT NULL,
+    line_code TEXT NOT NULL DEFAULT '',
+    factory_code TEXT NOT NULL DEFAULT '',
+    pm_cycle_days INTEGER NOT NULL DEFAULT 30,
+    next_pm_date TEXT NOT NULL DEFAULT '',
+    pm_downtime_hours REAL NOT NULL DEFAULT 4.0,
+    mtbf_hours REAL NOT NULL DEFAULT 420.0,
+    mttr_hours REAL NOT NULL DEFAULT 2.5,
+    critical_spare_name TEXT NOT NULL DEFAULT '',
+    spare_on_hand INTEGER NOT NULL DEFAULT 0,
+    spare_safety_min INTEGER NOT NULL DEFAULT 2,
+    status TEXT NOT NULL DEFAULT '正常',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+        """
+CREATE TABLE IF NOT EXISTS esg_carbon_ledger (
+    record_id TEXT PRIMARY KEY,
+    factory_code TEXT NOT NULL,
+    period_month TEXT NOT NULL,
+    scope1_gas_tco2e REAL NOT NULL DEFAULT 0.0,
+    scope2_elec_tco2e REAL NOT NULL DEFAULT 0.0,
+    output_k_cases REAL NOT NULL DEFAULT 1.0,
+    green_power_pct REAL NOT NULL DEFAULT 0.0,
+    target_intensity_kg REAL NOT NULL DEFAULT 18.0,
+    compliance_cert_status TEXT NOT NULL DEFAULT '有效',
+    cert_expiry_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
 );
         """,
     ):

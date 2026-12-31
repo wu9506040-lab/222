@@ -197,6 +197,8 @@ def ensure_platform_ready() -> None:
                     _w4a_seed.ensure_wave4a_demo_seeded(conn)
                     from backend.app.db import wave4b_seed as _w4b_seed
                     _w4b_seed.ensure_wave4b_demo_seeded(conn)
+                    from backend.app.db import wave4c_seed as _w4c_seed
+                    _w4c_seed.ensure_wave4c_demo_seeded(conn)
                 else:
                     # blank 模式下清除默认演示企业名，确保 0 业务痕迹
                     ent_row = conn.execute("SELECT enterprise_name FROM enterprise_config WHERE id = 1").fetchone()

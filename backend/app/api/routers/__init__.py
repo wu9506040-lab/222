@@ -16,6 +16,7 @@ from backend.app.api.routers.decisions import router as decisions_router
 from backend.app.api.routers.demand import router as demand_router
 from backend.app.api.routers.demand_events import router as demand_events_router
 from backend.app.api.routers.enterprise import router as enterprise_router
+from backend.app.api.routers.enterprise_ext import router as enterprise_ext_router
 from backend.app.api.routers.execution_loop import router as execution_loop_router
 from backend.app.api.routers.governance import router as governance_router
 from backend.app.api.routers.inventory import router as inventory_router
@@ -45,6 +46,7 @@ ALL_DOMAIN_ROUTERS = (
     master_data_router,
     mfg_modeling_router,
     supply_chain_ext_router,
+    enterprise_ext_router,
     platform_extensibility_router,
     platform_p4_router,
     sandbox_router,
@@ -81,6 +83,7 @@ __all__ = [
     "decisions_router",
     "demand_events_router",
     "demand_router",
+    "enterprise_ext_router",
     "enterprise_router",
     "execution_loop_router",
     "governance_router",

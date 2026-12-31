@@ -21,6 +21,14 @@ import {
   M10UtilitiesTab,
   M15CoproductReworkTab,
 } from './PlantResourcesTabs';
+import {
+  M18QualityMrbTab,
+  M19CostVarianceTab,
+  M22NpiEolTab,
+  M23LogisticsLoadsTab,
+  M24EquipmentPmTab,
+  M25EsgCarbonTab,
+} from './EnterpriseExtTabs';
 import type {
   BatchGenealogyRow,
   BomVersionGroup,
@@ -48,12 +56,21 @@ import type {
   ToolingMoldRow,
   UtilityConstraintRow,
 } from './supplyChainExtTypes';
+import type {
+  CostVarianceRow,
+  EquipmentPmRow,
+  EsgCarbonRow,
+  LogisticsLoadRow,
+  NpiEolRow,
+  QualityMrbRow,
+} from './enterpriseExtTypes';
 
 type SubTab =
   | 'm1' | 'm2' | 'm5' | 'm6' | 'm7' | 'm13' | 'm14'
-  | 'm3' | 'm4' | 'm8' | 'm9' | 'm10' | 'm11' | 'm15' | 'm16' | 'm17';
+  | 'm3' | 'm4' | 'm8' | 'm9' | 'm10' | 'm11' | 'm15' | 'm16' | 'm17'
+  | 'm18' | 'm19' | 'm22' | 'm23' | 'm24' | 'm25';
 
-type HubGroup = 'wave4a' | 'wave4b';
+type HubGroup = 'wave4a' | 'wave4b' | 'wave4c';
 
 const WAVE4A_TABS: Array<{ key: SubTab; label: string }> = [
   { key: 'm1', label: 'M1 产品族与同源' },
@@ -75,6 +92,15 @@ const WAVE4B_TABS: Array<{ key: SubTab; label: string }> = [
   { key: 'm15', label: 'M15 联副产品返工' },
   { key: 'm16', label: 'M16 多厂调拨在途' },
   { key: 'm17', label: 'M17 委外OEM代工' },
+];
+
+const WAVE4C_TABS: Array<{ key: SubTab; label: string }> = [
+  { key: 'm18', label: 'M18 质量MRB与8D' },
+  { key: 'm19', label: 'M19 成本差异与毛利' },
+  { key: 'm22', label: 'M22 NPI爬坡与EOL' },
+  { key: 'm23', label: 'M23 物流配载温区' },
+  { key: 'm24', label: 'M24 设备PM与备件' },
+  { key: 'm25', label: 'M25 ESG碳排证照' },
 ];
 
 export const MfgModelingHubPanel: React.FC = () => {
@@ -108,6 +134,14 @@ export const MfgModelingHubPanel: React.FC = () => {
   const [m16Data, setM16Data] = useState<{ transfers: InterPlantTransferRow[]; summary: { in_transit_total_qty: number } }>({ transfers: [], summary: { in_transit_total_qty: 0 } });
   const [m17Data, setM17Data] = useState<{ orders: SubcontractOrderRow[]; summary: { total_plan_qty: number; total_fee_yuan: number } }>({ orders: [], summary: { total_plan_qty: 0, total_fee_yuan: 0 } });
 
+  // Wave 4C state
+  const [m18Data, setM18Data] = useState<{ records: QualityMrbRow[]; summary: { pending_hold_count: number; qa_hold_total_qty: number } }>({ records: [], summary: { pending_hold_count: 0, qa_hold_total_qty: 0 } });
+  const [m19Data, setM19Data] = useState<{ rows: CostVarianceRow[]; summary: { monthly_cost_variance_yuan: number; low_margin_alert_count: number } }>({ rows: [], summary: { monthly_cost_variance_yuan: 0, low_margin_alert_count: 0 } });
+  const [m22Data, setM22Data] = useState<{ items: NpiEolRow[]; summary: { npi_count: number; eol_obsolete_risk_yuan: number } }>({ items: [], summary: { npi_count: 0, eol_obsolete_risk_yuan: 0 } });
+  const [m23Data, setM23Data] = useState<{ loads: LogisticsLoadRow[]; summary: { low_fill_alert_count: number } }>({ loads: [], summary: { low_fill_alert_count: 0 } });
+  const [m24Data, setM24Data] = useState<{ equipments: EquipmentPmRow[]; summary: { spare_shortage_count: number } }>({ equipments: [], summary: { spare_shortage_count: 0 } });
+  const [m25Data, setM25Data] = useState<{ records: EsgCarbonRow[]; summary: { total_tco2e: number; over_target_factory_count: number; avg_green_power_pct: number } }>({ records: [], summary: { total_tco2e: 0, over_target_factory_count: 0, avg_green_power_pct: 0 } });
+
   const loadTab = useCallback(async (target: SubTab, traceQ = '') => {
     setLoading(true);
     try {
@@ -134,6 +168,12 @@ export const MfgModelingHubPanel: React.FC = () => {
       else if (target === 'm15') setM15Data(await apiGet('/supply-chain-ext/coproduct-rework'));
       else if (target === 'm16') setM16Data(await apiGet('/supply-chain-ext/transfers'));
       else if (target === 'm17') setM17Data(await apiGet('/supply-chain-ext/subcontract'));
+      else if (target === 'm18') setM18Data(await apiGet('/enterprise-ext/quality-mrb'));
+      else if (target === 'm19') setM19Data(await apiGet('/enterprise-ext/cost-variance'));
+      else if (target === 'm22') setM22Data(await apiGet('/enterprise-ext/npi-eol'));
+      else if (target === 'm23') setM23Data(await apiGet('/enterprise-ext/logistics-loads'));
+      else if (target === 'm24') setM24Data(await apiGet('/enterprise-ext/equipment-pm'));
+      else if (target === 'm25') setM25Data(await apiGet('/enterprise-ext/esg-carbon'));
     } catch (e) {
       setMsg(`加载建模数据失败：${String(e)}`);
     } finally {
@@ -151,21 +191,23 @@ export const MfgModelingHubPanel: React.FC = () => {
 
   const switchGroup = (next: HubGroup) => {
     setGroup(next);
-    setSub(next === 'wave4a' ? 'm1' : 'm3');
+    if (next === 'wave4a') setSub('m1');
+    else if (next === 'wave4b') setSub('m3');
+    else setSub('m18');
   };
 
-  const activeTabs = group === 'wave4a' ? WAVE4A_TABS : WAVE4B_TABS;
+  const activeTabs = group === 'wave4a' ? WAVE4A_TABS : group === 'wave4b' ? WAVE4B_TABS : WAVE4C_TABS;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: 16 }}>制造与供应链核心建模中心（M1–M17）</h3>
+          <h3 style={{ margin: 0, fontSize: 16 }}>制造、供应链与经营合规建模中心（M1–M25）</h3>
           <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-            覆盖产品族/半成品/换线CIP/OEE/FEFO/客户PO/BOM谱系（M1–M14）与渠道压货/促销/模具/技能/能源/供应商/返工/调拨/委外（M3–M17）。
+            覆盖核心制造建模（M1–M14）、供应链与资源扩展（M3–M17）及质量/成本/生命周期/物流/设备PM/ESG（M18–M25）。
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             className={group === 'wave4a' ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
             onClick={() => switchGroup('wave4a')}
@@ -177,6 +219,12 @@ export const MfgModelingHubPanel: React.FC = () => {
             onClick={() => switchGroup('wave4b')}
           >
             供应链与资源扩展 (M3/M4/M8–M11/M15–M17)
+          </button>
+          <button
+            className={group === 'wave4c' ? 'btn-primary btn-xs' : 'btn-ghost btn-xs'}
+            onClick={() => switchGroup('wave4c')}
+          >
+            经营与合规扩展 (M18/M19/M22–M25)
           </button>
         </div>
       </div>
@@ -219,6 +267,13 @@ export const MfgModelingHubPanel: React.FC = () => {
       {sub === 'm15' && <M15CoproductReworkTab rules={m15Data.rules} onMsg={setMsg} onReload={reloadCurrent} />}
       {sub === 'm16' && <M16TransfersTab transfers={m16Data.transfers} inTransitTotal={m16Data.summary.in_transit_total_qty} onMsg={setMsg} onReload={reloadCurrent} />}
       {sub === 'm17' && <M17SubcontractTab orders={m17Data.orders} totalPlan={m17Data.summary.total_plan_qty} totalFee={m17Data.summary.total_fee_yuan} onMsg={setMsg} onReload={reloadCurrent} />}
+
+      {sub === 'm18' && <M18QualityMrbTab records={m18Data.records} pendingCount={m18Data.summary.pending_hold_count} holdTotal={m18Data.summary.qa_hold_total_qty} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm19' && <M19CostVarianceTab rows={m19Data.rows} monthlyVar={m19Data.summary.monthly_cost_variance_yuan} lowMarginCount={m19Data.summary.low_margin_alert_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm22' && <M22NpiEolTab items={m22Data.items} npiCount={m22Data.summary.npi_count} eolRiskYuan={m22Data.summary.eol_obsolete_risk_yuan} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm23' && <M23LogisticsLoadsTab loads={m23Data.loads} lowFillCount={m23Data.summary.low_fill_alert_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm24' && <M24EquipmentPmTab equipments={m24Data.equipments} shortageCount={m24Data.summary.spare_shortage_count} onMsg={setMsg} onReload={reloadCurrent} />}
+      {sub === 'm25' && <M25EsgCarbonTab records={m25Data.records} totalCo2={m25Data.summary.total_tco2e} overTargetCount={m25Data.summary.over_target_factory_count} avgGreenPct={m25Data.summary.avg_green_power_pct} onMsg={setMsg} onReload={reloadCurrent} />}
     </div>
   );
 };
