@@ -475,7 +475,10 @@ def _solve_single_plan(
             raw_plan_qty = max(1.0, float(j.get("plan_qty") or 1.0))
             comp_qty = max(0.0, min(raw_plan_qty, float(j.get("completed_qty") or 0.0)))
             rem_ratio = max(0.05, (raw_plan_qty - comp_qty) / raw_plan_qty) if comp_qty < raw_plan_qty else 0.05
-            dur_h = round(float(j["plan_hours"]) * rem_ratio, 2)
+            raw_dur_h = round(float(j["plan_hours"]) * rem_ratio, 2)
+            ov_ratio = max(0.0, min(0.8, float(j.get("overlap_ratio") if j.get("overlap_ratio") is not None else 0.0)))
+            tb_saved_h = round(raw_dur_h * min(0.4, ov_ratio * 0.5), 2) if ov_ratio > 0 else 0.0
+            dur_h = round(max(1.0, raw_dur_h - tb_saved_h), 2) if tb_saved_h > 0 else raw_dur_h
             due_idx = _day_index(str(j["due_date"]), week_start, max_day=max_day)
 
             # KB-014 真正锁定原位：若冻结工单在生效排程中已有锁定时间槽，原封不动保留起止时间
@@ -693,8 +696,9 @@ def _solve_single_plan(
                 "wip_split_recommended": bool(float(j.get("completed_qty") or 0.0) > 0 and (str(j["mo_id"]) in freeze_broken_mos or bool(line_windows))),
                 "pinned_start_hour": j.get("pinned_start_hour"),
                 "station_slot": max(1, int(j.get("station_slot") or 1)),
-                "overlap_ratio": round(float(j.get("overlap_ratio") if j.get("overlap_ratio") is not None else 0.0), 2),
-                "transfer_batch_saved_h": round(dur_h * min(0.5, float(j.get("overlap_ratio") or 0.0)), 2) if float(j.get("overlap_ratio") or 0.0) > 0 else 0.0,
+                "overlap_ratio": round(ov_ratio, 2),
+                "transfer_batch_saved_h": tb_saved_h,
+                "raw_plan_hours": raw_dur_h,
                 "stage_segments": [],
                 "ss_borrow_qty": round(float(j.get("ss_borrow_qty") or 0.0), 1),
                 "ss_replenish_date": str(j.get("ss_replenish_date") or ""),

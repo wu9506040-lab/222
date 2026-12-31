@@ -256,7 +256,7 @@ export default function DemandPage() {
     const skuParam = searchParams.get('sku');
     const wkParam = searchParams.get('week');
     const openParam = searchParams.get('open');
-    if (wkParam) setSelectedWeek(wkParam.slice(0, 10));
+    if (wkParam) { const normWk = wkParam.slice(0, 10); const wks = board?.weeks ?? []; setSelectedWeek(wks.length === 0 || wks.includes(normWk) ? normWk : (wks.filter((w) => w <= normWk).slice(-1)[0] || wks[0])); }
     if (openParam === 'ledger') setLedgerOpen(true);
     if (openParam === 'config') setFcConfigOpen(true);
     if (skuParam) {
@@ -367,27 +367,18 @@ export default function DemandPage() {
     ledgerPull = activeBoard.blocks.reduce((acc, b) => acc + Number(b.pullforward_qty || 0), 0);
     ledgerTotal = activeBoard.blocks.reduce((acc, b) => acc + Number(b.consensus_qty || 0), 0);
   } else {
-    const perWeek = new Map<string, { base: number; factor: number; activity: number; pull: number }>();
+    const perWeek = new Map<string, { base: number; factor: number; activity: number; pull: number; total: number }>();
     horizonRows.forEach((r) => {
-      const w = perWeek.get(r.week_start) || { base: 0, factor: 0, activity: 0, pull: 0 };
-      w.base += Number(r.baseline_qty || 0);
-      w.factor += Number(r.factor_qty ?? Math.max(0, Number(r.current_qty || 0) - Number(r.baseline_qty || 0)));
-      // 周度明细 event_qty 为净事件影响（含负向促后透支回落）：拆分列示，保证抽屉逐项可加总闭合
-      const evt = Number(r.event_qty || 0);
-      w.activity += Math.max(0, evt);
-      w.pull += Math.max(0, -evt);
+      const w = perWeek.get(r.week_start) || { base: 0, factor: 0, activity: 0, pull: 0, total: 0 };
+      const curQ = Number(r.current_qty || 0); const baseQ = Number(r.baseline_qty || 0); const evt = Number(r.event_qty || 0);
+      w.base += baseQ; w.activity += Math.max(0, evt); w.pull += Math.max(0, -evt); w.total += curQ;
+      w.factor += r.factor_qty != null ? Number(r.factor_qty) : (curQ - baseQ - evt);
       perWeek.set(r.week_start, w);
     });
     perWeek.forEach((w) => {
-      const bi = Math.round(w.base);
-      const fi = Math.round(w.factor);
-      const ai = Math.round(w.activity);
-      const pi = Math.round(w.pull);
-      ledgerBase += bi;
-      ledgerFactor += fi;
-      ledgerEvent += ai;
-      ledgerPull += pi;
-      ledgerTotal += bi + fi + ai - pi;
+      const bi = Math.round(w.base); const ai = Math.round(w.activity); const pi = Math.round(w.pull); const ti = Math.round(w.total);
+      const fi = ti - bi - ai + pi;
+      ledgerBase += bi; ledgerFactor += fi; ledgerEvent += ai; ledgerPull += pi; ledgerTotal += ti;
     });
   }
   const ledgerFormulaPlain = `基线 ${fmtNum(ledgerBase, 0)} + 季节/因子 ${fmtSignedQty(ledgerFactor)} + 活动 ${fmtSignedQty(ledgerEvent)}${ledgerManual !== 0 ? ` + 人工调整 ${fmtSignedQty(ledgerManual)}` : ''} − 促后透支 ${fmtNum(ledgerPull, 0)} = ${fmtNum(ledgerTotal, 0)}`;

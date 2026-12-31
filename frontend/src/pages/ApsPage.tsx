@@ -79,7 +79,7 @@ export default function ApsPage() {
   const asOfDate = useAsOfDate();
   const factoryLabel = useFactoryLabel();
 
-  const [highlightMoId, setHighlightMoId] = useState<string>(''); const [selectedMoIds, setSelectedMoIds] = useState<string[]>([]); const [redoStack, setRedoStack] = useState<Array<{ mo_id: string; line_code: string; start_date: string }>>([]);
+  const [highlightMoId, setHighlightMoId] = useState<string>(''); const [highlightLineCode, setHighlightLineCode] = useState<string>(''); const [freezeDragNotice, setFreezeDragNotice] = useState<{ reason: string; actionPath: string; moId?: string } | null>(null); const [selectedMoIds, setSelectedMoIds] = useState<string[]>([]); const [redoStack, setRedoStack] = useState<Array<{ mo_id: string; line_code: string; start_date: string }>>([]);
   const [directEditMode, setDirectEditMode] = useState<boolean>(true);
   const [peakToggleBusy, setPeakToggleBusy] = useState<boolean>(false);
   const [peakPreview, setPeakPreview] = useState<{
@@ -1537,8 +1537,9 @@ export default function ApsPage() {
       setSearch(skuParam);
     }
     if (lineParam) {
-      setLineFocusFilter(lineParam);
+      setLineFocusFilter(lineParam); setHighlightLineCode(lineParam);
       setExpandedLines((prev) => new Set([...prev, lineParam]));
+      window.setTimeout(() => { document.querySelector<HTMLElement>(`[data-line="${lineParam}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 220);
     }
     if (weekParam && /^\d{4}-\d{2}-\d{2}$/.test(weekParam)) {
       setGanttStart(weekParam);
@@ -1842,10 +1843,10 @@ export default function ApsPage() {
         if (res) pushToast('ok', `沙箱态已更新 ${selectedJob.mo_id} 多工序重叠 ${editOverlapPct}% · 工位${editStationSlot}`);
         return;
       }
-      const res = await apiPut<{ overview: ApsOverviewV3 }>(`/aps/work-orders/${selectedJob.mo_id}/overlap`, payload);
-      setData(res.overview);
-      refreshAll();
-      pushToast('ok', `已更新 ${selectedJob.mo_id}：前道→后道重叠 ${editOverlapPct}% · 并发工位 ${editStationSlot}`);
+      const res = await apiPut<{ before_hours?: number; after_hours?: number; saved_hours?: number; after_end?: string; overview: ApsOverviewV3 }>(`/aps/work-orders/${selectedJob.mo_id}/overlap`, payload);
+      setData(res.overview); refreshAll();
+      const hTxt = res.before_hours != null && res.after_hours != null ? `（工时 ${res.before_hours}h → ${res.after_hours}h${res.saved_hours ? `，压缩 ${res.saved_hours}h` : ''}${res.after_end ? ` · 完工 ${res.after_end}` : ''}）` : '';
+      pushToast('ok', `已应用 ${selectedJob.mo_id} 重叠 ${editOverlapPct}% · 工位${editStationSlot}${hTxt}`, { label: '撤销', onClick: () => void handleUndoRef.current(false) });
     } catch (e: unknown) {
       pushToast('err', `调整多工序重叠失败：${e instanceof Error ? e.message : '未知错误'}`);
     } finally {
@@ -2094,8 +2095,8 @@ export default function ApsPage() {
 
   async function handleSaveMove() {
     if (!selectedJob) return;
-    if (isJobInFreezeZone(selectedJob, freezeDays)) {
-      pushToast('warn', '冻结期工单不可直接移动');
+    if (isJobInFreezeZone(selectedJob, freezeDays, freezeMode)) {
+      pushToast('warn', `🔒 ${selectedJob.mo_id} 处于前 ${freezeDays} 天冻结区，禁止改线/改交期（请先点击顶部「主管授权临时解冻」）`);
       return;
     }
     setSavingMove(true);
@@ -2126,15 +2127,14 @@ export default function ApsPage() {
         }
         return;
       }
-      await apiPost(`/aps/work-orders/${selectedJob.mo_id}/move`, {
-        new_line_code: editLine,
-        new_due_date: editDueDate,
-        actor: currentUser.display_name,
+      const res = await apiPost<{ from_due_date?: string; to_due_date?: string; updated_job?: ApsJob | null; kpi_summary?: { on_time_rate?: number }; overview?: ApsOverviewV3 }>(`/aps/work-orders/${selectedJob.mo_id}/move`, {
+        new_line_code: editLine, new_due_date: editDueDate, factory, horizon_days: horizonDaysState, actor: currentUser.display_name,
       });
-      pushToast('ok', `已调整 ${selectedJob.mo_id} 至 ${editLine} · 交期 ${editDueDate}`);
-      const refreshed = await apiGet<ApsOverviewV3>('/aps/overview', { factory, horizon_days: horizonDaysState });
-      setData(refreshed);
+      if (res.overview) setData(res.overview);
+      else setData(await apiGet<ApsOverviewV3>('/aps/overview', { factory, horizon_days: horizonDaysState }));
       refreshAll();
+      const uj = res.updated_job; const stTxt = uj ? `（排程 ${uj.start_date || '待排'}→${uj.end_date || '—'} · ${uj.on_time ? '准时' : '延期预警'}）` : '';
+      pushToast('ok', `已重排 ${selectedJob.mo_id} → ${editLine} · 交期 ${res.from_due_date || selectedJob.due_date} → ${editDueDate}${stTxt}`, { label: '撤销', onClick: () => void handleUndoRef.current(false) });
     } catch (e: unknown) {
       pushToast('err', `改线/移日失败：${e instanceof Error ? e.message : '未知错误'}`);
     } finally {
@@ -2257,6 +2257,7 @@ export default function ApsPage() {
     setDraggingMoId,
     setLiveRipple,
     pushToast,
+    onFreezeBlocked: (info) => setFreezeDragNotice(info),
     handleDragMove,
   });
 
@@ -2619,6 +2620,7 @@ export default function ApsPage() {
         selectedMoId={selectedMoId}
         onSelectMo={(moId) => setSelectedMoId(moId)}
         canUndo={canUndo} undoCount={sandbox.active ? sandboxOpsCount : liveUndoStack.length} lastUndoLabel={lastUndoLabel} onUndo={() => { void handleUndo(false); }}
+        freezeDragNotice={freezeDragNotice} onDismissFreezeDragNotice={() => setFreezeDragNotice(null)} onOpenFreezeConfig={() => navigate('/config?tab=rules')}
       >
           {/* 各产线双层泳道（父行：产线汇总 + 日产能条；子行：展开后的独立 SKU 行） */}
           <ApsGanttSwimlanes
@@ -2642,7 +2644,7 @@ export default function ApsPage() {
             setParallelAddLine={setParallelAddLine}
             setRateModalTarget={setRateModalTarget}
             ensureEditableAndRun={ensureEditableAndRun}
-            fjspNetwork={effectiveData?.fjsp_network}
+            fjspNetwork={effectiveData?.fjsp_network} highlightLineCode={highlightLineCode}
             renderTrackBlocks={renderTrackBlocks}
           />
 
@@ -2729,7 +2731,7 @@ export default function ApsPage() {
         setEditStationSlot={setEditStationSlot}
         editManualNote={editManualNote}
         setEditManualNote={setEditManualNote}
-        onSaveOverlapAndStation={() => { void handleSaveOverlapAndStation(); }}
+        onSaveOverlapAndStation={() => { void handleSaveOverlapAndStation(); }} canUndoOverlap={canUndo} onUndoOverlap={() => { void handleUndo(false); }}
         partialFirstQty={partialFirstQty}
         setPartialFirstQty={setPartialFirstQty}
         partialBackDue={partialBackDue}

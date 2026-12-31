@@ -11,6 +11,8 @@ class WorkOrderMoveReq(BaseModel):
     new_line_code: str | None = None
     new_due_date: str | None = None
     new_priority: str | None = None
+    factory: str = "all"
+    horizon_days: int = 14
     actor: str = "排程员"
 
 

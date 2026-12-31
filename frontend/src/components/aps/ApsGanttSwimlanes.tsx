@@ -31,6 +31,7 @@ export interface ApsGanttSwimlanesProps {
   setRateModalTarget: (target: { skuId: string; skuName: string; lineCode: string; lineName: string; currentRate: number } | null) => void;
   ensureEditableAndRun: (actionLabel: string, fn: () => void) => Promise<void>;
   fjspNetwork?: FjspRoutingNetwork;
+  highlightLineCode?: string;
   onInspectSkuRouting?: (skuId: string) => void;
   renderTrackBlocks: (
     blocks: PlacedBlock[],
@@ -65,12 +66,15 @@ export const ApsGanttSwimlanes = memo(function ApsGanttSwimlanes({
   setRateModalTarget,
   ensureEditableAndRun,
   fjspNetwork,
+  highlightLineCode = '',
   onInspectSkuRouting,
   renderTrackBlocks,
 }: ApsGanttSwimlanesProps) {
   const { platformCaps } = useAppContext();
   const isFoodPack = (platformCaps?.active_pack_id || 'fmcg_food') === 'fmcg_food';
   const [pinnedLines, setPinnedLines] = useState<Set<string>>(() => new Set());
+  const [clickedHighlightLine, setClickedHighlightLine] = useState<string>('');
+  const activeHighlightLine = clickedHighlightLine || highlightLineCode;
   const togglePinLine = (code: string) => setPinnedLines((prev) => {
     const next = new Set(prev);
     if (next.has(code)) next.delete(code);
@@ -115,8 +119,10 @@ export const ApsGanttSwimlanes = memo(function ApsGanttSwimlanes({
       <ApsLineLoadOverview
         lines={linesOrderedForGantt.map((l) => ({ line_code: l.line_code, line_name: l.line_name, load_pct: l.load_pct, job_count: l.job_count }))}
         onSelectLine={(code) => {
-          const el = document.querySelector<HTMLElement>(`[data-gantt-line="${code}"], [data-line-cal-pill="${code}"]`);
+          setClickedHighlightLine(code);
+          const el = document.querySelector<HTMLElement>(`[data-line="${code}"], [data-line-group="${code}"]`);
           el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          window.setTimeout(() => setClickedHighlightLine((cur) => (cur === code ? '' : cur)), 3600);
         }}
         defaultExpanded={false}
       />
@@ -154,7 +160,7 @@ export const ApsGanttSwimlanes = memo(function ApsGanttSwimlanes({
                 </div>
               );
             })()}
-            <div className={`v3-gantt-lane ${lineHasOverload ? 'is-line-overloaded' : ''} ${dragLaneCls}`} data-line={line.line_code}>
+            <div className={`v3-gantt-lane ${lineHasOverload ? 'is-line-overloaded' : ''} ${dragLaneCls} ${activeHighlightLine === line.line_code ? 'is-line-highlighted' : ''}`} data-line={line.line_code} data-line-highlighted={activeHighlightLine === line.line_code ? '1' : '0'}>
               <div className="v3-gantt-lane-col is-line">
                 <div className="v3-lane-name">
                   <button

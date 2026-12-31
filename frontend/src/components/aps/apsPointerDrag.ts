@@ -33,7 +33,8 @@ export interface CreatePointerJobDragParams {
   suppressClickMoRef: MutableRefObject<string | null>;
   setDraggingMoId: (moId: string | null) => void;
   setLiveRipple: (updater: LiveRippleResult | null | ((cur: LiveRippleResult | null) => LiveRippleResult | null)) => void;
-  pushToast: (kind: 'ok' | 'err' | 'info' | 'warn', msg: string) => void;
+  pushToast: (kind: 'ok' | 'err' | 'info' | 'warn', msg: string, action?: { label: string; onClick: () => void }) => void;
+  onFreezeBlocked?: (info: { reason: string; actionPath: string; moId?: string }) => void;
   handleDragMove: (moId: string, lineCode: string, date: string, dayIdx: number, startHour: number) => Promise<void>;
 }
 
@@ -59,6 +60,7 @@ export function createStartPointerJobDrag(params: CreatePointerJobDragParams) {
     setDraggingMoId,
     setLiveRipple,
     pushToast,
+    onFreezeBlocked,
     handleDragMove,
   } = params;
 
@@ -108,7 +110,10 @@ export function createStartPointerJobDrag(params: CreatePointerJobDragParams) {
         if (frozen) {
           pointerDragRef.current = null;
           cleanup();
-          pushToast('warn', `🔒 ${job.mo_id} 位于前 ${freezeDays} 天冻结区，禁止拖拽`);
+          const reason = `${job.mo_id} 位于前 ${freezeDays} 天硬冻结区，禁止直接拖拽`;
+          const actionPath = '可点开工单抽屉「主管授权临时解冻」，或在「配置中心 → 计划与排程规则」调整冻结天数/模式';
+          onFreezeBlocked?.({ reason, actionPath, moId: job.mo_id });
+          pushToast('warn', `🔒 ${reason}（${actionPath}）`);
           return;
         }
         if (!canEditGantt) {
@@ -205,7 +210,10 @@ export function createStartPointerJobDrag(params: CreatePointerJobDragParams) {
         }, 120);
         if (commit && lr && lr.date) {
           if (lr.isForbidden) {
-            pushToast('warn', `🔒 ${lr.forbiddenReason || '冻结区禁落，已自动回弹'}`);
+            const reason = lr.forbiddenReason || `目标日期 ${lr.date}（D${lr.dayIdx + 1}）位于前 ${freezeDays} 天冻结区，已自动回弹`;
+            const actionPath = `请拖至 D${freezeDays + 1} 及以后弹性区，或在「配置中心 → 计划与排程规则」开启冻结期空闲槽插单`;
+            onFreezeBlocked?.({ reason, actionPath, moId: pd.moId });
+            pushToast('warn', `🔒 ${reason}（${actionPath}）`);
           } else {
             void handleDragMove(pd.moId, lr.lineCode, lr.date, lr.dayIdx, lr.startHour);
           }

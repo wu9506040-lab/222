@@ -66,6 +66,13 @@ export function InfoTip({
         setOpen(true);
       }}
       onBlur={() => setOpen(false)}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        updatePos();
+        setOpen((v) => !v);
+      }}
       style={{
         display: 'inline-flex',
         alignItems: 'center',

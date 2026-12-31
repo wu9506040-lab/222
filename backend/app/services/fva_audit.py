@@ -373,6 +373,10 @@ def get_bias_correction_preview(
     after_total = 0.0
     excess_cases = 0.0
     freed_capital = 0.0
+    full_excess_cases = 0.0
+    full_excess_capital = 0.0
+    # 真实偏差对应的全量多备/少备比例：高估 +b% 时多备占比 = b/(100+b)；低估 -b% 时缺口占比 = b/100
+    full_bias_ratio = (bias_4w / (100.0 + bias_4w)) if bias_4w > 0 else (bias_4w / 100.0)
     by_cat: dict[str, dict[str, float]] = defaultdict(lambda: {"before": 0.0, "delta": 0.0, "capital": 0.0})
     by_channel: dict[str, dict[str, float]] = defaultdict(lambda: {"before": 0.0, "delta": 0.0, "capital": 0.0})
     for r in weekly_rows:
@@ -385,10 +389,13 @@ def get_bias_correction_preview(
         delta = qty - new_qty
         meta = sku_meta.get(sid) or {"category": "其他", "main_channel": "默认渠道", "unit_cost": 45.0}
         cap_delta = delta * float(meta["unit_cost"])
+        full_delta = qty * full_bias_ratio if triggered else 0.0
         before_total += qty
         after_total += new_qty
         excess_cases += delta
         freed_capital += cap_delta
+        full_excess_cases += full_delta
+        full_excess_capital += full_delta * float(meta["unit_cost"])
         by_cat[meta["category"]]["before"] += qty
         by_cat[meta["category"]]["delta"] += delta
         by_cat[meta["category"]]["capital"] += cap_delta
@@ -418,6 +425,9 @@ def get_bias_correction_preview(
         "after_8w_total": round(after_total, 1),
         "excess_cases_8w": round(excess_cases, 1),
         "freed_capital_yuan": round(freed_capital, 0),
+        "full_excess_cases_8w": round(full_excess_cases, 1),
+        "full_excess_capital_yuan": round(full_excess_capital, 0),
+        "cost_basis_note": "按各 SKU 单位生产成本核算（区别于销售金额）",
         "category_drivers": sorted(
             [
                 {

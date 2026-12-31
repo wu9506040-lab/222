@@ -138,9 +138,26 @@ export function TermTip({ term, label, className = '' }: TermTipProps) {
       onMouseLeave={handleClose}
       onFocus={handleOpen}
       onBlur={handleClose}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (open) handleClose();
+        else handleOpen();
+      }}
     >
       <span className="term-tip-label">{display}</span>
-      <span className="term-tip-q" aria-hidden="true">?</span>
+      <span
+        className="term-tip-q"
+        aria-hidden="true"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (open) handleClose();
+          else handleOpen();
+        }}
+      >?</span>
       {open && typeof document !== 'undefined' && createPortal(
         <span
           className={`term-tip-popover is-portal ${pos.placeBelow ? 'is-below' : 'is-above'}`}

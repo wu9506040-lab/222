@@ -76,6 +76,7 @@ export default function CockpitPage() {
   const { version, factory, setFactory, mode, refreshTick, simState, sandbox, startEventSandbox, openGlobalSim, pushToast, currentUser, refreshAll } = useAppContext();
   const asOfDate = useAsOfDate();
   const chartCardRef = useRef<HTMLElement | null>(null);
+  const fetchSeqRef = useRef(0);
   const [data, setData] = useState<CockpitV3 | null>(null);
   const [isFetching, setIsFetching] = useState(false);
   const [metric, setMetric] = useState<Metric>(() => (searchParams.get('metric') === 'amount' ? 'amount' : 'qty'));
@@ -134,12 +135,14 @@ export default function CockpitPage() {
       setFallbackLineBars([]);
       return;
     }
-    let alive = true;
+    const ac = new AbortController();
     apiGet<{ active_plan?: { line_summary?: { line_code: string; line_name: string; load_pct: number }[] } }>(
       `/aps/overview?factory=${encodeURIComponent(factory)}&horizon_days=14`,
+      undefined,
+      { signal: ac.signal },
     )
       .then((res) => {
-        if (!alive) return;
+        if (ac.signal.aborted) return;
         const rows = (res?.active_plan?.line_summary || []).slice(0, 7).map((x) => ({
           line_code: String(x.line_code || ''),
           line_name: String(x.line_name || x.line_code || ''),
@@ -148,9 +151,7 @@ export default function CockpitPage() {
         setFallbackLineBars(rows);
       })
       .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    return () => { ac.abort(); };
   }, [data, factory]);
 
   const hasCustomFilters =
@@ -183,10 +184,11 @@ export default function CockpitPage() {
     if (dateEnd) next.set('to', dateEnd);
     if (category !== 'all') next.set('cat', category);
     if (view !== 'balance') next.set('view', view);
-    if (next.toString() !== searchParams.toString()) {
+    const curQs = typeof window !== 'undefined' ? window.location.search.replace(/^\?/, '') : '';
+    if (next.toString() !== curQs) {
       setSearchParams(next, { replace: true });
     }
-  }, [metric, granularityChoice, rollingWindow, dateStart, dateEnd, category, view, searchParams, setSearchParams]);
+  }, [metric, granularityChoice, rollingWindow, dateStart, dateEnd, category, view, setSearchParams]);
 
   const toggleSeries = (key: string) => {
     setHiddenSeries((prev) => {
@@ -202,6 +204,7 @@ export default function CockpitPage() {
       pushToast('err', dateCheck.error || '起止日期无效');
       return;
     }
+    const seq = ++fetchSeqRef.current;
     const ctrl = new AbortController();
     setError('');
     setIsFetching(true);
@@ -219,12 +222,12 @@ export default function CockpitPage() {
       { signal: ctrl.signal },
     )
       .then((res) => {
-        if (ctrl.signal.aborted) return;
+        if (ctrl.signal.aborted || seq !== fetchSeqRef.current) return;
         setData(res);
         setIsFetching(false);
       })
       .catch((e) => {
-        if (isAbortError(e) || ctrl.signal.aborted) return;
+        if (isAbortError(e) || ctrl.signal.aborted || seq !== fetchSeqRef.current) return;
         setIsFetching(false);
         setError((e as Error).message);
       });
@@ -828,8 +831,8 @@ export default function CockpitPage() {
           : []),
         { label: '全网成品库存货值', value: `¥${fmtNum(inventoryValue / 10000, 1)} 万` },
       ],
-      hoverBullets: ['点击进入「产销平衡」可查看 6 仓余量调拨或一键生成缺货补产工单自动排产。'],
-      hoverRoute: '/sop',
+      hoverBullets: ['点击进入「产销平衡」对应库存/齐套页签，可查看 6 仓余量调拨或一键生成缺货补产工单自动排产。'],
+      hoverRoute: kpis.material_gap_orders > 0 ? '/sop?tab=material' : '/sop?tab=product',
     },
     {
       key: 'production',
@@ -914,7 +917,7 @@ export default function CockpitPage() {
         { label: '均衡后净缺口', value: `${fmtNum(kpis.net_gap_after_balance ?? kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units, 0)} ${_uom}`, tone: (kpis.net_gap_after_balance ?? kpis.net_gap_after_prebuild ?? kpis.capacity_gap_units) > 0 ? 'warn' : 'ok' },
       ],
       hoverBullets: ['旺季产能不足时，系统自动在前方空闲周提前多做一部分，用库存缓冲替代临时加班。'],
-      hoverRoute: '/sop',
+      hoverRoute: '/sop?tab=balance',
     },
     {
       key: 'forecast_quality',

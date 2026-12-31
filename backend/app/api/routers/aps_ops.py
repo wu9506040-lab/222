@@ -466,6 +466,8 @@ def aps_move_work_order(
                     new_line_code=body.new_line_code,
                     new_due_date=body.new_due_date,
                     new_priority=body.new_priority,
+                    factory=body.factory,
+                    horizon_days=body.horizon_days,
                     actor=trusted_actor_name(_user),
                 )
             )

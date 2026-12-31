@@ -495,31 +495,29 @@ def update_wo_overlap_and_station(
     new_slot = max(1, min(6, int(station_slot))) if station_slot is not None else cur_slot
     new_note = str(manual_override_note) if manual_override_note is not None else cur_note
 
+    _pick = lambda o: next((x for x in ((o.get("active_plan") or {}).get("items") or []) if str(x.get("mo_id")) == mo_id), None)
+    b_it = _pick(aps.get_aps_overview(conn, factory=factory, horizon_days=14, include_alternatives=False))
+    before_hours = round(float((b_it or {}).get("plan_hours") or row["plan_hours"] or 0.0), 2)
+    before_end = f"{b_it.get('end_date', '')} {b_it.get('clock_end', '')}".strip() if b_it else ""
     snap_id = _dep(deps, "_snapshot_before_aps_mutation")(conn, f"微调多工序重叠/工位：{mo_id} (重叠{int(new_ov*100)}% · 工位{new_slot})", mo_id, actor)
-    work_order_repo.update_work_order_fields(
-        conn, mo_id, {"overlap_ratio": new_ov, "station_slot": new_slot, "manual_override_note": new_note}
-    )
+    work_order_repo.update_work_order_fields(conn, mo_id, {"overlap_ratio": new_ov, "station_slot": new_slot, "manual_override_note": new_note})
     if new_slot >= 2:
-        lc = str(row["line_code"])
-        capacity_repo.ensure_min_parallel_stations(conn, lc, new_slot)
+        capacity_repo.ensure_min_parallel_stations(conn, str(row["line_code"]), new_slot)
     ov = _dep(deps, "_refresh_aps_after_mutation")(conn, factory=factory, horizon_days=14)
+    a_it = _pick(ov)
+    after_hours = round(float((a_it or {}).get("plan_hours") or before_hours), 2)
+    after_end = f"{a_it.get('end_date', '')} {a_it.get('clock_end', '')}".strip() if a_it else before_end
+    saved_hours = round(float((a_it or {}).get("transfer_batch_saved_h") or 0.0), 2)
     append_audit(
-        conn,
-        actor=actor,
-        action_type="微调多工序重叠与工位",
-        target_obj=mo_id,
-        before_val=f"重叠 {int(cur_ov*100)}% · 工位{cur_slot}",
-        after_val=f"重叠 {int(new_ov*100)}% · 工位{new_slot}",
-        approval_status="已生效",
-        notes=new_note or f"快照 {snap_id}",
+        conn, actor=actor, action_type="微调多工序重叠与工位", target_obj=mo_id,
+        before_val=f"重叠 {int(cur_ov*100)}% · 工位{cur_slot} · 工时 {before_hours}h",
+        after_val=f"重叠 {int(new_ov*100)}% · 工位{new_slot} · 工时 {after_hours}h（压缩 {saved_hours}h）",
+        approval_status="已生效", notes=new_note or f"快照 {snap_id}",
     )
     return {
-        "mo_id": mo_id,
-        "overlap_ratio": new_ov,
-        "station_slot": new_slot,
-        "manual_override_note": new_note,
-        "snapshot_id": snap_id,
-        "overview": ov,
+        "mo_id": mo_id, "overlap_ratio": new_ov, "station_slot": new_slot, "manual_override_note": new_note,
+        "before_hours": before_hours, "after_hours": after_hours, "saved_hours": saved_hours,
+        "before_end": before_end, "after_end": after_end, "snapshot_id": snap_id, "overview": ov,
     }
 
 

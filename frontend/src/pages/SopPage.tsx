@@ -194,6 +194,8 @@ export default function SopPage() {
       setSevFilter('expiry');
     } else if (tab === 'product') {
       setView('product');
+    } else if (tab === 'balance') {
+      setView('balance');
     }
     if (skuParam) {
       setView('product');

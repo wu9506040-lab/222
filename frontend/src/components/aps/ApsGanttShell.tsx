@@ -71,6 +71,9 @@ export interface ApsGanttShellProps {
   undoCount?: number;
   lastUndoLabel?: string;
   onUndo?: () => void;
+  freezeDragNotice?: { reason: string; actionPath: string; moId?: string } | null;
+  onDismissFreezeDragNotice?: () => void;
+  onOpenFreezeConfig?: () => void;
   children: ReactNode;
 }
 
@@ -134,6 +137,9 @@ export function ApsGanttShell({
   undoCount = 0,
   lastUndoLabel = '',
   onUndo,
+  freezeDragNotice = null,
+  onDismissFreezeDragNotice,
+  onOpenFreezeConfig,
   children,
 }: ApsGanttShellProps) {
   const plannedIds = allJobs
@@ -144,6 +150,7 @@ export function ApsGanttShell({
   const [viewMode, setViewMode] = useState<GanttViewMode>('resource');
   const [focusSkuId, setFocusSkuId] = useState<string>('');
   const [profileSkuId, setProfileSkuId] = useState<string>('');
+  const [orderFilterReq, setOrderFilterReq] = useState<{ mode: 'all' | 'multi_op' | 'multi_bom' | 'vtype_div'; seq: number }>({ mode: 'all', seq: 0 });
   const fjspNet = effectiveData?.fjsp_network;
   const effFocusSku = focusSkuRequest || focusSkuId;
   const linkedMos = selectedMoId && fjspNet?.mo_network_map ? (fjspNet.mo_network_map[selectedMoId] ?? []) : [];
@@ -390,12 +397,75 @@ export function ApsGanttShell({
             工艺能力矩阵{fjspNet ? ` (${fjspNet.summary.work_center_count})` : ''}
           </button>
         </div>
-        {viewMode === 'resource' && (
-          <button type="button" className="btn btn-xs btn-ghost" data-aps-legend-toggle="1" onClick={() => setShowLegend((v) => !v)}>
-            {showLegend ? '▾ 收起色块图例' : '? 展开 11 色图例说明'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn btn-xs ${viewMode === 'order_routing' && orderFilterReq.mode === 'vtype_div' ? 'btn-primary' : 'btn-soft'}`}
+            data-aps-quick-va="1"
+            onClick={() => {
+              setFocusSkuId('');
+              setViewMode('order_routing');
+              setOrderFilterReq((p) => ({ mode: 'vtype_div', seq: p.seq + 1 }));
+            }}
+            title="直达 V 型共前道分流与 A 型合流汇聚组"
+          >
+            🔀 V/A 分流汇聚 (V:{fjspNet?.divergent_groups?.length ?? 0} · A:{fjspNet?.convergent_groups?.length ?? 0})
           </button>
-        )}
+          <button
+            type="button"
+            className="btn btn-xs btn-soft"
+            data-aps-quick-sku-profile="1"
+            onClick={() => {
+              const selJob = selectedMoId ? allJobs.find((j) => j.mo_id === selectedMoId) : null;
+              const targetSku = selJob?.sku_id || effFocusSku || allJobs[0]?.sku_id || '';
+              if (targetSku) setProfileSkuId(targetSku);
+              else pushToast('info', '当前暂无可查看的商品画像');
+            }}
+            title="一键打开当前选中工单或主排商品的商品画像与工艺路线"
+          >
+            📦 商品画像与工艺
+          </button>
+          {viewMode === 'resource' && (
+            <button type="button" className="btn btn-xs btn-ghost" data-aps-legend-toggle="1" onClick={() => setShowLegend((v) => !v)}>
+              {showLegend ? '▾ 收起色块图例' : '? 展开 11 色图例说明'}
+            </button>
+          )}
+        </div>
       </div>
+      {freezeDragNotice && (
+        <div
+          className="v3-network-trace-banner"
+          data-freeze-drag-banner="1"
+          style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e', marginBottom: 6 }}
+        >
+          <span>
+            <strong>🔒 冻结区拖拽已拦截：</strong>{freezeDragNotice.reason} · <em>{freezeDragNotice.actionPath}</em>
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            {freezeDragNotice.moId && onSelectMo && (
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                data-freeze-open-mo="1"
+                onClick={() => { onSelectMo(freezeDragNotice.moId!); onDismissFreezeDragNotice?.(); }}
+              >
+                打开工单授权解冻
+              </button>
+            )}
+            {onOpenFreezeConfig && (
+              <button
+                type="button"
+                className="btn btn-xs btn-soft"
+                data-freeze-open-cfg="1"
+                onClick={() => { onOpenFreezeConfig(); onDismissFreezeDragNotice?.(); }}
+              >
+                去配置冻结规则
+              </button>
+            )}
+            <button type="button" className="btn btn-xs btn-ghost" onClick={onDismissFreezeDragNotice}>知道了</button>
+          </div>
+        </div>
+      )}
       {linkedMos.length > 0 && selectedMoId && (
         <div className="v3-network-trace-banner" data-network-trace-banner="1">
           <span>
@@ -504,6 +574,8 @@ export function ApsGanttShell({
               onSelectMo={(moId) => onSelectMo?.(moId)}
               onClearFocusSku={() => { setFocusSkuId(''); onClearFocusSkuRequest?.(); }}
               onOpenSkuProfile={(sid) => setProfileSkuId(sid)}
+              requestedFilterMode={orderFilterReq.mode}
+              filterRequestSeq={orderFilterReq.seq}
             />
           ) : (
             <div className="empty-state" style={{ padding: 24 }}>暂无订单/BOM 工序网络数据。</div>

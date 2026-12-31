@@ -1717,22 +1717,14 @@ def firm_rolling_planned_orders(
 
 
 def move_work_order(
-    conn: sqlite3.Connection,
-    *,
-    mo_id: str,
-    new_line_code: str | None = None,
-    new_due_date: str | None = None,
-    new_priority: str | None = None,
-    actor: str = "排程员",
+    conn: sqlite3.Connection, *, mo_id: str, new_line_code: str | None = None,
+    new_due_date: str | None = None, new_priority: str | None = None,
+    factory: str = "all", horizon_days: int = 14, actor: str = "排程员",
 ) -> dict[str, Any]:
     return _aps_mutations.move_work_order(
-        conn,
-        mo_id=mo_id,
-        new_line_code=new_line_code,
-        new_due_date=new_due_date,
-        new_priority=new_priority,
-        actor=actor,
-        overview_loader=get_aps_overview,
+        conn, mo_id=mo_id, new_line_code=new_line_code, new_due_date=new_due_date,
+        new_priority=new_priority, factory=factory, horizon_days=horizon_days,
+        actor=actor, overview_loader=get_aps_overview,
     )
 
 

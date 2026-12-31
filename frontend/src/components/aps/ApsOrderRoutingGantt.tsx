@@ -14,6 +14,8 @@ export interface ApsOrderRoutingGanttProps {
   onSelectMo: (moId: string) => void;
   onClearFocusSku?: () => void;
   onOpenSkuProfile?: (skuId: string) => void;
+  requestedFilterMode?: 'all' | 'multi_op' | 'multi_bom' | 'vtype_div';
+  filterRequestSeq?: number;
 }
 
 type OrderFilter = 'all' | 'multi_op' | 'multi_bom' | 'vtype_div';
@@ -29,8 +31,10 @@ export function ApsOrderRoutingGantt({
   onSelectMo,
   onClearFocusSku,
   onOpenSkuProfile,
+  requestedFilterMode,
+  filterRequestSeq = 0,
 }: ApsOrderRoutingGanttProps) {
-  const [filterMode, setFilterMode] = useState<OrderFilter>('all');
+  const [filterMode, setFilterMode] = useState<OrderFilter>(requestedFilterMode || 'all');
   const [processFilter, setProcessFilter] = useState<string>('all');
   const [expandedSkus, setExpandedSkus] = useState<Set<string>>(() => {
     const init = new Set<string>();
@@ -39,6 +43,12 @@ export function ApsOrderRoutingGantt({
     return init;
   });
   const [expandedBomSkus, setExpandedBomSkus] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (requestedFilterMode && filterRequestSeq > 0) {
+      setFilterMode(requestedFilterMode);
+    }
+  }, [requestedFilterMode, filterRequestSeq]);
 
   useEffect(() => {
     if (focusSkuId) {

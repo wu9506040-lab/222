@@ -88,6 +88,8 @@ export interface ApsWorkOrderDrawerProps {
   editManualNote: string;
   setEditManualNote: (v: string) => void;
   onSaveOverlapAndStation: () => void;
+  canUndoOverlap?: boolean;
+  onUndoOverlap?: () => void;
 
   partialFirstQty: number;
   setPartialFirstQty: (v: number) => void;
@@ -174,6 +176,8 @@ export function ApsWorkOrderDrawer({
   editManualNote,
   setEditManualNote,
   onSaveOverlapAndStation,
+  canUndoOverlap = false,
+  onUndoOverlap,
   partialFirstQty,
   setPartialFirstQty,
   partialBackDue,
@@ -751,6 +755,45 @@ export function ApsWorkOrderDrawer({
                             ))}
                           </div>
                         )}
+                        {(() => {
+                          const curOv = Number(selectedJob.overlap_ratio ?? 0);
+                          const rawBaseH = Number((selectedJob as unknown as { raw_plan_hours?: number }).raw_plan_hours || (curOv > 0 ? selectedJob.plan_hours / Math.max(0.6, 1 - Math.min(0.4, curOv * 0.5)) : selectedJob.plan_hours) || 1);
+                          const simSavedH = editOverlapPct > 0 ? Number((rawBaseH * Math.min(0.4, (editOverlapPct / 100) * 0.5)).toFixed(2)) : 0;
+                          const simNewH = Number(Math.max(1.0, rawBaseH - simSavedH).toFixed(2));
+                          const deltaH = Number((simNewH - Number(selectedJob.plan_hours || rawBaseH)).toFixed(2));
+                          const startClock = selectedJob.clock_start || '08:00';
+                          const [sh, sm] = startClock.split(':').map((x) => Number(x) || 0);
+                          const endTotalMin = Math.round((sh * 60 + sm) + simNewH * 60);
+                          const dayShift = Math.floor(Math.max(0, endTotalMin - 8 * 60) / (12 * 60));
+                          const remMin = 8 * 60 + ((endTotalMin - 8 * 60) % (12 * 60));
+                          const simEndClock = `${String(Math.floor(remMin / 60)).padStart(2, '0')}:${String(remMin % 60).padStart(2, '0')}`;
+                          return (
+                            <div
+                              data-wo-overlap-preview="1"
+                              style={{
+                                marginBottom: 8,
+                                padding: '7px 10px',
+                                borderRadius: 6,
+                                background: deltaH < 0 ? '#ecfdf5' : '#f8fafc',
+                                border: `1px solid ${deltaH < 0 ? '#a7f3d0' : '#e2e8f0'}`,
+                                fontSize: 11.5,
+                                color: '#0f172a',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                flexWrap: 'wrap',
+                                gap: 6,
+                              }}
+                            >
+                              <span>
+                                预计工时：<b className="tnum">{fmtNum(selectedJob.plan_hours, 2)}h</b> → <b className="tnum" style={{ color: deltaH < 0 ? '#047857' : '#0f172a' }}>{fmtNum(simNewH, 2)}h</b>
+                                {simSavedH > 0 ? <em style={{ fontStyle: 'normal', color: '#047857', marginLeft: 4 }}>（重叠压缩 -{fmtNum(simSavedH, 2)}h）</em> : <em style={{ fontStyle: 'normal', color: '#64748b', marginLeft: 4 }}>（无重叠）</em>}
+                              </span>
+                              <span className="tnum" style={{ color: '#334155' }}>
+                                预计完工：{selectedJob.clock_end || '—'} → <b>{dayShift > 0 ? `+${dayShift}日 ` : ''}{simEndClock}</b>
+                              </span>
+                            </div>
+                          );
+                        })()}
                         <div className="v3-wo-form">
                           <label>
                             <span>前道→后道重叠转批比例：{editOverlapPct}%</span>
@@ -769,8 +812,25 @@ export function ApsWorkOrderDrawer({
                           <span>人工经验备注</span>
                           <input type="text" className="text-input" placeholder="如：2号封口机刚调好，前道熬完第一锅即并行包装" value={editManualNote} onChange={(e) => setEditManualNote(e.target.value)} />
                         </label>
-                        <div className="v3-wo-edit-acts">
-                          <button type="button" className="btn btn-sm btn-soft" disabled={opBusy} data-wo-save-overlap="1" onClick={onSaveOverlapAndStation}>保存重叠 / 工位</button>
+                        <div className="v3-wo-edit-acts" style={{ gap: 8 }}>
+                          <button type="button" className="btn btn-sm btn-primary" disabled={opBusy} data-wo-save-overlap="1" onClick={onSaveOverlapAndStation}>
+                            {opBusy ? '重算中…' : '应用重叠并重算'}
+                          </button>
+                          {editOverlapPct !== Math.round((selectedJob.overlap_ratio ?? 0) * 100) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-soft"
+                              data-wo-reset-overlap="1"
+                              onClick={() => setEditOverlapPct(Math.round((selectedJob.overlap_ratio ?? 0) * 100))}
+                            >
+                              重置滑杆
+                            </button>
+                          )}
+                          {canUndoOverlap && onUndoOverlap && (
+                            <button type="button" className="btn btn-sm btn-soft" disabled={opBusy} data-wo-undo-overlap="1" onClick={onUndoOverlap}>
+                              ↩ 撤销上次应用
+                            </button>
+                          )}
                         </div>
                       </div>
                     </details>

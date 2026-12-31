@@ -265,6 +265,8 @@ def move_work_order(
     new_line_code: str | None = None,
     new_due_date: str | None = None,
     new_priority: str | None = None,
+    factory: str = "all",
+    horizon_days: int = 14,
     actor: str = "排程员",
     overview_loader: Any,
 ) -> dict[str, Any]:
@@ -311,6 +313,21 @@ def move_work_order(
         raise ValueError(f"目标产线不存在：{target_line}")
     to_line_name = str(line_row["line_name"])
 
+    # F9: 明确校验目标交期是否落入硬冻结区，避免静默失败或排程不联动
+    if freeze_enabled and new_due_date and target_due != from_due:
+        from datetime import date as _date
+        from backend.app.services import planning_policy as _pp_due
+        _spol_due = _pp_due.get_shared_policy(conn)["policy"]
+        _fm_due = str(_spol_due.get("freeze_mode") or "hybrid")
+        _pol_due = conn.execute("SELECT value_num FROM gov_policies WHERE policy_key = 'aps_freeze_days'").fetchone()
+        _fd_due = max(0, min(7, int(float(_pol_due["value_num"])))) if (_pol_due and _pol_due["value_num"] is not None) else max(0, int(_spol_due.get("freeze_days") or 3))
+        if _fd_due > 0 and _fm_due == "fixed_days":
+            _ov_ref = overview_loader(conn, factory=factory or "all", horizon_days=horizon_days)
+            _d_labels = _ov_ref.get("day_labels") or []
+            _frz_dates = {str(d.get("date") or "")[:10] for d in _d_labels[:_fd_due]}
+            if target_due[:10] in _frz_dates:
+                raise ValueError(f"目标交期 {target_due} 位于前 {_fd_due} 天硬冻结区，已拦截；请选择 D{_fd_due + 1} 及以后弹性日期，或在「配置中心 → 计划与排程规则」调整冻结模式")
+
     snap_id = snapshot_service.create_snapshot(
         conn,
         domain="plan_bundle",
@@ -330,9 +347,15 @@ def move_work_order(
             "priority": target_prio,
         },
     )
-    # 若存在已落库生效排程，失效以立即按新工单位置实时重排
+    # 若存在已落库生效排程，失效并推进写版本，确保重排后抽屉与 KPI 100% 同步最新结果
     conn.execute("DELETE FROM active_aps_meta")
     conn.execute("DELETE FROM active_aps_schedule")
+    from backend.app.db.cache import bump_write_version
+    bump_write_version(conn)
+    fresh_ov = overview_loader(conn, factory=factory or "all", horizon_days=horizon_days)
+    ap_items = (fresh_ov.get("active_plan") or {}).get("items") or []
+    updated_job = next((it for it in ap_items if str(it.get("mo_id")) == mo_id), None)
+    ap_kpis = (fresh_ov.get("active_plan") or {}).get("kpis") or {}
     append_audit(
         conn, actor=actor, action_type="工单微调", target_obj=mo_id,
         before_val=f"{from_line_name} / 交期 {from_due} / 优先级 {from_prio}",
@@ -358,6 +381,13 @@ def move_work_order(
         "due_changed": target_due != from_due,
         "priority_changed": target_prio != from_prio,
         "snapshot_id": snap_id,
+        "updated_job": updated_job,
+        "kpi_summary": {
+            "on_time_rate": ap_kpis.get("on_time_rate"),
+            "late_jobs": ap_kpis.get("late_jobs"),
+            "total_jobs": ap_kpis.get("total_jobs"),
+        },
+        "overview": fresh_ov,
     }
 
 

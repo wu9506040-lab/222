@@ -60,13 +60,19 @@ interface BiasCorrectionPreview {
   after_8w_total: number;
   excess_cases_8w: number;
   freed_capital_yuan: number;
+  full_excess_cases_8w?: number;
+  full_excess_capital_yuan?: number;
+  cost_basis_note?: string;
   category_drivers: BiasDriverRow[];
   channel_drivers: BiasDriverRow[];
   active_correction?: {
     correction_id: string;
     adjustment_pct: number;
+    before_8w_total?: number;
+    after_8w_total?: number;
     freed_capital_yuan: number;
     excess_cases_8w: number;
+    rows_written?: number;
     applied_at: string;
   } | null;
 }
@@ -99,13 +105,22 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
   async function handleApplyBiasCorrection() {
     setBiasBusy(true);
     try {
-      const res = await apiPost<{ correction_id: string; adjustment_pct: number; freed_capital_yuan: number }>(
+      const res = await apiPost<{
+        correction_id: string;
+        adjustment_pct: number;
+        before_8w_total: number;
+        after_8w_total: number;
+        excess_cases_8w: number;
+        freed_capital_yuan: number;
+        rows_written?: number;
+      }>(
         '/demand/bias-correction/apply',
         { factory: factory || 'all', actor: currentUser?.display_name || '需求计划主管' },
       );
+      const isCut = res.adjustment_pct < 0;
       pushToast(
         'ok',
-        `已执行偏差阻尼纠偏 ${res.adjustment_pct > 0 ? '+' : ''}${res.adjustment_pct}%（释资 ¥${fmtNum(res.freed_capital_yuan / 10000, 1)} 万，支持一键撤销）`,
+        `已执行偏差阻尼纠偏 ${res.adjustment_pct > 0 ? '+' : ''}${res.adjustment_pct}%：8周总预测 ${fmtNum(res.before_8w_total, 0)} → ${fmtNum(res.after_8w_total, 0)} 箱（${isCut ? '调减' : '增补'} ${fmtNum(Math.abs(res.excess_cases_8w), 0)} 箱，按成本${isCut ? '释资' : '增资'} ¥${fmtNum(Math.abs(res.freed_capital_yuan) / 10000, 1)} 万，支持一键撤销）`,
       );
       refreshAll();
     } catch (e: unknown) {
@@ -221,32 +236,40 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
           }}
         >
           <div style={{ color: biasPreview.active_correction ? '#065f46' : '#92400e', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {biasPreview.active_correction ? (
-              <>
-                <span className="pill ok" style={{ fontSize: 11 }}>已执行偏差纠偏</span>
-                <span>
-                  调幅 <b>{biasPreview.active_correction.adjustment_pct > 0 ? '+' : ''}{biasPreview.active_correction.adjustment_pct}%</b>
-                  {' '}· 未来 8 周少备 <b>{fmtNum(Math.abs(biasPreview.active_correction.excess_cases_8w), 0)}</b> 箱
-                  {' '}· 释资 <b>¥{fmtNum(Math.abs(biasPreview.active_correction.freed_capital_yuan) / 10000, 1)} 万</b>
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="pill warn" style={{ fontSize: 11 }}>
-                  慢性偏差 {biasPreview.bias_4w_pct > 0 ? '+' : ''}{biasPreview.bias_4w_pct}%
-                </span>
-                <span>
-                  {biasPreview.bias_4w_pct > 0 ? '持续乐观高估' : '持续保守低估'} → 预计未来 {biasPreview.horizon_weeks} 周
-                  {biasPreview.bias_4w_pct > 0 ? '多备' : '少备'} <b>{fmtNum(Math.abs(biasPreview.excess_cases_8w), 0)}</b> 箱
-                  （影响资金 <b>¥{fmtNum(Math.abs(biasPreview.freed_capital_yuan) / 10000, 1)} 万</b>）
-                  {biasPreview.category_drivers.slice(0, 2).length > 0 && (
-                    <span className="muted" style={{ marginLeft: 6 }}>
-                      主因：{biasPreview.category_drivers.slice(0, 2).map((d) => d.category).join('、')}
-                    </span>
-                  )}
-                </span>
-              </>
-            )}
+            {biasPreview.active_correction ? (() => {
+              const ac = biasPreview.active_correction;
+              const isCut = ac.adjustment_pct < 0;
+              return (
+                <>
+                  <span className="pill ok" style={{ fontSize: 11 }} data-bias-receipt="1">已执行偏差纠偏</span>
+                  <span>
+                    8周总预测 <b className="tnum">{fmtNum(ac.before_8w_total ?? biasPreview.before_8w_total, 0)}</b> → <b className="tnum">{fmtNum(ac.after_8w_total ?? biasPreview.after_8w_total, 0)}</b> 箱
+                    {' '}· 调幅 <b>{ac.adjustment_pct > 0 ? '+' : ''}{ac.adjustment_pct}%</b>
+                    {' '}· {isCut ? '净调减' : '净增补'} <b className="tnum">{fmtNum(Math.abs(ac.excess_cases_8w), 0)}</b> 箱
+                    {' '}· 按单位成本{isCut ? '释资' : '增资'} <b className="tnum">¥{fmtNum(Math.abs(ac.freed_capital_yuan) / 10000, 1)} 万</b>
+                  </span>
+                </>
+              );
+            })() : (() => {
+              const fullCases = Math.abs(biasPreview.full_excess_cases_8w ?? biasPreview.excess_cases_8w);
+              const fullCapWan = Math.abs(biasPreview.full_excess_capital_yuan ?? biasPreview.freed_capital_yuan) / 10000;
+              const isOver = biasPreview.bias_4w_pct > 0;
+              return (
+                <>
+                  <span className="pill warn" style={{ fontSize: 11 }}>
+                    慢性偏差 {biasPreview.bias_4w_pct > 0 ? '+' : ''}{biasPreview.bias_4w_pct}%
+                  </span>
+                  <span>
+                    {isOver ? '持续乐观高估' : '持续保守低估'} → 全量{isOver ? '多备' : '缺口'}约 <b className="tnum">{fmtNum(fullCases, 0)}</b> 箱（成本口径 <b>¥{fmtNum(fullCapWan, 1)} 万</b>）；本次 {Math.round(biasPreview.damping_ratio * 100)}% 阻尼纠偏拟{isOver ? '调减' : '增补'} <b className="tnum">{fmtNum(Math.abs(biasPreview.excess_cases_8w), 0)}</b> 箱（8周 {fmtNum(biasPreview.before_8w_total, 0)} → {fmtNum(biasPreview.after_8w_total, 0)} 箱，{isOver ? '释资' : '增资'} <b>¥{fmtNum(Math.abs(biasPreview.freed_capital_yuan) / 10000, 1)} 万</b>）
+                    {biasPreview.category_drivers.slice(0, 2).length > 0 && (
+                      <span className="muted" style={{ marginLeft: 6 }}>
+                        主因：{biasPreview.category_drivers.slice(0, 2).map((d) => d.category).join('、')}
+                      </span>
+                    )}
+                  </span>
+                </>
+              );
+            })()}
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <button

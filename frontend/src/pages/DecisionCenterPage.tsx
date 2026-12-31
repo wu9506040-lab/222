@@ -80,6 +80,8 @@ export default function DecisionCenterPage() {
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [branchBusyId, setBranchBusyId] = useState('');
   const [activeBranch, setActiveBranch] = useState<PlanBranchDiffRecord | null>(null);
+  const [lastMergedBranch, setLastMergedBranch] = useState<PlanBranchDiffRecord | null>(null);
+  const [revertingBranchId, setRevertingBranchId] = useState<string>('');
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -362,6 +364,53 @@ export default function DecisionCenterPage() {
       </div>
       {autonomyExpanded && <AutonomyBranchPanel liveDecisionSummary={liveDecisionSummary} activeZoneFilter={zoneFilter} onSelectZone={setZoneFilter} />}
 
+      {lastMergedBranch && (
+        <div
+          data-decision-merge-undo="1"
+          style={{
+            marginBottom: 10,
+            padding: '8px 14px',
+            borderRadius: 8,
+            background: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 12.5,
+          }}
+        >
+          <span>
+            ✅ 已合并处置分支 <strong>{lastMergedBranch.branch_id}</strong>（{lastMergedBranch.title}）· 徽标、待处置异常数与涉险销售金额已同步刷新
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-xs btn-soft"
+              data-decision-undo-merge-btn="1"
+              disabled={revertingBranchId === lastMergedBranch.branch_id}
+              onClick={async () => {
+                setRevertingBranchId(lastMergedBranch.branch_id);
+                try {
+                  await apiPost(`/plan-branches/${encodeURIComponent(lastMergedBranch.branch_id)}/revert`, { actor: currentUser?.display_name || '计划主管' });
+                  setLastMergedBranch(null);
+                  pushToast('ok', `已回滚合并分支 ${lastMergedBranch.branch_id}，异常计数与涉险额已还原`);
+                  refreshAll();
+                  void loadAll();
+                } catch (e) {
+                  pushToast('err', `撤销合并失败：${e instanceof Error ? e.message : '未知错误'}`);
+                } finally {
+                  setRevertingBranchId('');
+                }
+              }}
+            >
+              {revertingBranchId === lastMergedBranch.branch_id ? '撤销中…' : '↩ 撤销本次合并'}
+            </button>
+            <button type="button" className="btn btn-xs btn-ghost" onClick={() => setLastMergedBranch(null)}>关闭</button>
+          </div>
+        </div>
+      )}
       <section className="v136-kpi-grid-4">
         <div className="v136-kpi-card">
           <div className="v136-kpi-label">待处置异常总数</div>
@@ -648,9 +697,28 @@ export default function DecisionCenterPage() {
         branch={activeBranch}
         onClose={() => setActiveBranch(null)}
         onBranchChange={(next) => setActiveBranch(next)}
-        onMerged={() => {
+        onMerged={(merged) => {
           setActiveBranch(null);
-          pushToast('ok', '处置分支已合并入主计划并刷新全站数据');
+          setLastMergedBranch(merged);
+          pushToast('ok', `处置分支 ${merged.branch_id} 已合并入主计划，异常计数与涉险额已同步`, {
+            label: '撤销合并',
+            onClick: () => {
+              void (async () => {
+                setRevertingBranchId(merged.branch_id);
+                try {
+                  await apiPost(`/plan-branches/${encodeURIComponent(merged.branch_id)}/revert`, { actor: currentUser?.display_name || '计划主管' });
+                  setLastMergedBranch(null);
+                  pushToast('ok', `已回滚合并分支 ${merged.branch_id}，全站指标已还原`);
+                  refreshAll();
+                  void loadAll();
+                } catch (e) {
+                  pushToast('err', `撤销合并失败：${e instanceof Error ? e.message : '未知错误'}`);
+                } finally {
+                  setRevertingBranchId('');
+                }
+              })();
+            },
+          });
           refreshAll();
           void loadAll();
         }}
