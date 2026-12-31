@@ -43,6 +43,7 @@ export interface GlobalSimBasketPanelProps {
   inputText: string;
   setInputText: (val: string) => void;
   handleAdd: () => Promise<void>;
+  handleQuickExample?: (ex: string) => Promise<void>;
   handleUploadFile: (file: File) => Promise<void>;
   onVoiceUnsupported: () => void;
   editingId: string | null;
@@ -83,6 +84,7 @@ export function GlobalSimBasketPanel({
   inputText,
   setInputText,
   handleAdd,
+  handleQuickExample,
   handleUploadFile,
   onVoiceUnsupported,
   editingId,
@@ -232,10 +234,17 @@ export function GlobalSimBasketPanel({
             key={ex}
             type="button"
             className="v12-example-chip"
-            onClick={() => setInputText(ex)}
-            title="点击填入输入框，可再修改后加入"
+            disabled={adding || uploading || running}
+            onClick={() => {
+              if (handleQuickExample) {
+                void handleQuickExample(ex);
+              } else {
+                setInputText(ex);
+              }
+            }}
+            title="点击立即加入事件篮子并准备推演"
           >
-            {ex}
+            + {ex}
           </button>
         ))}
       </div>

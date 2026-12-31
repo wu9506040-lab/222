@@ -782,7 +782,10 @@ def _get_inventory_health_v3_uncached(
         tot_life = max(x["total_shelf_life_days"] for x in w_scoped)
         life_ratio = min_life / max(tot_life, 1)
 
-        # 按每仓-SKU 粒度判定健康分桶与库龄（实时遵循统一策略中心商超允收保质期红线）
+        # 按每仓-SKU 粒度判定健康分桶与库龄（实时遵循统一策略中心商超允收保质期红线与安全库存天数）
+        from backend.app.services import planning_policy as _pp_sop
+        _ss_days_pol = max(1.0, float(_pp_sop.get_shared_policy(conn)["policy"].get("default_safety_stock_days", 7.0)))
+        _ss_warn_days = max(_ss_days_pol + 0.5, _ss_days_pol)
         for x in w_scoped:
             is_near_exp = x["shelf_life_ratio"] < acceptance_ratio
             if is_near_exp:
@@ -791,7 +794,7 @@ def _get_inventory_health_v3_uncached(
                 near_expiry_qty += x["on_hand"]
                 near_expiry_val += x["on_hand"] * cost
                 aging_qty["expiry"] += x["on_hand"]
-            elif x["on_hand"] < x["safety_stock"] or x["dos_days"] < 7.0:
+            elif x["on_hand"] < x["safety_stock"] or x["dos_days"] < _ss_days_pol:
                 bucket_counts["shortage"] += 1
                 aging_qty["normal"] += x["on_hand"]
             elif x["dos_days"] < 14.0:
@@ -814,7 +817,7 @@ def _get_inventory_health_v3_uncached(
 
         alert_kind: str | None = None
         alert_targets: list[tuple[str, dict[str, Any]]] = []
-        if worst_shortage["on_hand"] < worst_shortage["safety_stock"] or worst_shortage["dos_days"] < 7.5:
+        if worst_shortage["on_hand"] < worst_shortage["safety_stock"] or worst_shortage["dos_days"] < _ss_warn_days:
             alert_kind = "shortage"
             alert_targets.append(("shortage", worst_shortage))
         expiry_whs = [x for x in w_scoped if x["shelf_life_ratio"] < acceptance_ratio]
@@ -831,7 +834,7 @@ def _get_inventory_health_v3_uncached(
         short_whs = [
             x["warehouse_name"].replace("华南", "").replace("华东", "").replace("华北", "").replace("中转仓", "仓").replace("分仓", "仓").replace("总仓", "总仓")
             for x in w_scoped
-            if x["on_hand"] < x["safety_stock"] or x["dos_days"] < 7.5
+            if x["on_hand"] < x["safety_stock"] or x["dos_days"] < _ss_warn_days
         ]
         if alert_kind == "shortage":
             if oh_sum < ss_sum:

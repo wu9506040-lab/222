@@ -110,8 +110,12 @@ export function ConfigDataAuditAiTabs({
               </label>
             </div>
             {uploadResult && (
-              <div className="cc-upload-result">
-                <strong>{txt(uploadResult.message)}</strong>
+              <div
+                className="cc-upload-result"
+                data-testid="config-upload-result"
+                style={uploadResult.error ? { border: '1px solid #fca5a5', background: '#fef2f2', color: '#991b1b' } : undefined}
+              >
+                <strong>{uploadResult.error ? `✗ 上传校验失败：${txt(uploadResult.message)}` : txt(uploadResult.message)}</strong>
                 <span>批次 {txt(uploadResult.batch_id)} · 总行 {txt(uploadResult.total_rows)} · 新增 {txt(uploadResult.inserted_rows)} / 更新 {txt(uploadResult.updated_rows)} / 隔离 {txt(uploadResult.quarantined_rows)}</span>
               </div>
             )}

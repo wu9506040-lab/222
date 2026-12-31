@@ -732,7 +732,8 @@ export default function ConfigCenterPage() {
       );
       load();
     } catch (e) {
-      pushToast('err', e instanceof Error ? e.message : '上传失败');
+      const em = e instanceof Error ? e.message : '上传失败';
+      setUploadResult({ error: true, message: em, batch_id: '校验拦截', total_rows: 0, inserted_rows: 0, updated_rows: 0, quarantined_rows: 0 }); pushToast('err', em);
     } finally {
       setBusy('');
     }
@@ -757,11 +758,12 @@ export default function ConfigCenterPage() {
   };
 
   const decideCr = async (crNo: string, action: 'approve' | 'reject') => {
+    const rejReason = action === 'reject' ? (window.prompt('请输入驳回原因（必填）：', '') || '').trim() : '';
+    if (action === 'reject' && !rejReason) { pushToast('err', '驳回变更单必须填写驳回原因'); return; }
     setBusy(`cr-${crNo}`);
     try {
       await apiPost(`/config-center/change-requests/${encodeURIComponent(crNo)}/${action}`, {
-        actor: currentUser.display_name,
-        reason: action === 'reject' ? '审批人驳回' : '',
+        actor: currentUser.display_name, reason: rejReason,
       });
       pushToast('ok', action === 'approve' ? `变更单 ${crNo} 已批准并正式生效` : `变更单 ${crNo} 已驳回（配置未变更）`);
       load();

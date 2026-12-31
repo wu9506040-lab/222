@@ -262,42 +262,26 @@ export default function MpsPage() {
 
   async function handleTogglePeak() {
     setPeakBusy(true);
+    const bLoad = plan?.load_pct ?? null; const bOtd = plan?.otd_pct ?? null;
     try {
-      await apiPost('/aps/load-profile/toggle', { enable: !isPeak });
-      pushToast('ok', !isPeak ? '已切至旺季满载压测模式（85%–95% 负荷）' : '已无损还原常规基线负荷');
-      refreshAll();
-      await loadData();
-    } catch (e) {
-      pushToast('err', `切换负荷失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setPeakBusy(false);
-    }
+      const res = await apiPost<{ active_plan?: { load_pct?: number; otd_pct?: number } }>('/aps/load-profile/toggle', { enable: !isPeak });
+      const aLoad = res?.active_plan?.load_pct; const aOtd = res?.active_plan?.otd_pct;
+      const dTxt = bLoad != null && aLoad != null ? `（均载 ${fmtNum(bLoad, 1)}%→${fmtNum(aLoad, 1)}%${bOtd != null && aOtd != null ? ` · OTD ${fmtNum(bOtd, 1)}%→${fmtNum(aOtd, 1)}%` : ''}）` : '';
+      pushToast('ok', `${!isPeak ? '已切至旺季满载压测模式' : '已无损还原常规基线负荷'}${dTxt}`);
+      refreshAll(); await loadData();
+    } catch (e) { pushToast('err', `切换负荷失败：${e instanceof Error ? e.message : String(e)}`); } finally { setPeakBusy(false); }
   }
 
   async function handleOpenCapacityBranch() {
     setBranchBusy(true);
     try {
-      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
-        kind: 'forecast_adjust',
-        title: `MPS 产能/缺口分支试算（${factory === 'all' ? '全集团' : factory} · 瓶颈 ${bottleneck?.line_code || '均衡'}）`,
-        payload: {
-          factory,
-          delta_pct: 0,
-          bottleneck_line: bottleneck?.line_code || '',
-        },
-        precision: 'fast',
-        owner_role: currentUser.role || '计划员',
-        actor: currentUser.display_name,
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord } & Partial<PlanBranchDiffRecord>>('/plan-branches/compute', {
+        kind: 'forecast_adjust', title: `MPS 产能/缺口分支试算（${factory === 'all' ? '全集团' : factory} · 瓶颈 ${bottleneck?.line_code || '均衡'}）`,
+        payload: { factory, delta_pct: 0, bottleneck_line: bottleneck?.line_code || '' }, precision: 'fast', owner_role: currentUser.role || '计划员', actor: currentUser.display_name,
       });
-      if (res?.branch) {
-        setActiveBranch(res.branch);
-        pushToast('ok', `已生成产能/缺口试算分支 ${res.branch.branch_id}（主分支未改动）`);
-      }
-    } catch (e) {
-      pushToast('err', `生成分支失败：${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setBranchBusy(false);
-    }
+      const br = res?.branch ?? (res?.branch_id ? (res as PlanBranchDiffRecord) : null);
+      if (br) { setActiveBranch(br); pushToast('ok', `已生成产能/缺口试算分支 ${br.branch_id}（主分支未改动）`); } else { pushToast('err', '分支试算未返回有效分支数据'); }
+    } catch (e) { pushToast('err', `生成分支失败：${e instanceof Error ? e.message : String(e)}`); } finally { setBranchBusy(false); }
   }
 
   async function handleCommitSuggestions() {

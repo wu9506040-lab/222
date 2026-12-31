@@ -152,6 +152,7 @@ export function SopBalancePanel({
             <button type="button" className="btn btn-xs btn-soft" onClick={onNavigateInventory}>
               去库存齐套与质检放行 →
             </button>
+            <a className="btn btn-xs" href="/config?tab=rules">调安全库存天数 →</a>
           </div>
         </div>
         <div style={{ overflowX: 'auto' }}>

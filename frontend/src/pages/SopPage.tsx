@@ -103,26 +103,15 @@ export default function SopPage() {
     const busyKey = week || 'balance-all';
     setBranchBusyKey(busyKey);
     try {
-      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord } & Partial<PlanBranchDiffRecord>>('/plan-branches/compute', {
         kind: 'forecast_adjust',
-        title: week
-          ? `产销缺口处置分支：${week}（${bottleneckLine || '瓶颈线'} 净缺口 ${Math.round(netGap || 0)} ${_uom}）`
-          : '未来 8 周产销净缺口加班/外协分支试算',
-        payload: {
-          factory,
-          delta_pct: 0,
-          week: week || '',
-          bottleneck_line: bottleneckLine || '',
-          net_gap: netGap || 0,
-        },
-        precision: 'fast',
-        owner_role: currentUser.role || '计划员',
-        actor: currentUser.display_name,
+        title: week ? `产销缺口处置分支：${week}（${bottleneckLine || '瓶颈线'} 净缺口 ${Math.round(netGap || 0)} ${_uom}）` : '未来 8 周产销净缺口加班/外协分支试算',
+        payload: { factory, delta_pct: 0, week: week || '', bottleneck_line: bottleneckLine || '', net_gap: netGap || 0 },
+        precision: 'fast', owner_role: currentUser.role || '计划员', actor: currentUser.display_name,
       });
-      if (res?.branch) {
-        setSsBranch(res.branch);
-        pushToast('ok', `已生成产销缺口处置分支 ${res.branch.branch_id}（主分支未改动，请对比方案成本后决策）`);
-      }
+      const br = res?.branch ?? (res?.branch_id ? (res as PlanBranchDiffRecord) : null);
+      if (br) { setSsBranch(br); pushToast('ok', `已生成产销缺口处置分支 ${br.branch_id}（主分支未改动）`); }
+      else { pushToast('err', '分支试算未返回有效分支数据，请检查后端日志'); }
     } catch (err) {
       pushToast('err', err instanceof Error ? err.message : '生成产销缺口分支失败');
     } finally {
@@ -152,24 +141,15 @@ export default function SopPage() {
     try {
       const curWh = alert.warehouse_levels.find((w) => w.warehouse_code === alert.warehouse_code);
       const targetSs = Math.max(0, Math.round((curWh?.safety_stock ?? 200) * 0.85));
-      const res = await apiPost<{ branch?: PlanBranchDiffRecord }>('/plan-branches/compute', {
+      const res = await apiPost<{ branch?: PlanBranchDiffRecord } & Partial<PlanBranchDiffRecord>>('/plan-branches/compute', {
         kind: 'safety_stock_change',
         title: `控产降库分支：${alert.sku_name}@${alert.warehouse_name}（安全线 → ${targetSs} ${_uom}）`,
-        payload: {
-          sku_id: alert.sku_id,
-          warehouse_code: alert.warehouse_code,
-          safety_stock_qty: targetSs,
-          factory,
-          reason: '积压控产降库试算（下调安全线 15%）',
-        },
-        precision: 'fast',
-        owner_role: currentUser.role || '计划员',
-        actor: currentUser.display_name,
+        payload: { sku_id: alert.sku_id, warehouse_code: alert.warehouse_code, safety_stock_qty: targetSs, factory, reason: '积压控产降库试算（下调安全线 15%）' },
+        precision: 'fast', owner_role: currentUser.role || '计划员', actor: currentUser.display_name,
       });
-      if (res?.branch) {
-        setSsBranch(res.branch);
-        pushToast('ok', `已生成控产降库分支 ${res.branch.branch_id}（主分支未改动）`);
-      }
+      const br = res?.branch ?? (res?.branch_id ? (res as PlanBranchDiffRecord) : null);
+      if (br) { setSsBranch(br); pushToast('ok', `已生成控产降库分支 ${br.branch_id}（主分支未改动）`); }
+      else { pushToast('err', '控产降库分支试算未返回有效数据'); }
     } catch (err) {
       pushToast('err', err instanceof Error ? err.message : '生成控产降库分支失败');
     } finally {

@@ -1017,10 +1017,10 @@ export default function CockpitPage() {
               type="button"
               className="btn btn-xs is-risk"
               data-date-swap-btn="1"
-              onClick={() => { const s = dateStart; setDateStart(dateEnd); setDateEnd(s); }}
+              onClick={() => { if (dateCheck.isFormatError) { setDateStart(''); setDateEnd(''); } else { const s = dateStart; setDateStart(dateEnd); setDateEnd(s); } }}
               title={dateCheck.error}
             >
-              日期反向 · 点此对调
+              {dateCheck.isFormatError ? `${dateCheck.error} · 清空` : '日期反向 · 点此对调'}
             </button>
           )}
         </div>

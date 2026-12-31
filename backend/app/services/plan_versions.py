@@ -133,11 +133,19 @@ def _capture_domain_snapshot(conn: sqlite3.Connection, domain: str) -> tuple[dic
     wo_rows = [dict(r) for r in wo_cur.fetchall()] if wo_cur is not None else []
     total_qty = round(sum(float(r.get("plan_qty") or 0.0) for r in wo_rows), 1)
     total_hours = round(sum(float(r.get("plan_hours") or 0.0) for r in wo_rows), 1)
+    total_jobs = int(ap.get("total_jobs") or 0)
+    otd_pct = round(float(ap.get("otd_pct") or 0.0), 1)
+    if total_jobs == 0 and wo_rows:
+        total_jobs = len(wo_rows)
+        sched_cur = safe_execute_optional(conn, "SELECT COUNT(*) AS tot, SUM(CASE WHEN COALESCE(on_time, 1) = 1 THEN 1 ELSE 0 END) AS ok_cnt FROM active_aps_schedule")
+        sr = sched_cur.fetchone() if sched_cur is not None else None
+        if sr and int(sr["tot"] or 0) > 0:
+            otd_pct = round(float(sr["ok_cnt"] or 0) / float(sr["tot"]) * 100.0, 1)
     kpi = {
-        "total_jobs": int(ap.get("total_jobs") or len(wo_rows)),
+        "total_jobs": total_jobs,
         "total_qty": total_qty,
         "total_hours": total_hours,
-        "otd_pct": round(float(ap.get("otd_pct") or 0.0), 1),
+        "otd_pct": otd_pct,
         "load_pct": round(float(ap.get("load_pct") or 0.0), 1),
         "late_jobs": int(ap.get("late_jobs") or 0),
         "shortage_jobs": int(ap.get("shortage_jobs") or 0),
@@ -196,6 +204,10 @@ def list_versions(conn: sqlite3.Connection, domain: str = "aps") -> list[dict[st
             kpi = json.loads(str(r["kpi_summary_json"] or "{}"))
         except Exception:
             kpi = {}
+        if dom in ("mps", "aps") and int(kpi.get("total_jobs") or 0) == 0:
+            live_kpi, _ = _capture_domain_snapshot(conn, dom)
+            if int(live_kpi.get("total_jobs") or 0) > 0:
+                kpi = live_kpi
         out.append(
             {
                 "version_id": str(r["version_id"]),

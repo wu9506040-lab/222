@@ -189,9 +189,23 @@ export function zeroSafe(n: number): number {
 export interface DateRangeCheck {
   valid: boolean;
   error?: string;
+  isFormatError?: boolean;
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function _isRealIsoDate(s: string): boolean {
+  if (!ISO_DATE_RE.test(s)) return false;
+  const dt = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === s;
 }
 
 export function validateDateRange(start: string, end: string): DateRangeCheck {
+  if (start && !_isRealIsoDate(start.trim())) {
+    return { valid: false, isFormatError: true, error: `开始日期「${start}」格式非法，须为 YYYY-MM-DD` };
+  }
+  if (end && !_isRealIsoDate(end.trim())) {
+    return { valid: false, isFormatError: true, error: `结束日期「${end}」格式非法，须为 YYYY-MM-DD` };
+  }
   if (start && end && start > end) {
     return {
       valid: false,

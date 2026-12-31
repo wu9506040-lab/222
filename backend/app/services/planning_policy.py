@@ -508,7 +508,11 @@ def get_shared_policy(conn: sqlite3.Connection) -> dict[str, Any]:
     return cached_read(conn, "planning_policy", (), _load, ttl_sec=300.0)
 
 
-def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+def _coerce_policy_patch_with_clamps(
+    current: dict[str, Any],
+    patch: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    clamped: list[dict[str, Any]] = []
     next_p = dict(current)
     # 先归一化别名键
     norm_patch: dict[str, Any] = {}
@@ -625,10 +629,18 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
     for k, v in norm_patch.items():
         if k in int_bounds:
             lo, hi = int_bounds[k]
-            next_p[k] = max(lo, min(hi, int(round(float(v)))))
+            req = float(v)
+            app = max(lo, min(hi, int(round(req))))
+            if req < lo or req > hi:
+                clamped.append({"key": k, "requested": req, "applied": app, "min": lo, "max": hi, "message": f"{k} 超出允许范围 [{lo}, {hi}]，已从 {req:g} 修正为 {app}"})
+            next_p[k] = app
         elif k in float_bounds:
             lo, hi = float_bounds[k]
-            next_p[k] = round(max(lo, min(hi, float(v))), 2)
+            req = float(v)
+            app = round(max(lo, min(hi, req)), 2)
+            if req < lo or req > hi:
+                clamped.append({"key": k, "requested": req, "applied": app, "min": lo, "max": hi, "message": f"{k} 超出允许范围 [{lo}, {hi}]，已从 {req:g} 修正为 {app}"})
+            next_p[k] = app
         elif k == "shelf_life_acceptance_ratio":
             val = float(v)
             if val > 1.0:
@@ -682,8 +694,15 @@ def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict
             next_p[k] = str(v).strip()
 
     if next_p["planning_time_fence_days"] < next_p["demand_time_fence_days"]:
+        req_ptf = next_p["planning_time_fence_days"]
         next_p["planning_time_fence_days"] = next_p["demand_time_fence_days"] + 7
-    return next_p
+        clamped.append({"key": "planning_time_fence_days", "requested": req_ptf, "applied": next_p["planning_time_fence_days"], "min": next_p["demand_time_fence_days"], "max": 42, "message": f"计划时界须不小于需求时界，已调整为 {next_p['planning_time_fence_days']} 天"})
+    return next_p, clamped
+
+
+def _coerce_policy_patch(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    res, _ = _coerce_policy_patch_with_clamps(current, patch)
+    return res
 
 
 def update_shared_policy(
@@ -695,7 +714,7 @@ def update_shared_policy(
     """保存统一共享计划策略，写入审计日志并全链路即时联动。"""
     cur_wrap = get_shared_policy(conn)
     before = cur_wrap["policy"]
-    updated = _coerce_policy_patch(before, patch)
+    updated, clamped_fields = _coerce_policy_patch_with_clamps(before, patch)
     canonical_keys = list(DEFAULT_POLICY.keys())
     changed_keys = [k for k in canonical_keys if before.get(k) != updated.get(k)]
     if changed_keys and "template_code" not in patch:
@@ -709,10 +728,17 @@ def update_shared_policy(
         (str(updated.get("template_code") or "custom"), json.dumps(store_obj, ensure_ascii=False), actor, ts),
     )
     ss_before = 0.0
+    affected_skus = 0
+    manual_overrides = 0
     try:
         ss_before = float(conn.execute("SELECT COALESCE(SUM(safety_stock), 0.0) FROM warehouse_sku_stock").fetchone()[0] or 0.0)
+        affected_skus = int(conn.execute("SELECT COUNT(*) FROM warehouse_sku_stock WHERE COALESCE(avg_wk_demand, 0.0) > 0").fetchone()[0] or 0)
     except Exception as _exc:
         _LOG.debug("ss_before read skipped: %s", _exc)
+    try:
+        manual_overrides = int(conn.execute("SELECT COUNT(*) FROM safety_stock_schedules").fetchone()[0] or 0)
+    except Exception as _exc:
+        _LOG.debug("manual_overrides read skipped: %s", _exc)
     _sync_downstream_tables(conn, updated, actor)
     ss_after = 0.0
     try:
@@ -732,8 +758,14 @@ def update_shared_policy(
             notes="预测、库存、净需求、工单投放与 APS 排程规则即时联动生效",
         )
     res_wrap = get_shared_policy(conn)
+    res_wrap["clamped_fields"] = clamped_fields
     res_wrap["impact_receipt"] = {
         "changed_keys": changed_keys,
+        "clamped_fields": clamped_fields,
+        "default_safety_stock_days_before": float(before.get("default_safety_stock_days", 7.0)),
+        "default_safety_stock_days_after": float(updated.get("default_safety_stock_days", 7.0)),
+        "affected_skus_count": affected_skus,
+        "manual_override_count": manual_overrides,
         "safety_stock_before_cases": round(ss_before, 1),
         "safety_stock_after_cases": round(ss_after, 1),
         "safety_stock_delta_cases": round(ss_after - ss_before, 1),

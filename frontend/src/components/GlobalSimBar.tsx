@@ -314,8 +314,25 @@ export default function GlobalSimBar() {
     }
   };
 
+  const handleQuickExample = async (ex: string) => {
+    if (basket.length >= 12) {
+      pushToast('warn', '事件篮子最多容纳 12 条信号，请先删除不需要的条目');
+      return;
+    }
+    setAdding(true);
+    try {
+      const res = await addBasketItem({ source_type: 'manual', raw_input: ex });
+      if (res) pushToast('ok', `已将示例「${ex}」加入事件篮子，点击「开始综合推演」即可查看影响`);
+    } finally {
+      setAdding(false);
+    }
+  };
+
   const handleEvaluate = async () => {
     setEditingId(null);
+    if (enabledItems.length === 0 && inputText.trim()) {
+      await handleAdd();
+    }
     await evaluateBasket();
   };
 
@@ -498,6 +515,7 @@ export default function GlobalSimBar() {
             inputText={inputText}
             setInputText={setInputText}
             handleAdd={handleAdd}
+            handleQuickExample={handleQuickExample}
             handleUploadFile={handleUploadFile}
             onVoiceUnsupported={() =>
               pushToast('warn', '当前浏览器不支持语音识别，请直接输入文字或上传截图/文件')
