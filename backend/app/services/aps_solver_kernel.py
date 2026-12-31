@@ -694,7 +694,7 @@ def _solve_single_plan(
                 "pinned_start_hour": j.get("pinned_start_hour"),
                 "station_slot": max(1, int(j.get("station_slot") or 1)),
                 "overlap_ratio": round(float(j.get("overlap_ratio") if j.get("overlap_ratio") is not None else 0.0), 2),
-                "transfer_batch_saved_h": round(dur_h * min(0.5, float(j.get("overlap_ratio") if j.get("overlap_ratio") is not None else 0.0) * 0.45), 2),
+                "transfer_batch_saved_h": round(dur_h * min(0.5, float(j.get("overlap_ratio") or 0.0)), 2) if float(j.get("overlap_ratio") or 0.0) > 0 else 0.0,
                 "stage_segments": [],
                 "ss_borrow_qty": round(float(j.get("ss_borrow_qty") or 0.0), 1),
                 "ss_replenish_date": str(j.get("ss_replenish_date") or ""),
@@ -1047,7 +1047,8 @@ def _solve_single_plan(
             dt_d = round(dt_h_by_day.get(d_i, 0.0), 2)
             cap_h_d = 0.0 if is_off_d else max(0.0, round((base_h_d + ot_h_d - dt_d) * stations_cnt, 2))
             used_h_d = round(used_h_by_day.get(d_i, 0.0), 2)
-            load_d = round((used_h_d / cap_h_d) * 100.0, 1) if cap_h_d > 0 else (120.0 if used_h_d > 0.1 else 0.0)
+            load_d = round((used_h_d / cap_h_d) * 100.0, 1) if cap_h_d > 0 else 0.0
+            capacity_missing_d = bool(cap_h_d <= 0 and used_h_d > 0.1)
             overloaded_d = (used_h_d > cap_h_d + 0.15) or (is_off_d and used_h_d > 0.1)
             daily_ledger.append(
                 {

@@ -67,15 +67,26 @@ def get_fva_audit_report(conn: sqlite3.Connection, *, factory: str = "all") -> d
             wb = float(wb_raw)
             we = float(we_raw)
             fva_pp = round(wb - we, 2)
-            measured_wb_vals.append(wb)
-            measured_we_vals.append(we)
-            fva_vals.append(fva_pp)
         else:
+            wb = None
+            we = None
             fva_pp = 0.0
 
         bias_raw = r["bias_with_events"] if r["bias_with_events"] is not None else r["bias_baseline"]
         bias_pct = round(float(bias_raw or 0.0), 2)
-        bias_vals.append(bias_pct)
+        is_outlier = bool(
+            (wb is not None and wb > 200.0)
+            or (we is not None and we > 200.0)
+            or abs(fva_pp) > 100.0
+            or abs(bias_pct) > 200.0
+        )
+        outlier_note = "极端偏差（小样本或口径异常，已拦截不计入均值）" if is_outlier else ""
+        if wb is not None and we is not None and not is_outlier:
+            measured_wb_vals.append(wb)
+            measured_we_vals.append(we)
+            fva_vals.append(fva_pp)
+        if not is_outlier:
+            bias_vals.append(bias_pct)
 
         if fva_pp >= 0.5:
             verdict = "正向增值"
@@ -112,7 +123,9 @@ def get_fva_audit_report(conn: sqlite3.Connection, *, factory: str = "all") -> d
                 "override_count": ov_cnt,
                 "winner": winner,
                 "adopt_advice": adopt_advice,
-                "verdict": verdict,
+                "verdict": "离群待核查" if is_outlier else verdict,
+                "is_outlier": is_outlier,
+                "outlier_note": outlier_note,
             }
         )
 
@@ -125,18 +138,21 @@ def get_fva_audit_report(conn: sqlite3.Connection, *, factory: str = "all") -> d
     all_ai_wapes = [
         float(r["wape_baseline"])
         for r in rows
-        if r["wape_baseline"] is not None and float(r["wape_baseline"]) > 0
+        if r["wape_baseline"] is not None and 0 < float(r["wape_baseline"]) <= 200.0
     ]
     avg_ai_wape = round(sum(all_ai_wapes) / len(all_ai_wapes), 1) if all_ai_wapes else 0.0
-    naive_wape = round(avg_ai_wape + 5.8, 1) if avg_ai_wape > 0 else 0.0
+    naive_wape: float | None = None
     try:
         n_row = conn.execute("SELECT backtest_wape FROM model_pool WHERE model_name = 'Naive'").fetchone()
         if n_row and n_row["backtest_wape"] is not None and float(n_row["backtest_wape"]) > 0:
             naive_wape = round(float(n_row["backtest_wape"]), 1)
     except Exception as _exc:
         _LOG.debug("ignored non-fatal error in services/fva_audit.py:134: %s", _exc)
-    model_vs_naive_gain_pp = round(naive_wape - avg_ai_wape, 1) if avg_ai_wape > 0 else 0.0
+    model_vs_naive_gain_pp: float | None = (
+        round(naive_wape - avg_ai_wape, 1) if (naive_wape is not None and avg_ai_wape > 0) else None
+    )
     event_fva_realized = measured_sku_count > 0
+    outlier_count = sum(1 for x in sku_items if x.get("is_outlier"))
 
     # 统计已采纳的商业事件数（与 /demand/overview 同源）
     adopted_event_count = 0
@@ -209,9 +225,10 @@ def get_fva_audit_report(conn: sqlite3.Connection, *, factory: str = "all") -> d
             f"（净改善 {avg_fva_pp:+.2f} pp · {pos_cnt} 款正向 / {neg_cnt} 款负向）"
         )
     else:
+        gain_txt = f"较 Naive 基准回测降误差 {model_vs_naive_gain_pp:+.1f} pp，" if model_vs_naive_gain_pp is not None else "暂无 Naive 基准对比，"
         headline = (
             f"已采纳 {adopted_event_count} 条商业事件 + {sum(override_counts.values())} 次单品手改；"
-            f"AI 多模型较 Naive 基准回测降误差 {model_vs_naive_gain_pp:+.1f} pp（均误差 {avg_ai_wape:.1f}%）；"
+            f"AI 多模型{gain_txt}均误差 {avg_ai_wape:.1f}%；"
             f"未来事件 FVA 待出库实绩回流后自动核验"
         )
 
@@ -220,6 +237,8 @@ def get_fva_audit_report(conn: sqlite3.Connection, *, factory: str = "all") -> d
         "summary": {
             "total_skus": len(sku_items),
             "measured_sku_count": measured_sku_count,
+            "outlier_count": outlier_count,
+            "has_real_fva_samples": measured_sku_count > 0,
             "event_fva_realized": event_fva_realized,
             "avg_ai_wape": avg_ai_wape,
             "naive_wape": naive_wape,

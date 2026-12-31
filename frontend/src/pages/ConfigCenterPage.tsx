@@ -1200,7 +1200,7 @@ export default function ConfigCenterPage() {
 
           {tab === 'audit' && (
             <div className="settings-subtabs">
-              <button type="button" className={`settings-subtab ${getSub('audit', 'snapshots') === 'snapshots' ? 'active' : ''}`} onClick={() => setSub('audit', 'snapshots')}>安全快照 ({boot.snapshots.rollbackable})</button>
+              <button type="button" className={`settings-subtab ${getSub('audit', 'snapshots') === 'snapshots' ? 'active' : ''}`} onClick={() => setSub('audit', 'snapshots')}>安全快照 ({boot.snapshots.rollbackable > 0 ? boot.snapshots.rollbackable : '暂无'})</button>
               <button type="button" className={`settings-subtab ${getSub('audit', 'snapshots') === 'changes' ? 'active' : ''}`} onClick={() => setSub('audit', 'changes')}>变更审批单{crPending > 0 ? ` (${crPending})` : ''}</button>
               <button type="button" className={`settings-subtab ${getSub('audit', 'snapshots') === 'logs' ? 'active' : ''}`} onClick={() => setSub('audit', 'logs')}>操作审计</button>
             </div>

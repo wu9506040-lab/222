@@ -184,8 +184,7 @@ def get_at_risk_order_pegging(
         cust = str(od.get("customer") or ch)
         s_info = skus.get(sid) or {}
         u_price = float(s_info.get("unit_price") or 0.0)
-        if u_price <= 0.0:
-            u_price = max(30.0, float(s_info.get("unit_cost") or 0.0) * 1.45)
+        unpriced = u_price <= 0.0
         rem_qty = max(0.0, float(od.get("qty") or 0.0) - float(od.get("shipped_qty") or 0.0))
         if rem_qty <= 0.0:
             continue
@@ -275,6 +274,8 @@ def get_at_risk_order_pegging(
                     "due_date": due_dt.isoformat(),
                     "projected_ready_date": proj_ready,
                     "delay_days": delay_days,
+                    "delay_label": f"预计晚 {delay_days} 天" if delay_days > 0 else "交期未延（存在前置风险）",
+                    "unpriced": unpriced,
                     "risk_reason": " / ".join(reasons),
                     "linked_mo": linked_mo,
                     "line_code": str((mo_item or {}).get("line_code") or ""),

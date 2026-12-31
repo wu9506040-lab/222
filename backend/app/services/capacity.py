@@ -349,7 +349,7 @@ def compute_capacity(
             d_ratio = (ds / req_h) if ds > 0 else 0.0
             line_ratio_map[lc] = ratio
             line_design_ratio_map[lc] = max(ratio, d_ratio)
-            load_pct = round((req_h / av) * 100.0, 1) if av > 0 else 999.0
+            load_pct = round((req_h / av) * 100.0, 1) if av > 0 else 0.0
             l_qty = line_mix_qty.get(lc, 0.0)
             l_eq_cases = round(l_qty * ratio, 1)
             l_planned_cases = round(min(l_qty, l_eq_cases), 1)

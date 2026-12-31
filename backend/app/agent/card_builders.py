@@ -371,7 +371,7 @@ def build_structured_card(
                 } if wh_rows else None,
                 "source_badges": [
                     {"label": f"在库存健康定位 {sid}", "route": "/sop", "query": f"?sku={sid}", "highlight_id": sid, "summary": f"全网现货 {float(inv_s.get('on_hand_cases', 0)):,.0f} 箱，安全库存 {float(inv_s.get('safety_stock_cases', 0)):,.0f} 箱"},
-                    {"label": f"在销售预测查看 {sid}", "route": "/demand", "query": f"?sku={sid}", "highlight_id": sid, "summary": f"优选模型 {fm_s.get('selected_model', 'LightGBM')}（WAPE {fm_s.get('backtest_wape_pct', 4.8)}%），未来 8 周共识 {float(dem_s.get('consensus_8w_cases', 0)):,.0f} 箱"},
+                    {"label": f"在销售预测查看 {sid}", "route": "/demand", "query": f"?sku={sid}", "highlight_id": sid, "summary": f"优选模型 {fm_s.get('selected_model') or '待回测'}（{('WAPE ' + str(fm_s.get('backtest_wape_pct')) + '%') if fm_s.get('backtest_wape_pct') is not None else '暂无回测数据'}），未来 8 周共识 {float(dem_s.get('consensus_8w_cases', 0)):,.0f} 箱"},
                     {"label": f"在智能排产定位 {sid}", "route": "/aps", "query": f"?sku={sid}", "highlight_id": sid, "summary": f"主产线 {s360.get('main_line')}，当前在排 {sup_s.get('active_work_order_count', 0)} 笔工单"},
                 ],
                 "whitebox_calc": [

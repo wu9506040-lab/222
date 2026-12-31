@@ -269,8 +269,8 @@ def _tool_demand_consensus_v3(conn: sqlite3.Connection, args: dict[str, Any]) ->
                 "factor_qty": round(float(r.get("factor_qty") or 0.0), 0),
                 "event_qty": round(float(r.get("event_qty") or 0.0), 0),
                 "consensus_qty": round(float(r.get("current_qty") or 0.0), 0),
-                "selected_model": str((sku_model_map.get(str(r["sku_id"])) or {}).get("selected_model") or "LightGBM"),
-                "backtest_wape": float((sku_model_map.get(str(r["sku_id"])) or {}).get("backtest_wape") or 4.8),
+                "selected_model": str((sku_model_map.get(str(r["sku_id"])) or {}).get("selected_model") or "") or None,
+                "backtest_wape": float((sku_model_map.get(str(r["sku_id"])) or {}).get("backtest_wape")) if (sku_model_map.get(str(r["sku_id"])) or {}).get("backtest_wape") is not None else None,
             }
             for r in w_rows[:6]
         ]
@@ -286,8 +286,8 @@ def _tool_demand_consensus_v3(conn: sqlite3.Connection, args: dict[str, Any]) ->
             "target_week_detail": matched_block,
             "first_4w_building_blocks": all_blocks[:6],
             "model_portfolio": model_portfolio,
-            "backtest_accuracy_pct": ck_ov["kpis"].get("backtest_accuracy_pct", 95.2),
-            "wape_4w_pct": ck_ov["kpis"].get("wape_4w", 4.8),
+            "backtest_accuracy_pct": ck_ov["kpis"].get("backtest_accuracy_pct"),
+            "wape_4w_pct": ck_ov["kpis"].get("wape_4w"),
         }
 
     # 单 SKU 级精确 Demand Building Blocks（与销售预测工作台白盒口径严格一致）
@@ -512,8 +512,8 @@ def _tool_sku_360(conn: sqlite3.Connection, args: dict[str, Any]) -> dict[str, A
             ],
         },
         "forecast_model": {
-            "selected_model": str(sm.get("selected_model") or "LightGBM"),
-            "backtest_wape_pct": float(sm.get("backtest_wape") or 4.8),
+            "selected_model": str(sm.get("selected_model") or "") or None,
+            "backtest_wape_pct": float(sm.get("backtest_wape")) if sm.get("backtest_wape") is not None else None,
         },
     }
 

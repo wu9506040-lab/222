@@ -1146,8 +1146,8 @@ def _compute_cockpit_overview(
                 ),
                 "reason": (
                     f"全网可用 {float(x.get('dos_days') or 0.0):.1f} 天（低于预警线 {inv_min_days:.0f} 天，安全线 {float(x.get('safety_stock') or 0.0):,.0f} 箱 / 现货 {float(x.get('on_hand') or 0.0):,.0f} 箱）"
-                    if float(x.get("dos_days") or 999.0) < inv_min_days or x.get("status") == "缺货断档"
-                    else f"全网可用 {float(x.get('dos_days') or 0.0):.1f} 天，个别分仓低于安全线（建议优先跨仓调拨）"
+                    if float(x.get("dos_days") or 999.0) < inv_min_days
+                    else f"全网可用 {float(x.get('dos_days') or 0.0):.1f} 天，存在分仓缺货/低于安全线（建议优先跨仓调拨）"
                 ),
                 "risk_sales_yuan": round(
                     float(x.get("avg_wk_demand") or 0.0) * float(sku_econ.get(str(x["sku_id"]), (avg_price, avg_cost))[0]),
@@ -1343,7 +1343,7 @@ def _compute_cockpit_overview(
                 "level": "中",
                 "title": f"物理临期库存（≤1/3 效期）{slow_qty:,.0f} 箱，占用资金 {_compact_money(slow_value)}",
                 "detail": "按物理保质期 ≤1/3 核算（渠道拒收 ≤2/3 预警见库存齐套页）；建议定向促销/特通去化或跨仓调拨，并暂停对应补产",
-                "impact_profit": round(slow_value * 0.3, 1),
+                "impact_profit": round(slow_value * (avg_margin / avg_price), 1) if avg_price > 0 else 0.0,
                 "impact_cash": round(slow_value, 1),
                 "impact_text": f"资金占用 {_compact_money(slow_value)}",
                 "scenario": "滞销临期库存通过定向促销与调拨消化 15%，暂停补产释放仓容与资金",

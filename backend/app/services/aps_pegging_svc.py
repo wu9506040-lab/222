@@ -90,7 +90,7 @@ def get_work_order_pegging_trace(
         "slack_or_delay_hours": slack_h,
         "unit_price": round(unit_price, 2),
         "revenue_yuan": revenue_yuan,
-        "late_penalty_risk_yuan": 0.0 if on_time else round(revenue_yuan * 0.08, 1),
+        "late_penalty_risk_yuan": 0.0 if on_time else round(revenue_yuan * float(_tr_pol.get("late_penalty_rate") or 0.0), 1),
     }
 
     # Layer 2: 排程约束因果依据

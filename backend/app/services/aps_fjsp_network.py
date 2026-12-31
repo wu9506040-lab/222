@@ -377,7 +377,7 @@ def build_fjsp_routing_network(
                     op_lc = str(op.get("line_code") or lc)
                     op_pc = _resolve_proc_code(sku_id, str(op.get("process_code") or ""), op_lc)
                     op_rate = max(1.0, float(op.get("std_rate") or 60.0))
-                    op_dur = round(min(total_axis_h * 0.45, max(0.5, qty / op_rate)), 2)
+                    op_dur = round(min(total_axis_h, max(0.5, qty / op_rate)), 2)
                     op_wait = round(max(0.0, float(op.get("wait_after_hours") or 0.0)), 2)
                     op_specs.append((op, op_dur, op_wait, op_lc, op_pc))
 

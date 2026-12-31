@@ -264,7 +264,7 @@ export function ConfigDataAuditAiTabs({
             <table className="tbl cc-table">
               <thead><tr><th>快照号</th><th>域</th><th>说明</th><th>操作人</th><th>状态</th><th>时间</th><th /></tr></thead>
               <tbody>
-                {boot.snapshots.items.length === 0 && <tr><td colSpan={7} className="cc-empty">暂无安全快照</td></tr>}
+                {boot.snapshots.items.length === 0 && <tr><td colSpan={7} className="cc-empty">当前暂无安全快照记录（尚未创建可回滚基线）</td></tr>}
                 {boot.snapshots.items.map((sn) => (
                   <tr key={txt(sn.snapshot_id)}>
                     <td className="tnum"><strong>{txt(sn.snapshot_id)}</strong></td>
@@ -404,7 +404,15 @@ export function ConfigDataAuditAiTabs({
                       <td><strong>{c.name}</strong></td>
                       <td>{c.system_type}</td>
                       <td>{c.direction}</td>
-                      <td><span className={`pill ${c.last_status.includes('失败') ? 'pill-risk' : c.is_enabled ? 'pill-ok' : 'pill-neutral'}`}>{c.is_enabled ? c.last_status : '已停用'}</span></td>
+                      <td>
+                        {!c.is_enabled ? (
+                          <span className="pill pill-neutral">已停用</span>
+                        ) : !c.last_sync_at ? (
+                          <span className="pill pill-neutral">未接入（待首次同步）</span>
+                        ) : (
+                          <span className={`pill ${c.last_status.includes('失败') ? 'pill-risk' : 'pill-ok'}`}>{c.last_status}</span>
+                        )}
+                      </td>
                       <td className="tnum">{c.last_sync_at || '—'}</td>
                     </tr>
                   ))}

@@ -165,7 +165,7 @@ def run_rolling_horizon_pk(
         price = float(r["unit_price"] or 0.0)
         cost = float(r["unit_cost"] or 0.0)
         if price <= 0.0:
-            price = max(20.0, cost * 1.45 if cost > 0 else 65.0)
+            price = max(0.0, float(s.get("unit_price") or 0.0))
         if cost <= 0.0:
             cost = round(price * 0.62, 2)
         raw_sl = r["shelf_life_days"]

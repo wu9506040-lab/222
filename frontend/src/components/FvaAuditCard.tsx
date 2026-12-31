@@ -20,6 +20,8 @@ interface FvaAuditData {
   summary: {
     total_skus: number;
     measured_sku_count?: number;
+    outlier_count?: number;
+    has_real_fva_samples?: boolean;
     avg_wape_baseline?: number;
     avg_wape_with_events?: number;
     adopted_event_count?: number;
@@ -184,7 +186,7 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
             AI 预测 vs 人工复盘 (FVA)
           </h3>
           <span className={`pill ${s.avg_fva_pp >= 0 ? 'ok' : 'warn'}`} style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-            综合分 {fmtNum(s.fva_score, 1)} · 净改善 {s.avg_fva_pp >= 0 ? '+' : ''}{fmtNum(s.avg_fva_pp, 2)} pp
+            综合分 {fmtNum(s.fva_score, 1)} · 净改善 {s.avg_fva_pp >= 0 ? '+' : ''}{fmtNum(s.avg_fva_pp, 2)} pp · 实测 {s.measured_sku_count ?? 0} 款{(s.outlier_count ?? 0) > 0 ? `（拦离群 ${s.outlier_count}）` : ''}
           </span>
           <span className="muted" style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${s.headline} · ${s.bias_direction}`}>
             {s.bias_direction}
@@ -350,7 +352,11 @@ export default function FvaAuditCard({ onInspectSku }: FvaAuditCardProps) {
               </div>
             </div>
             {negRows.length === 0 ? (
-              <div className="muted" style={{ fontSize: 12 }}>暂无负向干预 SKU，所有调整均带来正向改善。</div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                {(s.measured_sku_count ?? 0) > 0 && posRows.length > 0
+                  ? '当前实测样本中暂无负向干预 SKU。'
+                  : '暂无可对比的实绩回测样本（measured = 0），暂不出具正向改善结论。'}
+              </div>
             ) : (
               <div style={{ maxHeight: showAllNeg ? 300 : undefined, overflowY: showAllNeg ? 'auto' : undefined }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>

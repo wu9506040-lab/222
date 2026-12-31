@@ -638,7 +638,7 @@ def _build_demand_adjust_action_draft(
             "scheduled_14d_wo_cases": 0,
             "active_work_order_count": 0,
         },
-        "forecast_model": {"selected_model": "LightGBM", "backtest_wape_pct": 4.8},
+        "forecast_model": {"selected_model": None, "backtest_wape_pct": None},
     }
 
     week_label = (
@@ -1448,7 +1448,7 @@ def _local_tool_agent(
                 f"**精确加减闭合（共 {cons_q:,} 箱）**：基础自然需求 **{base_q:,} 箱** {'+' if seas_q >= 0 else '-'} 季节性增量 **{abs(seas_q):,} 箱** + 商业活动 **{act_q:,} 箱** − 促后透支回落 **{pull_q:,} 箱** = **{cons_q:,} 箱**。",
                 f"**实际采用的预测模型组合（非单一黑箱）**：系统对全部 {mp.get('total_skus_modeled', 14)} 款商品独立执行多模型留出回测赛马，按最小 WAPE 误差择优——{model_txt or '多模型自动择优'}。",
                 f"**当周商业活动明细**：{act_txt}。",
-                f"**预处理与人工可调配置**：已开启缺货销量还原与 3σ 异常尖峰平滑，近 4 周回测准确度 **{res.get('backtest_accuracy_pct', 95.2)}%**（WAPE {res.get('wape_4w_pct', 4.8)}%）；可点击下方来源按钮前往「销售预测」页人工切换模型或调整清洗参数。",
+                f"**预处理与人工可调配置**：已开启缺货销量还原与 3σ 异常尖峰平滑，{('近 4 周回测准确度 **' + str(res.get('backtest_accuracy_pct')) + '%**（WAPE ' + str(res.get('wape_4w_pct')) + '%）') if (res.get('backtest_accuracy_pct') is not None and res.get('wape_4w_pct') is not None) else '当前暂无留出回测数据'}；可点击下方来源按钮前往「销售预测」页人工切换模型或调整清洗参数。",
             ]
         else:
             peak_wk = max(weeks, key=lambda x: float(x.get("gap_qty") or 0), default=None)
@@ -1793,7 +1793,7 @@ def ask_agent(
         "plan_id": plan_id,
         "trace_id": trace_id,
         "trace_refs": trace_refs,
-        "metrics_grounded": True,
+        "metrics_grounded": bool(checked_sources and len(verifier_notes) == 0),
         "mode": actual_mode,
         "model": model_used,
         "answer": answer_text,
