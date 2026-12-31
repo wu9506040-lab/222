@@ -59,6 +59,10 @@ const STATIC_PAGES: Array<{ path: string; title: string; subtitle: string; keywo
   { path: '/aps', title: 'APS 高级排程', subtitle: '14 天有限产能甘特图与换型优化', keywords: 'aps 排程 甘特图 产线' },
   { path: '/inventory', title: '库存与齐套中心', subtitle: '工单齐套、原料短缺、临期与质检', keywords: 'inventory 库存 齐套 mrp fefo' },
   { path: '/decisions', title: '异常决策中心', subtitle: '待处置异常任务、SLA 与自动分支', keywords: 'decisions 异常 决策 sla' },
+  { path: '/workspace?tab=todos', title: '个人待办与 SLA', subtitle: '我的待办、逾期预警、认领与指派', keywords: 'workspace todo 待办 指派 逾期 sla' },
+  { path: '/workspace?tab=approvals', title: '统一审批与变更通知', subtitle: '集中审批变更单、驳回理由与已读回执', keywords: 'approval 审批 变更单 回执 通知' },
+  { path: '/workspace?tab=comments', title: '评论 @ 协同与拍板', subtitle: '对象讨论、@提及自动建待办与拍板置顶', keywords: 'comment 评论 拍板 讨论 @' },
+  { path: '/workspace?tab=admin', title: '账号权限、审计与租户', subtitle: '9角色矩阵、建号解锁、审计CSV导出与租户隔离', keywords: 'user rbac audit 账号 用户 权限 审计 导出 租户' },
   { path: '/config', title: '系统配置中心', subtitle: '策略参数、主数据、行业包与连接器', keywords: 'config 配置 设置 主数据' },
   { path: '/onboarding', title: '开账向导', subtitle: '6 步初始化工厂、商品与产线约束', keywords: 'onboarding 开账 初始化' },
 ];

@@ -7,8 +7,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 
 from backend.app.api.auth_guard import (
-    ROLE_EXEC_WRITE,
-    ROLE_SOP_WRITE,
+    ROLE_PROCUREMENT_WRITE,
+    ROLE_SALES_WRITE,
+    ROLE_SHOPFLOOR_WRITE,
+    ROLE_WAREHOUSE_WRITE,
     require_authenticated,
     require_roles,
     trusted_actor_name,
@@ -38,7 +40,7 @@ def list_customers_api(_user: dict[str, Any] = Depends(require_authenticated)) -
 @router.post("/execution/customers")
 def upsert_customer_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE, *ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_SALES_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -70,7 +72,7 @@ def list_sales_orders_api(
 @router.post("/execution/sales-orders")
 def create_sales_order_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE, *ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_SALES_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -94,7 +96,7 @@ def create_sales_order_api(
 @router.post("/execution/sales-orders/{order_id}/cancel")
 def cancel_sales_order_api(
     order_id: str,
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE, *ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_SALES_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -112,7 +114,7 @@ def list_sales_declarations_api(_user: dict[str, Any] = Depends(require_authenti
 @router.post("/execution/sales-declarations")
 def upsert_sales_declaration_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_SALES_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -140,7 +142,7 @@ def list_suppliers_api(_user: dict[str, Any] = Depends(require_authenticated)) -
 @router.post("/execution/suppliers")
 def upsert_supplier_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE, *ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_PROCUREMENT_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -171,7 +173,7 @@ def list_purchase_orders_api(_user: dict[str, Any] = Depends(require_authenticat
 @router.post("/execution/purchase-orders")
 def create_purchase_order_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_SOP_WRITE, *ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_PROCUREMENT_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -196,7 +198,7 @@ def create_purchase_order_api(
 def receive_purchase_order_api(
     po_id: str,
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_EXEC_WRITE, *ROLE_SOP_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_PROCUREMENT_WRITE, *ROLE_WAREHOUSE_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -218,7 +220,7 @@ def receive_purchase_order_api(
 @router.post("/execution/outbox/{outbox_id}/retry")
 def retry_outbox_api(
     outbox_id: str,
-    user: dict[str, Any] = Depends(require_roles(*ROLE_EXEC_WRITE)),
+    user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -240,7 +242,7 @@ def inventory_single_book_api(
 @router.post("/execution/inventory-book/{sku_id}/reconcile")
 def reconcile_inventory_book_api(
     sku_id: str,
-    user: dict[str, Any] = Depends(require_roles(*ROLE_EXEC_WRITE, *ROLE_SOP_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_WAREHOUSE_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -258,7 +260,7 @@ def list_andon_api(_user: dict[str, Any] = Depends(require_authenticated)) -> di
 @router.post("/execution/andon")
 def create_andon_api(
     body: dict[str, Any],
-    user: dict[str, Any] = Depends(require_roles(*ROLE_EXEC_WRITE, *ROLE_SOP_WRITE)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_SHOPFLOOR_WRITE)),
 ) -> Any:
     try:
         with db_session() as conn:

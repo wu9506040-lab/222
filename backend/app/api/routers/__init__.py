@@ -8,6 +8,7 @@ from backend.app.api.routers.aps_ops import router as aps_ops_router
 from backend.app.api.routers.autonomy import router as autonomy_router
 from backend.app.api.routers.cleaning_factors import router as cleaning_factors_router
 from backend.app.api.routers.cockpit import router as cockpit_router
+from backend.app.api.routers.collaboration_hub import router as collaboration_hub_router
 from backend.app.api.routers.config_center import router as config_center_router
 from backend.app.api.routers.config_core import router as config_core_router
 from backend.app.api.routers.connectors_jobs import router as connectors_jobs_router
@@ -45,6 +46,7 @@ ALL_DOMAIN_ROUTERS = (
     agent_router,
     autonomy_router,
     decisions_router,
+    collaboration_hub_router,
     governance_router,
     profiles_ingestion_router,
     config_center_router,
@@ -66,6 +68,7 @@ __all__ = [
     "autonomy_router",
     "cleaning_factors_router",
     "cockpit_router",
+    "collaboration_hub_router",
     "config_center_router",
     "config_core_router",
     "connectors_jobs_router",

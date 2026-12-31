@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.app.api.auth_guard import (
@@ -116,16 +116,62 @@ def api_clone_tenant_sandbox(
 @router.delete("/platform/tenants/{slug}")
 def api_delete_tenant(
     slug: str,
+    confirm_slug: str = Query(default=""),
     user: dict[str, Any] = Depends(require_roles("管理层", "计划经理")),
 ) -> Any:
     primary_db = get_settings().db_path
     actor = trusted_actor_name(user)
     with db_session(primary_db) as conn:
         try:
-            res = tenant_manager.delete_tenant(conn, slug, actor=actor, base_db_path=primary_db)
+            res = tenant_manager.soft_delete_tenant(
+                conn,
+                slug,
+                confirm_slug=confirm_slug,
+                actor=actor,
+                base_db_path=primary_db,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ok(res)
+
+
+@router.post("/platform/tenants/{slug}/restore")
+def api_restore_tenant(
+    slug: str,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    primary_db = get_settings().db_path
+    actor = trusted_actor_name(user)
+    with db_session(primary_db) as conn:
+        try:
+            res = tenant_manager.restore_tenant(conn, slug, actor=actor, base_db_path=primary_db)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ok(res)
+
+
+@router.post("/platform/tenants/{slug}/switch-token")
+def api_switch_tenant_token(
+    slug: str,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    """为当前管理员签发绑定目标租户的新会话令牌（A28 安全切换租户）。"""
+    from backend.app.db import security
+
+    raw_slug = (slug or "default").strip().lower() or "default"
+    primary_db = get_settings().db_path
+    with db_read_session(primary_db) as conn:
+        if raw_slug != "default" and not tenant_manager.tenant_exists_and_active(conn, raw_slug):
+            raise HTTPException(status_code=404, detail=f"租户「{raw_slug}」不存在或已停用")
+        _, tv = security.get_user_token_version(conn, str(user["user_id"]))
+    new_token = security.issue_session_token(
+        str(user["user_id"]),
+        str(user["username"]),
+        str(user["role"]),
+        token_version=tv,
+        tenant_id=raw_slug,
+    )
+    return ok({"tenant_slug": raw_slug, "token": new_token})
 
 
 # ── 2. Pluggable ERP / MES Adapter Recipes ───────────────────────────────────

@@ -6,6 +6,9 @@ import { SlideDrawer } from './SlideDrawer';
 
 interface NotificationItem {
   notif_key: string;
+  notice_id?: string;
+  acked_by_me?: boolean;
+  ack_count?: number;
   category: string;
   severity: string;
   title: string;
@@ -133,16 +136,27 @@ export default function NotificationCenter() {
             : '低于设定门槛的常规变动由系统后台静默完成'
         }
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <button
-            className="btn btn-sm"
-            onClick={() => {
-              setOpen(false);
-              navigate('/config?tab=rules');
-            }}
-          >
-            调整提醒门槛
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className="btn btn-sm"
+              onClick={() => {
+                setOpen(false);
+                navigate('/config?tab=rules');
+              }}
+            >
+              调整提醒门槛
+            </button>
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                setOpen(false);
+                navigate('/workspace?tab=approvals');
+              }}
+            >
+              协同与审批中心
+            </button>
+          </div>
           {unread > 0 && (
             <button
               className="btn btn-sm btn-ghost"

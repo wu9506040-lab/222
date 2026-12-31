@@ -1120,7 +1120,10 @@ CREATE TABLE IF NOT EXISTS local_users (
     display_name  TEXT NOT NULL,
     role          TEXT NOT NULL DEFAULT '计划主管',
     password_hash TEXT NOT NULL DEFAULT '',
-    is_active     INTEGER NOT NULL DEFAULT 1,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    token_version        INTEGER NOT NULL DEFAULT 1,
+    factory_scope        TEXT NOT NULL DEFAULT 'all',
     created_at    TEXT NOT NULL DEFAULT ''
 );
 
@@ -2358,5 +2361,62 @@ CREATE TABLE IF NOT EXISTS shopfloor_andon_reports (
     photo_data_url TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT '待处理',
     reporter TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Wave 2B (Batch 2): 角色协同/个人待办SLA/评论@留痕/计划变更通知回执/按人通知状态
+CREATE TABLE IF NOT EXISTS user_notification_states (
+    user_id TEXT NOT NULL,
+    notif_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unread',
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, notif_key)
+);
+
+CREATE TABLE IF NOT EXISTS collaboration_todos (
+    todo_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '异常处置',
+    target_type TEXT NOT NULL DEFAULT 'exception',
+    target_id TEXT NOT NULL DEFAULT '',
+    target_route TEXT NOT NULL DEFAULT '/decisions',
+    assignee_username TEXT NOT NULL DEFAULT '',
+    assignee_name TEXT NOT NULL DEFAULT '',
+    assignee_role TEXT NOT NULL DEFAULT '',
+    creator TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT '中',
+    due_at TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '待处理',
+    resolution_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    completed_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS object_comments (
+    comment_id TEXT PRIMARY KEY,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    author_username TEXT NOT NULL DEFAULT '',
+    author_name TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    mentions_json TEXT NOT NULL DEFAULT '[]',
+    attachment_name TEXT NOT NULL DEFAULT '',
+    attachment_note TEXT NOT NULL DEFAULT '',
+    is_pinned_decision INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS plan_change_notices (
+    notice_id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL DEFAULT '排程变更',
+    target_obj TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    target_roles_json TEXT NOT NULL DEFAULT '[]',
+    target_users_json TEXT NOT NULL DEFAULT '[]',
+    ack_users_json TEXT NOT NULL DEFAULT '[]',
+    route TEXT NOT NULL DEFAULT '/aps',
+    creator TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );

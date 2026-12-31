@@ -29,6 +29,7 @@ const InventoryKittingPage = lazy(() => import('./pages/InventoryKittingPage'));
 const DecisionCenterPage = lazy(() => import('./pages/DecisionCenterPage'));
 const OnboardingWizardPage = lazy(() => import('./pages/OnboardingWizardPage'));
 const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
+const WorkspaceHubPage = lazy(() => import('./pages/WorkspaceHubPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -50,6 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/inventory', label: '库存齐套', permPath: '/sop' },
   { path: '/execution', label: '执行闭环', permPath: '/execution' },
   { path: '/decisions', label: '异常决策中心', permPath: '/' },
+  { path: '/workspace', label: '协同工作台', permPath: '/workspace' },
 ];
 
 
@@ -758,6 +760,14 @@ function ShellLayout() {
                       element={
                         <RequireRole path="/execution" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
                           <ExecutionLoopPage />
+                        </RequireRole>
+                      }
+                    />
+                    <Route
+                      path="/workspace"
+                      element={
+                        <RequireRole path="/workspace" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
+                          <WorkspaceHubPage />
                         </RequireRole>
                       }
                     />

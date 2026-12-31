@@ -267,3 +267,149 @@ def delete_tenant(
             except OSError as exc:
                 _LOG.warning("cleanup tenant file %s skipped: %s", fp.name, exc)
     return {"deleted": clean}
+
+
+def tenant_exists_and_active(conn: Any, slug: str) -> bool:
+    """只读校验租户是否已注册且处于活跃状态（未知租户返回 False，严禁落盘建空库）。"""
+    raw = (slug or "").strip().lower()
+    if not raw or raw == "default":
+        return True
+    try:
+        clean = validate_tenant_slug(raw)
+    except ValueError:
+        return False
+    if not table_exists(conn, "tenants_registry"):
+        return False
+    row = conn.execute(
+        "SELECT status FROM tenants_registry WHERE tenant_slug = ?",
+        (clean,),
+    ).fetchone()
+    return bool(row and str(row["status"] or "active") == "active")
+
+
+def soft_delete_tenant(
+    conn: Any,
+    slug: str,
+    *,
+    confirm_slug: str = "",
+    actor: str = "系统",
+    base_db_path: Path | None = None,
+) -> dict[str, Any]:
+    """安全软删除非默认租户（A28）：强制校验确认标识 + 自动 Online Backup + 保留可恢复状态。"""
+    from backend.app.db.connection import append_audit
+
+    _ensure_registry_write(conn)
+    raw = (slug or "").strip().lower()
+    if raw == "default":
+        raise ValueError("默认主租户不可删除")
+    clean = validate_tenant_slug(raw)
+    if (confirm_slug or "").strip().lower() != clean:
+        raise ValueError(f"删除确认失败：请输入完整租户标识「{clean}」以确认删除")
+    row = conn.execute(
+        "SELECT status FROM tenants_registry WHERE tenant_slug = ?",
+        (clean,),
+    ).fetchone()
+    if not row:
+        raise ValueError(f"租户「{clean}」不存在")
+    if str(row["status"] or "") == "soft_deleted":
+        raise ValueError(f"租户「{clean}」已在回收站中")
+
+    backup_name = ""
+    dialect = get_dialect(conn)
+    ts = now_iso()
+    ts_tag = ts.replace("-", "").replace(":", "").replace(" ", "_").replace("T", "_")[:15]
+    if dialect != "postgresql":
+        anchor_db = Path(base_db_path if base_db_path is not None else get_settings().db_path).resolve()
+        t_path = resolve_tenant_sqlite_path(anchor_db, clean)
+        if t_path.is_file():
+            backup_dir = t_path.parent / "_backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            backup_path = backup_dir / f"{clean}_{ts_tag}.db"
+            src_conn = sqlite3.connect(str(t_path), timeout=30.0)
+            dst_conn = sqlite3.connect(str(backup_path), timeout=30.0)
+            try:
+                src_conn.backup(dst_conn)
+                dst_conn.commit()
+            finally:
+                dst_conn.close()
+                src_conn.close()
+            backup_name = backup_path.name
+
+    conn.execute(
+        "UPDATE tenants_registry SET status = 'soft_deleted', updated_at = ? WHERE tenant_slug = ?",
+        (ts, clean),
+    )
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="软删除租户",
+        target_obj=clean,
+        before_val="active",
+        after_val=f"soft_deleted (backup={backup_name or 'pg'})",
+        approval_status="已生效",
+        notes="支持通过恢复入口找回",
+    )
+    return {
+        "deleted": clean,
+        "soft_deleted": True,
+        "backup_file": backup_name,
+        "recoverable": True,
+    }
+
+
+def restore_tenant(
+    conn: Any,
+    slug: str,
+    *,
+    actor: str = "系统",
+    base_db_path: Path | None = None,
+) -> dict[str, Any]:
+    """从回收站恢复软删除租户（若 SQLite 文件缺失则从最新备份恢复）。"""
+    from backend.app.db.connection import append_audit
+
+    _ensure_registry_write(conn)
+    clean = validate_tenant_slug((slug or "").strip().lower())
+    row = conn.execute(
+        "SELECT status FROM tenants_registry WHERE tenant_slug = ?",
+        (clean,),
+    ).fetchone()
+    if not row:
+        raise ValueError(f"租户「{clean}」不存在")
+    if str(row["status"] or "") == "active":
+        return {"restored": clean, "status": "active", "already_active": True}
+
+    dialect = get_dialect(conn)
+    restored_from = ""
+    if dialect != "postgresql":
+        anchor_db = Path(base_db_path if base_db_path is not None else get_settings().db_path).resolve()
+        t_path = resolve_tenant_sqlite_path(anchor_db, clean)
+        if not t_path.is_file():
+            backup_dir = t_path.parent / "_backups"
+            candidates = sorted(backup_dir.glob(f"{clean}_*.db"), reverse=True) if backup_dir.is_dir() else []
+            if candidates:
+                src_conn = sqlite3.connect(str(candidates[0]), timeout=30.0)
+                dst_conn = sqlite3.connect(str(t_path), timeout=30.0)
+                try:
+                    src_conn.backup(dst_conn)
+                    dst_conn.commit()
+                finally:
+                    dst_conn.close()
+                    src_conn.close()
+                restored_from = candidates[0].name
+
+    ts = now_iso()
+    conn.execute(
+        "UPDATE tenants_registry SET status = 'active', updated_at = ? WHERE tenant_slug = ?",
+        (ts, clean),
+    )
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="恢复已删除租户",
+        target_obj=clean,
+        before_val="soft_deleted",
+        after_val=f"active (restored_from={restored_from or 'existing_db'})",
+        approval_status="已生效",
+        notes="租户已恢复上线",
+    )
+    return {"restored": clean, "status": "active", "restored_from": restored_from}

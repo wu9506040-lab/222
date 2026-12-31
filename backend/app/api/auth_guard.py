@@ -15,12 +15,17 @@ import logging
 _LOG = logging.getLogger(__name__)
 _AUDIT_WRITE_FAILURES = 0
 
-# 4 大岗位页面访问范围与能力说明（/governance 为双层治理中心）
+# 9 大岗位页面访问范围与能力说明（A14/A17：细化查看/编辑/审批/配置，补齐销售/采购/仓管/车间/高管只读）
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
-    "管理层": ["/", "/ops", "/demand", "/sop", "/aps", "/execution", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/execution", "/config", "/governance"],
-    "排程主管": ["/", "/ops", "/sop", "/aps", "/execution", "/config", "/governance"],
-    "数据管理员": ["/", "/ops", "/config", "/demand", "/governance"],
+    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/config", "/governance"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
+    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/governance"],
+    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
+    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace"],
+    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace"],
+    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace"],
+    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace"],
+    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace"],
 }
 
 # 统一业务域写操作角色矩阵（杜绝裸奔接口与散落硬编码角色名）
@@ -29,9 +34,18 @@ ROLE_DEMAND_WRITE: tuple[str, ...] = ("管理层", "需求计划员")
 ROLE_SOP_WRITE: tuple[str, ...] = ("管理层", "需求计划员", "排程主管")
 ROLE_APS_WRITE: tuple[str, ...] = ("管理层", "排程主管")
 ROLE_EXEC_WRITE: tuple[str, ...] = ("管理层", "排程主管")
+ROLE_SALES_WRITE: tuple[str, ...] = ("管理层", "需求计划员", "销售专员")
+ROLE_PROCUREMENT_WRITE: tuple[str, ...] = ("管理层", "数据管理员", "采购专员")
+ROLE_WAREHOUSE_WRITE: tuple[str, ...] = ("管理层", "排程主管", "仓库管理员")
+ROLE_SHOPFLOOR_WRITE: tuple[str, ...] = ("管理层", "排程主管", "车间班长")
 ROLE_DATA_WRITE: tuple[str, ...] = ("管理层", "数据管理员")
 ROLE_DATA_OR_DEMAND: tuple[str, ...] = ("管理层", "数据管理员", "需求计划员")
-ROLE_ALL_OPERATORS: tuple[str, ...] = ("管理层", "需求计划员", "排程主管", "数据管理员")
+ROLE_COLLAB_ALL: tuple[str, ...] = (
+    "管理层", "需求计划员", "排程主管", "数据管理员",
+    "销售专员", "采购专员", "仓库管理员", "车间班长",
+)
+ROLE_ALL_OPERATORS: tuple[str, ...] = ROLE_COLLAB_ALL
+ROLE_ALL_AUTHENTICATED: tuple[str, ...] = (*ROLE_COLLAB_ALL, "高管只读")
 
 
 def resolve_request_user(

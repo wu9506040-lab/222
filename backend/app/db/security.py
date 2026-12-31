@@ -105,23 +105,40 @@ def issue_session_token(
     *,
     ttl_sec: int = DEFAULT_TOKEN_TTL_SEC,
     token_version: int = 1,
+    tenant_id: str = "default",
 ) -> str:
     exp_ts = int(time.time()) + max(60, int(ttl_sec))
     tv = max(1, int(token_version))
     u_safe = str(user_id).replace("|", "")
     n_safe = str(username).replace("|", "")
     r_safe = str(role).replace("|", "")
-    payload = f"{u_safe}|{n_safe}|{r_safe}|{exp_ts}|{tv}"
+    t_safe = (str(tenant_id or "default").strip().lower() or "default").replace("|", "")
+    payload = f"{u_safe}|{n_safe}|{r_safe}|{exp_ts}|{tv}|{t_safe}"
     sig = hmac.new(_signing_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     raw = f"{payload}|{sig}".encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
 
 def verify_session_token(token: str) -> dict[str, Any] | None:
-    """严格校验带过期时间与版本号的会话令牌，永久禁用无过期时间的旧版 4 段 Token。"""
+    """严格校验带过期时间、版本号与租户绑定的会话令牌，兼容 6 段与 5 段旧令牌。"""
     try:
         decoded = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
         parts = decoded.split("|")
+        if len(parts) == 7:
+            uid, uname, role, exp_str, tv_str, tenant_id, sig = parts
+            if int(exp_str) < int(time.time()):
+                return None
+            body = f"{uid}|{uname}|{role}|{exp_str}|{tv_str}|{tenant_id}".encode("utf-8")
+            exp_full = hmac.new(_signing_key(), body, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig, exp_full):
+                return None
+            return {
+                "user_id": uid,
+                "username": uname,
+                "role": role,
+                "token_version": int(tv_str),
+                "tenant_id": tenant_id or "default",
+            }
         if len(parts) == 6:
             uid, uname, role, exp_str, tv_str, sig = parts
             if int(exp_str) < int(time.time()):
@@ -131,7 +148,7 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
             exp_legacy = hmac.new(_get_master_key(), body, hashlib.sha256).hexdigest()[:24]
             if not (hmac.compare_digest(sig, exp_full) or hmac.compare_digest(sig, exp_legacy)):
                 return None
-            return {"user_id": uid, "username": uname, "role": role, "token_version": int(tv_str)}
+            return {"user_id": uid, "username": uname, "role": role, "token_version": int(tv_str), "tenant_id": "default"}
         if len(parts) == 5:
             uid, uname, role, exp_str, sig = parts
             if int(exp_str) < int(time.time()):
@@ -143,7 +160,7 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
             ).hexdigest()[:24]
             if not hmac.compare_digest(sig, expected):
                 return None
-            return {"user_id": uid, "username": uname, "role": role, "token_version": 1}
+            return {"user_id": uid, "username": uname, "role": role, "token_version": 1, "tenant_id": "default"}
         return None
     except Exception as _exc:
         _LOG.debug("fallback after error in db/security.py:124: %s", _exc)
@@ -187,10 +204,15 @@ def revoke_user_tokens(conn: sqlite3.Connection, user_id: str) -> int:
 
 
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
-    "管理层": ["/", "/ops", "/demand", "/sop", "/aps", "/execution", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/config", "/governance"],
-    "排程主管": ["/", "/ops", "/sop", "/aps", "/execution", "/governance"],
-    "数据管理员": ["/", "/ops", "/config", "/demand", "/governance"],
+    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/config", "/governance"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
+    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/governance"],
+    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/config", "/governance"],
+    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace"],
+    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace"],
+    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace"],
+    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace"],
+    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace"],
 }
 
 
@@ -235,12 +257,43 @@ def _user_has_must_change_col(conn: sqlite3.Connection) -> bool:
         return False
 
 
-def list_local_users(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    sel_extra = ", COALESCE(must_change_password, 0) AS must_change_password" if _user_has_must_change_col(conn) else ", 0 AS must_change_password"
+def _user_has_factory_scope_col(conn: sqlite3.Connection) -> bool:
+    try:
+        from backend.app.db.adapter import column_exists
+
+        return column_exists(conn, "local_users", "factory_scope")
+    except Exception as _exc:
+        _LOG.debug("fallback after error in db/security.py factory_scope check: %s", _exc)
+        return False
+
+
+def _active_failure_count(uname: str) -> int:
+    now = time.monotonic()
+    hist = [ts for ts in _LOGIN_FAILURES.get(uname, []) if now - ts < _LOGIN_LOCK_WINDOW_SEC]
+    _LOGIN_FAILURES[uname] = hist
+    return len(hist)
+
+
+def list_local_users(conn: sqlite3.Connection, *, include_inactive: bool = False) -> list[dict[str, Any]]:
+    sel_mc = ", COALESCE(must_change_password, 0) AS must_change_password" if _user_has_must_change_col(conn) else ", 0 AS must_change_password"
+    sel_fs = ", COALESCE(factory_scope, 'all') AS factory_scope" if _user_has_factory_scope_col(conn) else ", 'all' AS factory_scope"
+    where = "" if include_inactive else " WHERE is_active = 1"
     rows = conn.execute(
-        f"SELECT user_id, username, display_name, role, is_active, created_at{sel_extra} FROM local_users WHERE is_active = 1 ORDER BY user_id"
+        f"SELECT user_id, username, display_name, role, is_active, created_at{sel_mc}{sel_fs} FROM local_users{where} ORDER BY is_active DESC, user_id"
     ).fetchall()
-    return [{**dict(r), "allowed_routes": ROLE_ALLOWED_ROUTES.get(str(r["role"]), ["/"])} for r in rows]
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        uname = str(r["username"])
+        fails = _active_failure_count(uname)
+        out.append({
+            **dict(r),
+            "is_active": bool(int(r["is_active"] or 0)),
+            "must_change_password": bool(int(r["must_change_password"] or 0)),
+            "failed_attempts": fails,
+            "is_locked": fails >= _LOGIN_MAX_FAILURES,
+            "allowed_routes": ROLE_ALLOWED_ROUTES.get(str(r["role"]), ["/"]),
+        })
+    return out
 
 
 
@@ -272,6 +325,7 @@ def create_local_user(
     password: str,
     display_name: str,
     role: str = "需求计划员",
+    factory_scope: str = "all",
     must_change_password: bool = True,
     actor: str = "管理层",
 ) -> dict[str, Any]:
@@ -286,7 +340,15 @@ def create_local_user(
     uid = f"U-{secrets.token_hex(4).upper()}"
     pw_hash = hash_password(password)
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    if _user_has_must_change_col(conn):
+    scope = (factory_scope or "all").strip() or "all"
+    has_mc = _user_has_must_change_col(conn)
+    has_fs = _user_has_factory_scope_col(conn)
+    if has_mc and has_fs:
+        conn.execute(
+            "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, must_change_password, factory_scope, created_at) VALUES (?,?,?,?,?,1,?,?,?)",
+            (uid, uname, display_name.strip() or uname, role, pw_hash, 1 if must_change_password else 0, scope, ts),
+        )
+    elif has_mc:
         conn.execute(
             "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, must_change_password, created_at) VALUES (?,?,?,?,?,1,?,?)",
             (uid, uname, display_name.strip() or uname, role, pw_hash, 1 if must_change_password else 0, ts),
@@ -296,8 +358,8 @@ def create_local_user(
             "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, created_at) VALUES (?,?,?,?,?,1,?)",
             (uid, uname, display_name.strip() or uname, role, pw_hash, ts),
         )
-    append_audit(conn, actor=actor, action_type="新增用户账号", target_obj=uname, before_val="", after_val=f"role={role}", approval_status="已生效", notes="WP-D8 用户管理")
-    return {"user_id": uid, "username": uname, "display_name": display_name.strip() or uname, "role": role, "must_change_password": bool(must_change_password)}
+    append_audit(conn, actor=actor, action_type="新增用户账号", target_obj=uname, before_val="", after_val=f"role={role},scope={scope}", approval_status="已生效", notes="Wave2B 用户管理")
+    return {"user_id": uid, "username": uname, "display_name": display_name.strip() or uname, "role": role, "factory_scope": scope, "must_change_password": bool(must_change_password)}
 
 
 def update_local_user(
@@ -307,6 +369,7 @@ def update_local_user(
     display_name: str | None = None,
     role: str | None = None,
     is_active: bool | None = None,
+    factory_scope: str | None = None,
     actor: str = "管理层",
 ) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM local_users WHERE user_id = ?", (user_id,)).fetchone()
@@ -330,14 +393,78 @@ def update_local_user(
         )
         if other_admins < 1:
             raise ValueError("系统必须至少保留 1 个活跃的「管理层」账号，禁止停用或降级最后一个管理员")
-    conn.execute(
-        "UPDATE local_users SET display_name = ?, role = ?, is_active = ? WHERE user_id = ?",
-        (new_name, new_role, new_active, user_id),
-    )
+    has_fs = _user_has_factory_scope_col(conn)
+    new_scope = (factory_scope.strip() or "all") if factory_scope is not None else (str(row["factory_scope"] or "all") if has_fs else "all")
+    if has_fs:
+        conn.execute(
+            "UPDATE local_users SET display_name = ?, role = ?, is_active = ?, factory_scope = ? WHERE user_id = ?",
+            (new_name, new_role, new_active, new_scope, user_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE local_users SET display_name = ?, role = ?, is_active = ? WHERE user_id = ?",
+            (new_name, new_role, new_active, user_id),
+        )
     if new_active == 0 or new_role != str(row["role"]):
         revoke_user_tokens(conn, user_id)
-    append_audit(conn, actor=actor, action_type="修改用户账号", target_obj=user_id, before_val=str(row["role"]), after_val=f"role={new_role} active={new_active}", approval_status="已生效", notes="WP-D8 用户管理")
-    return {"user_id": user_id, "username": str(row["username"]), "display_name": new_name, "role": new_role, "is_active": bool(new_active)}
+    append_audit(conn, actor=actor, action_type="修改用户账号", target_obj=user_id, before_val=str(row["role"]), after_val=f"role={new_role} active={new_active} scope={new_scope}", approval_status="已生效", notes="Wave2B 用户管理")
+    return {"user_id": user_id, "username": str(row["username"]), "display_name": new_name, "role": new_role, "factory_scope": new_scope, "is_active": bool(new_active)}
+
+
+def unlock_local_user(conn: sqlite3.Connection, user_id: str, *, actor: str = "管理层") -> dict[str, Any]:
+    row = conn.execute("SELECT user_id, username, display_name FROM local_users WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        raise ValueError(f"用户 {user_id} 不存在")
+    uname = str(row["username"])
+    prev_fails = _active_failure_count(uname)
+    _LOGIN_FAILURES.pop(uname, None)
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="解锁用户账号",
+        target_obj=uname,
+        before_val=f"failures={prev_fails}",
+        after_val="unlocked",
+        approval_status="已生效",
+        notes="管理员解除登录失败锁定",
+    )
+    return {"user_id": str(row["user_id"]), "username": uname, "unlocked": True, "cleared_failures": prev_fails}
+
+
+def reset_local_user_password(
+    conn: sqlite3.Connection,
+    user_id: str,
+    *,
+    new_password: str,
+    must_change_password: bool = True,
+    actor: str = "管理层",
+) -> dict[str, Any]:
+    _validate_password_policy(new_password)
+    row = conn.execute("SELECT user_id, username, display_name FROM local_users WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        raise ValueError(f"用户 {user_id} 不存在")
+    uname = str(row["username"])
+    new_hash = hash_password(new_password)
+    if _user_has_must_change_col(conn):
+        conn.execute(
+            "UPDATE local_users SET password_hash = ?, must_change_password = ? WHERE user_id = ?",
+            (new_hash, 1 if must_change_password else 0, user_id),
+        )
+    else:
+        conn.execute("UPDATE local_users SET password_hash = ? WHERE user_id = ?", (new_hash, user_id))
+    _LOGIN_FAILURES.pop(uname, None)
+    new_tv = revoke_user_tokens(conn, user_id)
+    append_audit(
+        conn,
+        actor=actor,
+        action_type="管理员重置密码",
+        target_obj=uname,
+        before_val="***",
+        after_val=f"token_version={new_tv}",
+        approval_status="已生效",
+        notes="已吊销该账号所有旧会话",
+    )
+    return {"user_id": str(row["user_id"]), "username": uname, "reset": True, "token_version": new_tv}
 
 
 def deactivate_local_user(conn: sqlite3.Connection, user_id: str, *, actor: str = "管理层") -> dict[str, Any]:
@@ -414,16 +541,18 @@ def login_local_user(conn: sqlite3.Connection, *, username: str, password: str) 
             conn.execute("UPDATE local_users SET password_hash = ? WHERE user_id = ?", (hash_password(password), str(row["user_id"])))
         except Exception as _exc:
             _LOG.debug("transparent password hash upgrade skipped: %s", _exc)
+    from backend.app.db.tenant_context import get_current_tenant
     role = str(row["role"])
+    active_tenant = get_current_tenant() or "default"
     _, tv = get_user_token_version(conn, str(row["user_id"]))
-    token = issue_session_token(str(row["user_id"]), str(row["username"]), role, token_version=tv)
+    token = issue_session_token(str(row["user_id"]), str(row["username"]), role, token_version=tv, tenant_id=active_tenant)
     append_audit(
         conn,
         actor=str(row["display_name"]),
         action_type="用户密码登录",
         target_obj=f"{row['display_name']} ({role})",
         before_val="",
-        after_val=f"role={role}",
+        after_val=f"role={role},tenant={active_tenant}",
         approval_status="已生效",
         notes="标准 RBAC 会话登录",
     )
@@ -432,6 +561,7 @@ def login_local_user(conn: sqlite3.Connection, *, username: str, password: str) 
         "username": str(row["username"]),
         "display_name": str(row["display_name"]),
         "role": role,
+        "tenant_id": active_tenant,
         "must_change_password": bool(row["must_change_password"]),
         "allowed_routes": ROLE_ALLOWED_ROUTES.get(role, ["/"]),
         "token": token,
@@ -439,6 +569,7 @@ def login_local_user(conn: sqlite3.Connection, *, username: str, password: str) 
 
 
 def switch_local_user(conn: sqlite3.Connection, *, username: str) -> dict[str, Any]:
+    from backend.app.db.tenant_context import get_current_tenant
     row = conn.execute(
         "SELECT user_id, username, display_name, role FROM local_users WHERE username = ? AND is_active = 1",
         (username.strip(),),
@@ -446,15 +577,16 @@ def switch_local_user(conn: sqlite3.Connection, *, username: str) -> dict[str, A
     if row is None:
         raise ValueError(f"未找到有效本地账号：{username}")
     role = str(row["role"])
+    active_tenant = get_current_tenant() or "default"
     _, tv = get_user_token_version(conn, str(row["user_id"]))
-    token = issue_session_token(str(row["user_id"]), str(row["username"]), role, token_version=tv)
+    token = issue_session_token(str(row["user_id"]), str(row["username"]), role, token_version=tv, tenant_id=active_tenant)
     append_audit(
         conn,
         actor=str(row["display_name"]),
         action_type="切换本地角色会话",
         target_obj=f"{row['display_name']} ({role})",
         before_val="",
-        after_val=f"role={role}",
+        after_val=f"role={role},tenant={active_tenant}",
         approval_status="已生效",
         notes="轻量化多角色视角切换",
     )
@@ -463,6 +595,7 @@ def switch_local_user(conn: sqlite3.Connection, *, username: str) -> dict[str, A
         "username": str(row["username"]),
         "display_name": str(row["display_name"]),
         "role": role,
+        "tenant_id": active_tenant,
         "allowed_routes": ROLE_ALLOWED_ROUTES.get(role, ["/"]),
         "token": token,
     }

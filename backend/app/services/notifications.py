@@ -44,6 +44,17 @@ def _ensure_tables(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS user_notification_states (
+            user_id TEXT NOT NULL,
+            notif_key TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'unread',
+            updated_at TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (user_id, notif_key)
+        )
+        """
+    )
 
 
 def get_alert_rules(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -126,16 +137,85 @@ def list_notifications(
     *,
     factory: str = "all",
     include_dismissed: bool = False,
+    user_id: str = "",
+    user_role: str = "",
+    username: str = "",
 ) -> dict[str, Any]:
-    """严格按全站单一真值源（14天APS / 3仓库存健康 / V3物料齐套 / 预测漂移）扫描异常并直达合法路由。"""
+    """严格按全站单一真值源扫描异常，并支持按用户隔离已读状态与计划变更通知回执（A18/A19）。"""
+    import json as _json
+
     rules = get_alert_rules(conn)
     from backend.app.db.adapter import safe_execute_optional
 
-    st_cur = safe_execute_optional(conn, "SELECT notif_key, status FROM notification_states")
-    state_rows = st_cur.fetchall() if st_cur is not None else []
-    states = {str(r["notif_key"]): str(r["status"]) for r in state_rows}
+    uid = (user_id or "").strip()
+    if uid:
+        st_cur = safe_execute_optional(
+            conn,
+            "SELECT notif_key, status FROM user_notification_states WHERE user_id = ?",
+            (uid,),
+        )
+        state_rows = st_cur.fetchall() if st_cur is not None else []
+        states = {str(r["notif_key"]): str(r["status"]) for r in state_rows}
+    else:
+        st_cur = safe_execute_optional(conn, "SELECT notif_key, status FROM notification_states")
+        state_rows = st_cur.fetchall() if st_cur is not None else []
+        states = {str(r["notif_key"]): str(r["status"]) for r in state_rows}
 
     raw_items: list[dict[str, Any]] = []
+
+    # 0. 计划变更通知与回执（A18：按角色/个人推送，支持已读回执）
+    n_cur = safe_execute_optional(
+        conn,
+        """
+        SELECT notice_id, event_type, target_obj, summary, detail,
+               target_roles_json, target_users_json, ack_users_json, route, creator, created_at
+        FROM plan_change_notices
+        ORDER BY created_at DESC
+        LIMIT 20
+        """,
+    )
+    if n_cur is not None:
+        uname = (username or "").strip().lower()
+        urole = (user_role or "").strip()
+        for nr in n_cur.fetchall():
+            try:
+                roles = [str(x) for x in (_json.loads(str(nr["target_roles_json"] or "[]")) or [])]
+            except Exception as _exc:
+                _LOG.debug("parse target_roles_json failed: %s", _exc)
+                roles = []
+            try:
+                users = [str(x).lower() for x in (_json.loads(str(nr["target_users_json"] or "[]")) or [])]
+            except Exception as _exc:
+                _LOG.debug("parse target_users_json failed: %s", _exc)
+                users = []
+            try:
+                acks = _json.loads(str(nr["ack_users_json"] or "[]")) or []
+            except Exception as _exc:
+                _LOG.debug("parse ack_users_json failed: %s", _exc)
+                acks = []
+            visible = (
+                not urole
+                or urole == "管理层"
+                or "all" in roles
+                or (urole and urole in roles)
+                or (uname and uname in users)
+            )
+            if not visible:
+                continue
+            acked_by_me = bool(uname and any(str(a.get("username") or "").lower() == uname for a in acks if isinstance(a, dict)))
+            raw_items.append({
+                "notif_key": f"NOTICE_{nr['notice_id']}",
+                "notice_id": str(nr["notice_id"]),
+                "category": str(nr["event_type"] or "计划变更"),
+                "severity": "高" if "急单" in str(nr["event_type"] or "") else "中",
+                "title": str(nr["summary"] or ""),
+                "detail": str(nr["detail"] or f"关联对象：{nr['target_obj']} · 发起人：{nr['creator']}"),
+                "route": str(nr["route"] or "/workspace?tab=approvals"),
+                "action_label": "查看变更回执",
+                "acked_by_me": acked_by_me,
+                "ack_count": len(acks),
+                "created_at": str(nr["created_at"] or ""),
+            })
 
     # 1. 14 天产线超载提醒（动态读取 enterprise_config.active_aps_plan，不再硬编码 方案C；严禁读路径造数）
     active_plan_id = _resolve_active_aps_plan(conn)
@@ -276,7 +356,7 @@ def list_notifications(
             advice = advice.replace(" 件", " 箱")
             title_clean = str(td["title"] or "").replace(" 件", " 箱")
             t_type = str(td["todo_type"] or "数据异常")
-            target_route = "/demand" if "需求" in t_type else ("/aps" if "产能" in t_type else "/config?tab=data")
+            target_route = "/demand" if "需求" in t_type else ("/aps" if "产能" in t_type else "/workspace?tab=approvals")
             raw_items.append({
                 "notif_key": f"TODO_{td['todo_id']}",
                 "category": t_type,
@@ -341,30 +421,53 @@ def mark_notification(
     status: str = "read",
     mark_all: bool = False,
     factory: str = "all",
+    user_id: str = "",
+    user_role: str = "",
+    username: str = "",
 ) -> dict[str, Any]:
     _ensure_tables(conn)
     eff_status = status if status in ("unread", "read", "dismissed") else "read"
     ts = now_iso()
+    uid = (user_id or "").strip()
 
-    if mark_all:
-        cur = list_notifications(conn, factory=factory, include_dismissed=False)
-        for it in cur["items"]:
+    def _upsert(k: str) -> None:
+        if uid:
+            conn.execute(
+                """
+                INSERT INTO user_notification_states (user_id, notif_key, status, updated_at)
+                VALUES (?,?,?,?)
+                ON CONFLICT(user_id, notif_key) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at
+                """,
+                (uid, k, eff_status, ts),
+            )
+        else:
             conn.execute(
                 """
                 INSERT INTO notification_states (notif_key, status, updated_at)
                 VALUES (?,?,?)
                 ON CONFLICT(notif_key) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at
                 """,
-                (it["notif_key"], eff_status, ts),
+                (k, eff_status, ts),
             )
-    elif notif_key:
-        conn.execute(
-            """
-            INSERT INTO notification_states (notif_key, status, updated_at)
-            VALUES (?,?,?)
-            ON CONFLICT(notif_key) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at
-            """,
-            (notif_key, eff_status, ts),
-        )
 
-    return list_notifications(conn, factory=factory)
+    if mark_all:
+        cur = list_notifications(
+            conn,
+            factory=factory,
+            include_dismissed=False,
+            user_id=uid,
+            user_role=user_role,
+            username=username,
+        )
+        for it in cur["items"]:
+            _upsert(it["notif_key"])
+    elif notif_key:
+        _upsert(notif_key)
+
+    return list_notifications(
+        conn,
+        factory=factory,
+        user_id=uid,
+        user_role=user_role,
+        username=username,
+    )

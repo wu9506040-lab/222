@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 from backend.app.api.auth_guard import (
     trusted_actor_name,
+    ROLE_ALL_AUTHENTICATED,
     ROLE_ALL_OPERATORS,
     ROLE_SOP_WRITE,
     require_authenticated,
@@ -53,13 +54,20 @@ class CreateUserReq(BaseModel):
     password: str
     display_name: str = ""
     role: str = "需求计划员"
+    factory_scope: str = "all"
     must_change_password: bool = True
 
 
 class UpdateUserReq(BaseModel):
     display_name: str | None = None
     role: str | None = None
+    factory_scope: str | None = None
     is_active: bool | None = None
+
+
+class ResetUserPasswordReq(BaseModel):
+    new_password: str
+    must_change_password: bool = True
 
 
 class ChangePasswordReq(BaseModel):
@@ -176,7 +184,7 @@ def list_snapshots_api(
 def rollback_snapshot_api(
     snapshot_id: str,
     body: SnapshotRollbackReq,
-    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员", "需求计划员", "排程主管")),
+    _user: dict[str, Any] = Depends(require_roles("管理层", "数据管理员")),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -196,10 +204,12 @@ def sop_procurement_api(
 
 @router.get("/auth/users")
 def auth_list_users_api(
-    _user: dict[str, Any] = Depends(require_authenticated),
+    include_inactive: bool = Query(default=False),
+    user: dict[str, Any] = Depends(require_authenticated),
 ) -> dict[str, Any]:
+    show_inactive = bool(include_inactive) or str(user.get("role") or "") == "管理层"
     with db_read_session() as conn:
-        return ok({"users": security.list_local_users(conn)})
+        return ok({"users": security.list_local_users(conn, include_inactive=show_inactive)})
 
 
 @router.post("/auth/users")
@@ -216,8 +226,9 @@ def auth_create_user_api(
                     password=body.password,
                     display_name=body.display_name,
                     role=body.role,
+                    factory_scope=body.factory_scope,
                     must_change_password=body.must_change_password,
-                    actor=str(user.get("display_name") or "管理层"),
+                    actor=trusted_actor_name(user),
                 )
             )
     except ValueError as exc:
@@ -238,8 +249,42 @@ def auth_update_user_api(
                     user_id,
                     display_name=body.display_name,
                     role=body.role,
+                    factory_scope=body.factory_scope,
                     is_active=body.is_active,
-                    actor=str(user.get("display_name") or "管理层"),
+                    actor=trusted_actor_name(user),
+                )
+            )
+    except ValueError as exc:
+        return err("AUTH_USER_ERROR", str(exc), 422)
+
+
+@router.post("/auth/users/{user_id}/unlock")
+def auth_unlock_user_api(
+    user_id: str,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(security.unlock_local_user(conn, user_id, actor=trusted_actor_name(user)))
+    except ValueError as exc:
+        return err("AUTH_USER_ERROR", str(exc), 422)
+
+
+@router.post("/auth/users/{user_id}/reset-password")
+def auth_reset_user_password_api(
+    user_id: str,
+    body: ResetUserPasswordReq,
+    user: dict[str, Any] = Depends(require_roles("管理层")),
+) -> Any:
+    try:
+        with db_session() as conn:
+            return ok(
+                security.reset_local_user_password(
+                    conn,
+                    user_id,
+                    new_password=body.new_password,
+                    must_change_password=body.must_change_password,
+                    actor=trusted_actor_name(user),
                 )
             )
     except ValueError as exc:
@@ -253,7 +298,7 @@ def auth_delete_user_api(
 ) -> Any:
     try:
         with db_session() as conn:
-            return ok(security.deactivate_local_user(conn, user_id, actor=str(user.get("display_name") or "管理层")))
+            return ok(security.deactivate_local_user(conn, user_id, actor=trusted_actor_name(user)))
     except ValueError as exc:
         return err("AUTH_USER_ERROR", str(exc), 422)
 
@@ -261,7 +306,7 @@ def auth_delete_user_api(
 @router.post("/auth/change-password")
 def auth_change_password_api(
     body: ChangePasswordReq,
-    user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_AUTHENTICATED)),
 ) -> Any:
     try:
         with db_session() as conn:
@@ -293,7 +338,7 @@ def auth_login_api(body: LoginReq) -> Any:
 
 
 @router.post("/auth/logout")
-def auth_logout(user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS))) -> dict[str, Any]:
+def auth_logout(user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_AUTHENTICATED))) -> dict[str, Any]:
     """显式登出并递增 token_version，立即吊销当前账号所有已签发会话令牌（P0 #070）。"""
     with db_session() as conn:
         new_tv = security.revoke_user_tokens(conn, str(user["user_id"]))
@@ -404,24 +449,46 @@ def root_cause_audit_api(factory: str = Query(default="all")) -> dict[str, Any]:
 def list_notifications_api(
     factory: str = Query(default="all"),
     include_dismissed: bool = Query(default=False),
+    x_platform_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     from backend.app.db.cache import cached_read
 
+    raw_tok = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw_tok = authorization[7:].strip()
+    if not raw_tok:
+        raw_tok = (x_platform_token or "").strip()
+    verified = security.verify_session_token(raw_tok) if raw_tok else None
+    uid = str(verified.get("user_id") or "") if verified else ""
+    urole = str(verified.get("role") or "") if verified else ""
+    uname = str(verified.get("username") or "") if verified else ""
+
     with db_read_session() as conn:
-        res = cached_read(
-            conn,
-            "notifications",
-            (factory, bool(include_dismissed)),
-            lambda: notifications.list_notifications(conn, factory=factory, include_dismissed=include_dismissed),
-            ttl_sec=30.0,
-        )
+        if uid:
+            res = notifications.list_notifications(
+                conn,
+                factory=factory,
+                include_dismissed=include_dismissed,
+                user_id=uid,
+                user_role=urole,
+                username=uname,
+            )
+        else:
+            res = cached_read(
+                conn,
+                "notifications",
+                (factory, bool(include_dismissed)),
+                lambda: notifications.list_notifications(conn, factory=factory, include_dismissed=include_dismissed),
+                ttl_sec=30.0,
+            )
         return ok(res)
 
 
 @router.post("/notifications/state")
 def update_notification_state_api(
     body: NotificationStateReq,
-    _user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_OPERATORS)),
+    user: dict[str, Any] = Depends(require_roles(*ROLE_ALL_AUTHENTICATED)),
 ) -> dict[str, Any]:
     from backend.app.db.cache import bump_write_version
 
@@ -432,6 +499,9 @@ def update_notification_state_api(
             status=body.status,
             mark_all=body.mark_all,
             factory=body.factory,
+            user_id=str(user.get("user_id") or ""),
+            user_role=str(user.get("role") or ""),
+            username=str(user.get("username") or ""),
         )
         bump_write_version(conn)
         return ok(res)

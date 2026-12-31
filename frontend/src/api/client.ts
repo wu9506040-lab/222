@@ -81,9 +81,28 @@ export function isAbortError(err: unknown): boolean {
   return typeof msg === 'string' && /(?:operation was aborted|signal is aborted|\baborted\b)/i.test(msg);
 }
 
+export function getActiveTenant(): string {
+  if (typeof window === 'undefined') return 'default';
+  return (window.localStorage.getItem('platform_active_tenant') || 'default').trim() || 'default';
+}
+
+export function setActiveTenant(slug: string, newToken?: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = (slug || 'default').trim().toLowerCase() || 'default';
+  window.localStorage.setItem('platform_active_tenant', clean);
+  if (newToken) {
+    window.localStorage.setItem('platform_auth_token', newToken);
+  }
+  clearGetCache();
+}
+
 function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = typeof window !== 'undefined' ? window.localStorage.getItem('platform_auth_token') : null;
-  return token ? { ...extra, 'X-Platform-Token': token } : extra;
+  const tenant = getActiveTenant();
+  const headers: Record<string, string> = { ...extra };
+  if (token) headers['X-Platform-Token'] = token;
+  if (tenant && tenant !== 'default') headers['X-Tenant-Id'] = tenant;
+  return headers;
 }
 
 async function parseResponse<T>(resp: Response): Promise<T> {

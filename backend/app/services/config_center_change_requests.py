@@ -15,8 +15,9 @@ from backend.app.db.repositories import platform_ops_repo
 # ============================================================================
 
 def _next_cr_no(conn: sqlite3.Connection) -> str:
-    from backend.app.services import planning_clocks
-    as_of = planning_clocks.get_as_of_date(conn).strftime("%Y%m%d")
+    from backend.app.db.adapter import cn_today
+    from backend.app.db.connection import get_as_of_date
+    as_of = (get_as_of_date(conn) or cn_today().isoformat()).replace("-", "")[:8]
     prefix = f"CR-{as_of}-"
     n = int(conn.execute("SELECT COUNT(*) AS c FROM gov_change_requests WHERE cr_no LIKE ?", (f"{prefix}%",)).fetchone()["c"] or 0) + 1
     while conn.execute("SELECT 1 FROM gov_change_requests WHERE cr_no = ?", (f"{prefix}{n:02d}",)).fetchone():
@@ -243,6 +244,9 @@ def approve_change_request(
 
 
 def reject_change_request(conn: sqlite3.Connection, cr_no: str, actor: str = "企业管理员", reason: str = "") -> dict[str, Any]:
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValueError("驳回变更单必须填写驳回原因（不能为空）")
     row = conn.execute("SELECT * FROM gov_change_requests WHERE cr_no = ?", (cr_no,)).fetchone()
     if row is None:
         raise ValueError(f"未找到变更单 {cr_no}")
@@ -253,6 +257,8 @@ def reject_change_request(conn: sqlite3.Connection, cr_no: str, actor: str = "�
     )
     append_audit(
         conn, actor=actor, action_type="驳回统一变更单", target_obj=cr_no,
-        before_val="待审批", after_val="已驳回（配置未变更）", approval_status="已驳回", notes=reason or str(row["note"] or ""),
+        before_val="待审批", after_val=f"已驳回：{clean_reason}", approval_status="已驳回", notes=clean_reason,
     )
-    return get_change_request(conn, cr_no)
+    out = get_change_request(conn, cr_no)
+    out["rejection_reason"] = clean_reason
+    return out

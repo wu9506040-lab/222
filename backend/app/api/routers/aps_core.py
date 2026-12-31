@@ -152,17 +152,34 @@ def aps_recompute_v3(
     _user: dict[str, Any] = Depends(require_roles("管理层", "排程主管")),
 ) -> Any:
     try:
+        actor_name = trusted_actor_name(_user)
         with db_session() as conn:
             _ensure_plan_version_writable(conn, "aps")
-            return ok(
-                aps.recompute_aps_v3(
-                    conn,
-                    factory=body.factory,
-                    horizon_days=body.horizon_days,
-                    mode=body.mode,
-                    actor=trusted_actor_name(_user),
-                )
+            res = aps.recompute_aps_v3(
+                conn,
+                factory=body.factory,
+                horizon_days=body.horizon_days,
+                mode=body.mode,
+                actor=actor_name,
             )
+            try:
+                from backend.app.services import collaboration_hub
+
+                collaboration_hub.emit_plan_change_notice(
+                    conn,
+                    event_type="排程重算",
+                    target_obj=f"APS-{body.factory}",
+                    summary=f"{actor_name} 已执行排程重算（{body.horizon_days}天 · {body.mode}）",
+                    detail="请排程、车间、仓库岗位核查最新工单时间与备料变化并确认已读回执。",
+                    target_roles=["排程主管", "车间班长", "仓库管理员", "管理层"],
+                    route="/aps",
+                    creator=actor_name,
+                )
+            except Exception as _notice_exc:
+                import logging
+
+                logging.getLogger(__name__).debug("aps recompute notice skipped: %s", _notice_exc)
+            return ok(res)
     except ValueError as exc:
         return err("APS_RECOMPUTE_ERROR", str(exc), 422)
 

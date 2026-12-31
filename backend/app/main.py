@@ -435,6 +435,62 @@ async def request_id_and_json_log_middleware(request: Request, call_next):
                 content={"code": "INVALID_TENANT_ID", "message": str(exc), "request_id": req_id},
                 headers={"X-Request-ID": req_id},
             )
+        from backend.app.db import security as _sec
+        from backend.app.services import tenant_manager as _tm
+
+        primary_db = get_settings().db_path
+        if raw_tenant != "default":
+            from backend.app.config import get_settings as _cfg_get_settings
+
+            primary_db = _cfg_get_settings().db_path
+        exists = False
+        try:
+            if primary_db.is_file() or get_dialect() == "postgresql":
+                with db_read_session(primary_db) as _tconn:
+                    exists = _tm.tenant_exists_and_active(_tconn, clean_tenant)
+        except Exception as _texc:
+            _log_json("WARNING", "tenant_registry_check_error", tenant=clean_tenant, error=str(_texc))
+        if not exists:
+            tracing.unbind_trace(t_tok, s_tok)
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "code": "TENANT_NOT_FOUND",
+                    "message": f"租户「{clean_tenant}」不存在或已停用（拒绝自动创建空库）",
+                    "request_id": req_id,
+                },
+                headers={"X-Request-ID": req_id},
+            )
+        req_path = request.url.path
+        if req_path.startswith("/api/v1/") and req_path != "/api/v1/auth/login" and not req_path.startswith("/api/v1/platform/tenants"):
+            auth_hdr = request.headers.get("Authorization") or ""
+            raw_tok = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+            if not raw_tok:
+                raw_tok = (request.headers.get("X-Platform-Token") or "").strip()
+            verified = _sec.verify_session_token(raw_tok) if raw_tok else None
+            if not verified:
+                tracing.unbind_trace(t_tok, s_tok)
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "code": "TENANT_AUTH_REQUIRED",
+                        "message": "访问隔离租户必须携带有效的会话令牌",
+                        "request_id": req_id,
+                    },
+                    headers={"X-Request-ID": req_id},
+                )
+            tok_tenant = str(verified.get("tenant_id") or "default").strip().lower() or "default"
+            if tok_tenant != clean_tenant:
+                tracing.unbind_trace(t_tok, s_tok)
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "code": "TENANT_FORBIDDEN",
+                        "message": f"会话令牌绑定租户（{tok_tenant}）与请求头 X-Tenant-Id（{clean_tenant}）不一致，跨租户访问已拦截",
+                        "request_id": req_id,
+                    },
+                    headers={"X-Request-ID": req_id},
+                )
     tenant_tok = set_current_tenant(clean_tenant)
     try:
         response = await call_next(request)

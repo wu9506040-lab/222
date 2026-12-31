@@ -828,6 +828,121 @@ def ensure_v15_5_platform_extensibility_schema(conn: Any) -> None:
         except Exception as exc:
             _LOG.warning("ensure_v15_5 DDL skipped: %s", exc)
     ensure_v15_6_wave_p4_schema(conn)
+    ensure_v16_wave2b_collab_schema(conn)
+
+
+def ensure_v16_wave2b_collab_schema(conn: Any) -> None:
+    """Wave 2B 幂等迁移：按人通知状态、个人待办SLA、对象评论@留痕、计划变更通知回执及五角色演示账号。"""
+    from backend.app.db.adapter import is_readonly_conn
+
+    if is_readonly_conn(conn):
+        return
+    try:
+        cols = _table_columns(conn, "local_users")
+        if cols and "factory_scope" not in cols:
+            conn.execute("ALTER TABLE local_users ADD COLUMN factory_scope TEXT NOT NULL DEFAULT 'all'")
+    except Exception as exc:
+        _LOG.debug("ensure_v16 factory_scope alter skipped: %s", exc)
+    ddls = (
+        """
+        CREATE TABLE IF NOT EXISTS user_notification_states (
+            user_id TEXT NOT NULL,
+            notif_key TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'unread',
+            updated_at TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (user_id, notif_key)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS collaboration_todos (
+            todo_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT '异常处置',
+            target_type TEXT NOT NULL DEFAULT 'exception',
+            target_id TEXT NOT NULL DEFAULT '',
+            target_route TEXT NOT NULL DEFAULT '/decisions',
+            assignee_username TEXT NOT NULL DEFAULT '',
+            assignee_name TEXT NOT NULL DEFAULT '',
+            assignee_role TEXT NOT NULL DEFAULT '',
+            creator TEXT NOT NULL DEFAULT '',
+            priority TEXT NOT NULL DEFAULT '中',
+            due_at TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '待处理',
+            resolution_note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT '',
+            completed_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS object_comments (
+            comment_id TEXT PRIMARY KEY,
+            target_type TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            author_username TEXT NOT NULL DEFAULT '',
+            author_name TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL,
+            mentions_json TEXT NOT NULL DEFAULT '[]',
+            attachment_name TEXT NOT NULL DEFAULT '',
+            attachment_note TEXT NOT NULL DEFAULT '',
+            is_pinned_decision INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS plan_change_notices (
+            notice_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL DEFAULT '排程变更',
+            target_obj TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            target_roles_json TEXT NOT NULL DEFAULT '[]',
+            target_users_json TEXT NOT NULL DEFAULT '[]',
+            ack_users_json TEXT NOT NULL DEFAULT '[]',
+            route TEXT NOT NULL DEFAULT '/aps',
+            creator TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+    )
+    for sql in ddls:
+        try:
+            conn.execute(sql)
+        except Exception as exc:
+            _LOG.warning("ensure_v16 DDL skipped: %s", exc)
+    # 若存在演示 admin 账号，幂等补齐 A14 缺失的 5 个岗位演示账号（空白库绝不写入）
+    try:
+        has_admin = conn.execute("SELECT 1 FROM local_users WHERE username = 'admin' LIMIT 1").fetchone()
+        if has_admin is not None:
+            from backend.app.db.adapter import now_iso as _now_iso
+            from backend.app.db.security import hash_password
+
+            extra_users = (
+                ("U-SALES", "sales", "陈销售", "销售专员"),
+                ("U-BUYER", "buyer", "林采购", "采购专员"),
+                ("U-WH", "warehouse", "周仓管", "仓库管理员"),
+                ("U-FOREMAN", "foreman", "赵班长", "车间班长"),
+                ("U-BOSS-RO", "boss_ro", "李高管(只读)", "高管只读"),
+            )
+            ts = _now_iso()
+            has_must_change = "must_change_password" in _table_columns(conn, "local_users")
+            has_scope = "factory_scope" in _table_columns(conn, "local_users")
+            for uid, uname, dname, role in extra_users:
+                if conn.execute("SELECT 1 FROM local_users WHERE username = ?", (uname,)).fetchone():
+                    continue
+                pw_hash = hash_password("123456")
+                if has_must_change and has_scope:
+                    conn.execute(
+                        "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, must_change_password, factory_scope, created_at) VALUES (?,?,?,?,?,1,0,'all',?)",
+                        (uid, uname, dname, role, pw_hash, ts),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO local_users (user_id, username, display_name, role, password_hash, is_active, created_at) VALUES (?,?,?,?,?,1,?)",
+                        (uid, uname, dname, role, pw_hash, ts),
+                    )
+    except Exception as exc:
+        _LOG.debug("ensure_v16 extra role users seed skipped: %s", exc)
 
 
 def ensure_v15_6_wave_p4_schema(conn: Any) -> None:
