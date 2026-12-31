@@ -830,6 +830,7 @@ def ensure_v15_5_platform_extensibility_schema(conn: Any) -> None:
     ensure_v15_6_wave_p4_schema(conn)
     ensure_v16_wave2b_collab_schema(conn)
     ensure_v16_wave2c_review_schema(conn)
+    ensure_v16_wave4a_modeling_schema(conn)
 
 
 def ensure_v16_wave2c_review_schema(conn: Any) -> None:
@@ -1604,3 +1605,146 @@ def _ensure_v32_schema_and_indexes(conn: Any) -> None:
             conn.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name}({cols})")
         except Exception as exc:
             _LOG.warning("skip index %s on %s: %s", idx_name, tbl_name, exc)
+
+
+def ensure_v16_wave4a_modeling_schema(conn: Any) -> None:
+    """Wave 4A (M1/M2/M5/M6/M7/M13/M14) 核心制造建模表与列幂等迁移。"""
+    alter_specs = [
+        ("skus", "item_type", "TEXT DEFAULT 'FG'"),
+        ("skus", "family_id", "TEXT DEFAULT ''"),
+        ("skus", "family_name", "TEXT DEFAULT ''"),
+        ("skus", "flavor_attr", "TEXT DEFAULT ''"),
+        ("skus", "pack_spec", "TEXT DEFAULT ''"),
+        ("skus", "allergen_tag", "TEXT DEFAULT '无过敏原'"),
+        ("skus", "parent_recipe_id", "TEXT DEFAULT ''"),
+        ("skus", "moq_qty", "REAL DEFAULT 100"),
+        ("skus", "order_multiple_qty", "REAL DEFAULT 10"),
+        ("production_lines", "oee_availability", "REAL DEFAULT 0.88"),
+        ("production_lines", "oee_performance", "REAL DEFAULT 0.92"),
+        ("production_lines", "oee_quality", "REAL DEFAULT 0.985"),
+        ("sku_changeover_matrix", "changeover_type", "TEXT DEFAULT 'inter_family'"),
+        ("sku_changeover_matrix", "allergen_from_rank", "INTEGER DEFAULT 0"),
+        ("sku_changeover_matrix", "allergen_to_rank", "INTEGER DEFAULT 0"),
+        ("sku_changeover_matrix", "cip_station_id", "TEXT DEFAULT ''"),
+        ("bom_items", "bom_version", "TEXT DEFAULT 'V1.0'"),
+        ("bom_items", "effective_from", "TEXT DEFAULT '2026-01-01'"),
+        ("bom_items", "effective_to", "TEXT DEFAULT '2099-12-31'"),
+        ("work_orders", "bom_version_locked", "TEXT DEFAULT 'V1.0'"),
+    ]
+    for tbl, col, col_def in alter_specs:
+        if col not in _table_columns(conn, tbl):
+            try:
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_def}")
+            except Exception as exc:
+                if not _is_idempotent_ddl_error(exc):
+                    _LOG.warning("wave4a alter %s.%s failed: %s", tbl, col, exc)
+
+    for ddl in (
+        """
+        CREATE TABLE IF NOT EXISTS sku_repack_transfers (
+            transfer_id TEXT PRIMARY KEY,
+            family_id TEXT NOT NULL,
+            from_sku_id TEXT NOT NULL,
+            to_sku_id TEXT NOT NULL,
+            qty REAL NOT NULL DEFAULT 0.0,
+            repack_loss_pct REAL NOT NULL DEFAULT 0.0,
+            received_qty REAL NOT NULL DEFAULT 0.0,
+            reason TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS sfg_inventory (
+            semi_sku_id TEXT PRIMARY KEY,
+            semi_sku_name TEXT NOT NULL DEFAULT '',
+            upstream_line_code TEXT NOT NULL DEFAULT '',
+            factory_code TEXT NOT NULL DEFAULT 'DG',
+            on_hand_qty REAL NOT NULL DEFAULT 0.0,
+            reserved_qty REAL NOT NULL DEFAULT 0.0,
+            safety_stock_qty REAL NOT NULL DEFAULT 0.0,
+            unit TEXT NOT NULL DEFAULT 'kg',
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS near_expiry_disposal_orders (
+            disposal_id TEXT PRIMARY KEY,
+            batch_no TEXT NOT NULL,
+            sku_id TEXT NOT NULL,
+            sku_name TEXT NOT NULL DEFAULT '',
+            qty REAL NOT NULL DEFAULT 0.0,
+            remaining_days INTEGER NOT NULL DEFAULT 0,
+            remaining_ratio_pct REAL NOT NULL DEFAULT 0.0,
+            pool_type TEXT NOT NULL DEFAULT '折扣特卖池',
+            discount_pct REAL NOT NULL DEFAULT 30.0,
+            recovered_yuan REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT '已落账',
+            notes TEXT NOT NULL DEFAULT '',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS sales_order_deliveries (
+            delivery_id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            header_id TEXT NOT NULL DEFAULT '',
+            batch_seq INTEGER NOT NULL DEFAULT 1,
+            planned_date TEXT NOT NULL DEFAULT '',
+            planned_qty REAL NOT NULL DEFAULT 0.0,
+            shipped_qty REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT '待发运',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS batch_genealogy (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fg_batch_no TEXT NOT NULL,
+            fg_sku_id TEXT NOT NULL,
+            mo_id TEXT NOT NULL DEFAULT '',
+            material_id TEXT NOT NULL,
+            material_name TEXT NOT NULL DEFAULT '',
+            material_lot_no TEXT NOT NULL,
+            consumed_qty REAL NOT NULL DEFAULT 0.0,
+            unit TEXT NOT NULL DEFAULT 'kg',
+            recorded_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS customer_batch_locks (
+            lock_id TEXT PRIMARY KEY,
+            customer_code TEXT NOT NULL DEFAULT '',
+            customer_name TEXT NOT NULL,
+            order_id TEXT NOT NULL DEFAULT '',
+            sku_id TEXT NOT NULL,
+            batch_no TEXT NOT NULL,
+            locked_qty REAL NOT NULL DEFAULT 0.0,
+            reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '已锁定',
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT ''
+        )
+        """,
+        """
+
+CREATE TABLE IF NOT EXISTS bom_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    bom_version TEXT NOT NULL DEFAULT 'V1.0',
+    effective_from TEXT NOT NULL DEFAULT '2026-01-01',
+    effective_to TEXT NOT NULL DEFAULT '2099-12-31',
+    material_id TEXT NOT NULL,
+    material_name TEXT NOT NULL DEFAULT '',
+    usage_per_unit REAL NOT NULL DEFAULT 0.0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    scrap_rate REAL NOT NULL DEFAULT 0.0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+        """,
+    ):
+        conn.execute(ddl)

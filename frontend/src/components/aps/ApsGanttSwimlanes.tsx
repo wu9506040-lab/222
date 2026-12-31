@@ -182,7 +182,12 @@ export const ApsGanttSwimlanes = memo(function ApsGanttSwimlanes({
                       兼{extraProcs.length}
                     </span>
                   )}
-                  <span className={`tnum ${line.load_pct >= 90 || lineHasOverload ? 'is-risk-txt' : ''}`}>{line.load_pct}%</span>
+                  <span className={`tnum ${line.load_pct >= 90 || lineHasOverload ? 'is-risk-txt' : ''}`} title={line.load_denominator_label || '产线负荷率'}>{line.load_pct}%</span>
+                  {typeof line.oee_pct === 'number' && (
+                    <span data-line-oee-badge="1" title={line.load_denominator_label || `OEE ${line.oee_pct}%`} style={{ fontSize: 10, padding: '1px 4px', borderRadius: 4, background: '#f1f5f9', color: '#475569', marginLeft: 4 }}>
+                      OEE {line.oee_pct}%
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={`v3-lane-pin-icon ${pinnedLines.has(line.line_code) ? 'is-pinned' : ''}`}

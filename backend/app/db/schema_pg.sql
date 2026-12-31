@@ -2447,3 +2447,103 @@ CREATE TABLE IF NOT EXISTS executive_share_links (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT ''
 );
+
+
+-- Wave 4A (M1/M2/M5/M6/M7/M13/M14): 核心制造建模表
+CREATE TABLE IF NOT EXISTS sku_repack_transfers (
+    transfer_id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL,
+    from_sku_id TEXT NOT NULL,
+    to_sku_id TEXT NOT NULL,
+    qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    repack_loss_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    received_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    reason TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sfg_inventory (
+    semi_sku_id TEXT PRIMARY KEY,
+    semi_sku_name TEXT NOT NULL DEFAULT '',
+    upstream_line_code TEXT NOT NULL DEFAULT '',
+    factory_code TEXT NOT NULL DEFAULT 'DG',
+    on_hand_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    reserved_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    safety_stock_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS near_expiry_disposal_orders (
+    disposal_id TEXT PRIMARY KEY,
+    batch_no TEXT NOT NULL,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    remaining_days INTEGER NOT NULL DEFAULT 0,
+    remaining_ratio_pct DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    pool_type TEXT NOT NULL DEFAULT '折扣特卖池',
+    discount_pct DOUBLE PRECISION NOT NULL DEFAULT 30.0,
+    recovered_yuan DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT '已落账',
+    notes TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS sales_order_deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    header_id TEXT NOT NULL DEFAULT '',
+    batch_seq INTEGER NOT NULL DEFAULT 1,
+    planned_date TEXT NOT NULL DEFAULT '',
+    planned_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    shipped_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT '待发运',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS batch_genealogy (
+    id BIGSERIAL PRIMARY KEY,
+    fg_batch_no TEXT NOT NULL,
+    fg_sku_id TEXT NOT NULL,
+    mo_id TEXT NOT NULL DEFAULT '',
+    material_id TEXT NOT NULL,
+    material_name TEXT NOT NULL DEFAULT '',
+    material_lot_no TEXT NOT NULL,
+    consumed_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    recorded_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS customer_batch_locks (
+    lock_id TEXT PRIMARY KEY,
+    customer_code TEXT NOT NULL DEFAULT '',
+    customer_name TEXT NOT NULL,
+    order_id TEXT NOT NULL DEFAULT '',
+    sku_id TEXT NOT NULL,
+    batch_no TEXT NOT NULL,
+    locked_qty DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '已锁定',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS bom_versions (
+    id BIGSERIAL PRIMARY KEY,
+    sku_id TEXT NOT NULL,
+    sku_name TEXT NOT NULL DEFAULT '',
+    bom_version TEXT NOT NULL DEFAULT 'V1.0',
+    effective_from TEXT NOT NULL DEFAULT '2026-01-01',
+    effective_to TEXT NOT NULL DEFAULT '2099-12-31',
+    material_id TEXT NOT NULL,
+    material_name TEXT NOT NULL DEFAULT '',
+    usage_per_unit DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    scrap_rate DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ''
+);

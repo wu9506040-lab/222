@@ -14,6 +14,13 @@ export interface StageSegment {
 }
 
 export interface ApsJob {
+  family_id?: string;
+  family_name?: string;
+  family_color?: string;
+  allergen_tag?: string;
+  bom_version_locked?: string;
+  fefo_blocked_qty?: number;
+  cip_queue_wait_h?: number;
   mo_id: string;
   sku_id: string;
   sku_name: string;
@@ -108,6 +115,13 @@ export interface ApsJob {
 }
 
 export interface LineLoad {
+  oee_pct?: number;
+  oee_availability?: number;
+  oee_performance?: number;
+  oee_quality?: number;
+  oee_effective_hours?: number;
+  load_denominator_label?: string;
+  cip_queue_hours?: number;
   line_code: string;
   line_name: string;
   factory_code?: string;

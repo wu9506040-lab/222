@@ -1,7 +1,7 @@
 import ConnectorsOutboxPanel from '../components/ConnectorsOutboxPanel';
 import IndustryPackPanel from '../components/IndustryPackPanel';
 import EnterpriseRolloutPanel from '../components/EnterpriseRolloutPanel';
-import FeatureRegistryPanel from '../components/FeatureRegistryPanel';
+import FeatureRegistryPanel from '../components/FeatureRegistryPanel'; import { MfgModelingHubPanel } from '../components/config/MfgModelingHubPanel';
 import OneScreenConfigHub from '../components/OneScreenConfigHub';
 import { safeStorageGet } from '../utils/safeJson';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -27,7 +27,7 @@ import {
   type TraceSummary,
 } from '../components/config/configTypes';
 
-const VALID_SECTIONS: TabKey[] = ['overview', 'lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
+const VALID_SECTIONS: TabKey[] = ['overview', 'modeling', 'lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
 function resolveSection(raw: string | null): TabKey {
   if (!raw) return 'overview';
   if (raw === 'master') return 'lines';
@@ -1079,7 +1079,7 @@ export default function ConfigCenterPage() {
       title: '计划规则',
       items: [
         { key: 'rules', label: '核心计划参数', badge: changedCount > 0 ? changedCount : undefined },
-        { key: 'features', label: '特征与约束开关' },
+        { key: 'modeling', label: '核心制造建模 (M1-M14)' }, { key: 'features', label: '特征与约束开关' },
         { key: 'customer', label: '客户效期规则' },
       ],
     },
@@ -1101,7 +1101,7 @@ export default function ConfigCenterPage() {
     calendar: { title: '班次与停机', desc: '管理产线班次、加班规则与计划检修/故障停机窗口。' },
     changeover: { title: '换线与物料', desc: `配置${_t('changeover_short_label', '换线/CIP')}耗时、多级 BOM、SKU 多单位换算及新品冷启动类比。` },
     rules: { title: '核心计划参数', desc: '控制需求时界、安全库存、排程冻结期与库存/效期规则，修改后可即时生效或提交审批。' },
-    features: { title: '特征与约束开关', desc: `将模具并发、${_t('buffer_storage_label', '冷库容积')}、技师池与各类商业事件抽离为可插拔特征，支持按行业模板一键开关并实时驱动排产与预测引擎。` },
+    modeling: { title: '核心制造建模 (M1/M2/M5/M6/M7/M13/M14)', desc: '产品族同源、半成品与前道、换线/过敏原/共享CIP站、OEE三率产能分母、FEFO临期分池处置、客户多行PO与BOM版本批次谱系。' }, features: { title: '特征与约束开关', desc: `将模具并发、${_t('buffer_storage_label', '冷库容积')}、技师池与各类商业事件抽离为可插拔特征，支持按行业模板一键开关并实时驱动排产与预测引擎。` },
     customer: { title: `客户${_t('shelf_life_label', '效期')}规则`, desc: `按客户或渠道覆盖默认剩余${_t('shelf_life_label', '保质期')}允收红线与专属质检放行时长。` },
     data: { title: '数据导入与对账', desc: '上传业务表格自动校验入库、修正异常隔离行并核查 ERP/WMS 账实差异。' },
     rollout: { title: '上线与试运行交付', desc: '5 张标准主数据模板与脏数据预检器、平行试运行 ROI 对账战报及外部系统回写队列重放与防重。' },
@@ -1149,7 +1149,7 @@ export default function ConfigCenterPage() {
           </div>
 
           {tab === 'overview' && <OneScreenConfigHub onOpenDeepTab={(t) => switchTab(t as TabKey)} />}
-          {tab === 'features' && <FeatureRegistryPanel />}
+          {tab === 'modeling' && <MfgModelingHubPanel />}{tab === 'features' && <FeatureRegistryPanel />}
         {tab === 'lines' && (
             <div className="cc-row-actions">
               <div className="settings-subtabs">

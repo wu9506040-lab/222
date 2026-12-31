@@ -783,3 +783,17 @@ def apply_industry_template(
     if tpl is None:
         raise ValueError(f"未找到行业策略模板：{template_code}")
     return update_shared_policy(conn, patch=dict(tpl["values"]), actor=actor)
+
+
+def adjust_finished_goods_on_hand(conn: Any, sku_id: str, delta_qty: float) -> None:
+    """单写者成品库存账调整（正数增加，负数扣减且下限为 0）。"""
+    if delta_qty < 0:
+        conn.execute(
+            "UPDATE finished_goods_inventory SET on_hand = MAX(0, on_hand - ?) WHERE sku_id = ?",
+            (abs(float(delta_qty)), sku_id),
+        )
+    elif delta_qty > 0:
+        conn.execute(
+            "UPDATE finished_goods_inventory SET on_hand = on_hand + ? WHERE sku_id = ?",
+            (float(delta_qty), sku_id),
+        )

@@ -658,3 +658,61 @@ def get_execution_loop_overview(conn: sqlite3.Connection, *, factory: str = "all
             "shipped_count": otd["shipped_count"],
         },
     }
+
+
+def upsert_customer_record(
+    conn: Any,
+    *,
+    customer_code: str,
+    customer_name: str,
+    channel: str,
+    tier: str,
+    credit_limit_yuan: float,
+    payment_terms_days: int,
+    now_iso: str,
+) -> None:
+    """单写者客户主数据写入。"""
+    conn.execute(
+        """
+        INSERT INTO customers
+        (customer_code, customer_name, channel, tier, credit_limit_yuan, payment_terms_days, is_active, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+        ON CONFLICT(customer_code) DO UPDATE SET
+            customer_name = excluded.customer_name,
+            channel = excluded.channel,
+            tier = excluded.tier,
+            credit_limit_yuan = excluded.credit_limit_yuan,
+            payment_terms_days = excluded.payment_terms_days
+        """,
+        (customer_code, customer_name, channel, tier, float(credit_limit_yuan), int(payment_terms_days), now_iso),
+    )
+
+
+def insert_sales_order_header_record(
+    conn: Any,
+    *,
+    header_id: str,
+    customer_code: str,
+    customer_name: str,
+    channel: str,
+    order_date: str,
+    due_date: str,
+    priority: str,
+    notes: str,
+    actor: str,
+    now_iso: str,
+) -> None:
+    """单写者多行 PO 头表写入。"""
+    conn.execute(
+        """
+        INSERT INTO sales_order_headers
+        (header_id, customer_code, customer_name, channel, order_date, due_date, priority, status, notes, actor, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '已确认', ?, ?, ?)
+        """,
+        (header_id, customer_code, customer_name, channel, order_date, due_date, priority, notes, actor, now_iso),
+    )
+
+
+def update_sales_order_header_status(conn: Any, header_id: str, status: str) -> None:
+    """单写者多行 PO 头状态更新。"""
+    conn.execute("UPDATE sales_order_headers SET status = ? WHERE header_id = ?", (status, header_id))

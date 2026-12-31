@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from backend.app.services import aps_wave4a_enrichment
 
 import json
 import os
@@ -280,7 +281,7 @@ def select_optimal_line_for_sku(
     strategy_override: str | None = None,
 ) -> dict[str, Any]:
     """L1 多线自动选线引擎：按可配置选线权重（最快交付/最低换产/最低成本/负载均衡）评估所有兼容产线。"""
-    from backend.app.services import aps_solver, planning_policy
+    from backend.app.services import aps_solver, aps_wave4a_enrichment, planning_policy
 
     pol = planning_policy.get_shared_policy(conn)["policy"]
     strat = strategy_override or str(pol.get("line_selection_strategy") or "fastest_delivery")
@@ -1438,7 +1439,7 @@ def _get_aps_overview_uncached(
         )
     except Exception:
         _aps_weather_ctx = {"available": False, "notes": [], "source_status": "unavailable"}
-    return {
+    return aps_wave4a_enrichment.enrich_aps_overview_wave4a(conn, {
         "weather_context": _aps_weather_ctx,
         "plan_week": f"{week_start.isoformat()} ~ {(week_start + timedelta(days=eff_horizon - 1)).isoformat()}",
         "start_date": week_start.isoformat(),
@@ -1502,7 +1503,7 @@ def _get_aps_overview_uncached(
             "otd_target_pct": _pp_aps_rate(conn, "otd_target_pct", 95.0),
             "bottleneck_load_warn_pct": _pp_aps_rate(conn, "bottleneck_load_warn_pct", 90.0),
         },
-    }
+    })
 
 
 def _pp_aps_rate(conn: sqlite3.Connection, key: str, default: float) -> float:

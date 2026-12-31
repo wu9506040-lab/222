@@ -809,3 +809,9 @@ def batch_move_work_orders(
         "to_line_code": str(line_row["line_code"]) if line_row else "",
         "to_line_name": str(line_row["line_name"]) if line_row else "",
     }
+
+
+def clear_active_aps_cache(conn: sqlite3.Connection) -> None:
+    """单写者缓存清理：清空 active_aps_meta 与 active_aps_schedule 触发重排。"""
+    conn.execute("DELETE FROM active_aps_meta")
+    conn.execute("DELETE FROM active_aps_schedule")

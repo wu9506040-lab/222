@@ -1,5 +1,5 @@
 export type Dict = Record<string, unknown>;
-export type TabKey = 'overview' | 'lines' | 'calendar' | 'changeover' | 'rules' | 'features' | 'customer' | 'data' | 'rollout' | 'audit' | 'ai';
+export type TabKey = 'overview' | 'modeling' | 'lines' | 'calendar' | 'changeover' | 'rules' | 'features' | 'customer' | 'data' | 'rollout' | 'audit' | 'ai';
 
 export interface RuleField {
   key: string;
