@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiGet, apiPost } from '../api/client';
+import { formatDateTimeCST } from '../utils/formatters';
 import { useAppContext } from '../store/AppContext';
 
 export interface PlanVersionItem {
@@ -250,7 +251,7 @@ export function PlanVersionBar({
                       <td style={{ fontWeight: 700 }}>
                         {v.version_tag}
                         {v.is_active && (
-                          <span style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px', borderRadius: 99, background: '#2563eb', color: '#fff' }}>
+                          <span style={{ marginLeft: 6, fontSize: 11, padding: '1px 6px', borderRadius: 99, background: '#2563eb', color: '#fff' }}>
                             当前生效
                           </span>
                         )}
@@ -266,7 +267,7 @@ export function PlanVersionBar({
                           : `${v.kpi_summary.total_jobs || 0} 单 · OTD ${v.kpi_summary.otd_pct || 0}% · 均载 ${v.kpi_summary.load_pct || 0}%`}
                       </td>
                       <td style={{ color: '#64748b' }}>
-                        {v.created_by} · {v.created_at}
+                        {v.created_by} · {formatDateTimeCST(v.created_at)}
                       </td>
                       <td>
                         {!v.is_active && (

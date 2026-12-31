@@ -5,18 +5,21 @@ export interface PageStateBannerProps {
   error?: string;
   loadingText?: string;
   errorTitle?: string;
+  fromCache?: boolean;
   onRetry?: () => void;
   compact?: boolean;
 }
 
 /**
- * 统一的加载/错误重试状态组件：严禁在加载中或接口失败时把 KPI 伪装成健康的 0。
+ * U10/U11 统一的骨架加载与失败重试/缓存兜底组件：
+ * 严禁在加载中或接口失败时把 KPI 伪装成健康的 0。
  */
 export function PageStateBanner({
   loading = false,
   error = '',
   loadingText = '正在读取最新数据，请稍候…',
   errorTitle = '数据加载失败，暂不展示默认值以免误判',
+  fromCache = false,
   onRetry,
   compact = false,
 }: PageStateBannerProps) {
@@ -30,23 +33,30 @@ export function PageStateBanner({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
-          padding: compact ? '10px 14px' : '16px 20px',
+          padding: compact ? '10px 14px' : '14px 18px',
           borderRadius: 10,
-          background: '#fef2f2',
-          border: '1px solid #fecaca',
-          color: '#991b1b',
-          fontSize: compact ? 12.5 : 13.5,
+          background: fromCache ? '#fffbeb' : '#fef2f2',
+          border: `1px solid ${fromCache ? '#fde68a' : '#fecaca'}`,
+          color: fromCache ? '#92400e' : '#991b1b',
+          fontSize: compact ? 12.5 : 13,
         }}
       >
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontWeight: 700 }}>{errorTitle}</div>
-          <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 2 }}>{error}</div>
+          <div style={{ fontWeight: 700 }}>
+            {fromCache ? `${errorTitle}（当前显示上次缓存快照）` : errorTitle}
+          </div>
+          <div style={{ fontSize: 12, color: fromCache ? '#b45309' : '#b91c1c', marginTop: 2 }}>{error}</div>
         </div>
         {onRetry && (
           <button
             type="button"
             className="btn btn-sm"
-            style={{ borderColor: '#f87171', color: '#991b1b', background: '#fff', flexShrink: 0 }}
+            style={{
+              borderColor: fromCache ? '#f59e0b' : '#f87171',
+              color: fromCache ? '#92400e' : '#991b1b',
+              background: '#fff',
+              flexShrink: 0,
+            }}
             onClick={onRetry}
           >
             重试加载
@@ -56,24 +66,63 @@ export function PageStateBanner({
     );
   }
   if (loading) {
+    if (compact) {
+      return (
+        <div role="status" aria-busy="true" data-state-banner="loading" className="ui-skeleton-wrap">
+          <div style={{ fontSize: 12.5, color: '#475569' }}>{loadingText}</div>
+          <div className="ui-skeleton-line" style={{ width: '78%' }} />
+          <div className="ui-skeleton-line" style={{ width: '56%' }} />
+        </div>
+      );
+    }
     return (
-      <div
-        role="status"
-        data-state-banner="loading"
-        style={{
-          padding: compact ? '10px 14px' : '20px 24px',
-          borderRadius: 10,
-          background: '#f8fafc',
-          border: '1px solid #e2e8f0',
-          color: '#475569',
-          fontSize: compact ? 12.5 : 13.5,
-        }}
-      >
-        {loadingText}
+      <div role="status" aria-busy="true" data-state-banner="loading" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ fontSize: 12.5, color: '#475569', padding: '2px 2px' }}>{loadingText}</div>
+        <div className="ds-skeleton-grid">
+          <div className="ds-skeleton-card" />
+          <div className="ds-skeleton-card" />
+          <div className="ds-skeleton-card" />
+          <div className="ds-skeleton-card" />
+        </div>
+        <div className="ds-skeleton-panel" />
       </div>
     );
   }
   return null;
+}
+
+export interface WriteFeedbackBarProps {
+  status: 'idle' | 'saving' | 'saved' | 'error';
+  message?: string;
+  onDismiss?: () => void;
+}
+
+/**
+ * U12 写操作统一状态反馈条（提交中/已落账/失败）。
+ */
+export function WriteFeedbackBar({ status, message, onDismiss }: WriteFeedbackBarProps) {
+  if (status === 'idle' || !message) return null;
+  const cls =
+    status === 'saving'
+      ? 'ui-write-feedback is-saving'
+      : status === 'saved'
+        ? 'ui-write-feedback is-saved'
+        : 'ui-write-feedback is-error';
+  return (
+    <div role="status" data-write-feedback={status} className={cls}>
+      <span>{message}</span>
+      {onDismiss && status !== 'saving' && (
+        <button
+          type="button"
+          className="btn btn-xs btn-ghost"
+          onClick={onDismiss}
+          aria-label="关闭提示"
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
 }
 
 export interface LoginGateProps {

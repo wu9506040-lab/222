@@ -72,7 +72,7 @@ export default function DecisionCenterPage() {
   const [catFilter, setCatFilter] = useState<'all' | DecisionRow['category']>('all');
   const [zoneFilter, setZoneFilter] = useState<'all' | 'red' | 'yellow'>('all');
   const [autoResolvedCases, setAutoResolvedCases] = useState<number>(0);
-  const [search, setSearch] = usePersistedFilter<string>('decisions_search', ''); const [autonomyExpanded, setAutonomyExpanded] = useState(false);
+  const [search, setSearch] = usePersistedFilter<string>('decisions_search', ''); const [autonomyExpanded, setAutonomyExpanded] = useState(false); const [intelExpanded, setIntelExpanded] = useState(false);
   const [scorecardOpen, setScorecardOpen] = useState(false);
   const [shadowPkOpen, setShadowPkOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<'tasks' | 'orders'>('tasks');
@@ -327,7 +327,11 @@ export default function DecisionCenterPage() {
   }
 
   if (loading && rows.length === 0) {
-    return <div className="banner banner-info">正在汇总全厂异常池、设备突发故障与行业情报...</div>;
+    return (
+      <div className="page-pad">
+        <PageStateBanner loading loadingText="正在汇总全厂异常池、设备突发故障与行业情报…" />
+      </div>
+    );
   }
 
   return (
@@ -360,7 +364,14 @@ export default function DecisionCenterPage() {
 
       <div className="decision-summary-bar" data-testid="decision-autonomy-summary-bar">
         <span style={{ fontSize: 12.5, color: '#334155' }}><b>基准日（{asOfDate}）自动方案分支</b>：待处置 <b>{rows.length}</b> 条 · 点击右侧展开绿/黄/红自治看板</span>
-        <button type="button" className="btn btn-xs btn-soft" onClick={() => setAutonomyExpanded((v) => !v)}>{autonomyExpanded ? '▾ 收起自动方案' : '▸ 展开自动方案分支'}</button>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-xs btn-soft" data-testid="toggle-intel-panel-btn" onClick={() => setIntelExpanded((v) => !v)}>
+            {intelExpanded ? `◂ 收起行业情报 (${intelItems.length})` : `▸ 展开行业情报 (${intelItems.length})`}
+          </button>
+          <button type="button" className="btn btn-xs btn-soft" onClick={() => setAutonomyExpanded((v) => !v)}>
+            {autonomyExpanded ? '▾ 收起自动方案' : '▸ 展开自动方案分支'}
+          </button>
+        </div>
       </div>
       {autonomyExpanded && <AutonomyBranchPanel liveDecisionSummary={liveDecisionSummary} activeZoneFilter={zoneFilter} onSelectZone={setZoneFilter} />}
 
@@ -448,7 +459,7 @@ export default function DecisionCenterPage() {
         </div>
       </section>
 
-      <section className="v136-split-grid" style={{ gridTemplateColumns: '62% 1fr' }}>
+      <section className={`v136-split-grid ui-collapsible-grid ${intelExpanded ? 'is-side-open' : 'is-side-collapsed'}`} data-intel-expanded={intelExpanded ? '1' : '0'}>
         <div className="v136-card">
           <div className="v136-card-head" style={{ flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -541,7 +552,7 @@ export default function DecisionCenterPage() {
                   {(pegging?.at_risk_orders || []).map((od) => (
                     <tr key={od.order_id}>
                       <td>
-                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{od.customer} <span className="pill" style={{ fontSize: 10, padding: '0 4px' }}>{od.channel}</span></div>
+                        <div style={{ fontWeight: 600, color: '#0f172a' }}>{od.customer} <span className="pill" style={{ fontSize: 11, padding: '0 4px' }}>{od.channel}</span></div>
                         <div className="muted tnum" style={{ fontSize: 11 }}>{od.order_id}{od.linked_mo ? ` · ${od.linked_mo}` : ''}</div>
                       </td>
                       <td>
@@ -551,7 +562,7 @@ export default function DecisionCenterPage() {
                       <td className="num tnum" style={{ fontWeight: 700, color: '#b91c1c' }}>¥{fmtNum(od.order_value_yuan / 10000, 1)} 万</td>
                       <td className="tnum" style={{ fontSize: 11.5 }}>
                         <div>{od.due_date.slice(5)} → <strong>{od.projected_ready_date.slice(5)}</strong></div>
-                        <span className="pill pill-err" style={{ fontSize: 10, padding: '0 5px' }}>晚 {od.delay_days} 天</span>
+                        <span className="pill pill-err" style={{ fontSize: 11, padding: '0 5px' }}>晚 {od.delay_days} 天</span>
                       </td>
                       <td>
                         <span className="v136-status is-warn">{od.risk_reason}</span>
@@ -601,7 +612,7 @@ export default function DecisionCenterPage() {
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <div style={{ fontSize: 11.5, fontWeight: 600, color: '#334155' }}>{os.owner}</div>
-                      <span className={`pill ${os.cls}`} style={{ fontSize: 10, padding: '1px 5px', marginTop: 2 }}>{os.sla}</span>
+                      <span className={`pill ${os.cls}`} style={{ fontSize: 11, padding: '1px 5px', marginTop: 2 }}>{os.sla}</span>
                     </td>
                     <td
                       className="num tnum"
@@ -610,7 +621,7 @@ export default function DecisionCenterPage() {
                     >
                       {r.salesImpactYuan > 0 ? (
                         <span>
-                          <small style={{ fontSize: 10, fontWeight: 500, color: '#64748b', marginRight: 4 }}>{r.amountKind}</small>
+                          <small style={{ fontSize: 11, fontWeight: 500, color: '#64748b', marginRight: 4 }}>{r.amountKind}</small>
                           {r.salesImpactYuan >= 10000
                             ? `¥${(r.salesImpactYuan / 10000).toFixed(1)}万`
                             : `¥${fmtNum(r.salesImpactYuan)}`}
@@ -636,7 +647,24 @@ export default function DecisionCenterPage() {
                   );
                 })}
                 {filtered.length === 0 && (
-                  <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: 20 }}>当前分类无待处置异常</td></tr>
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: 22 }}>
+                      {rows.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                          <span>当前筛选或搜索条件下无匹配异常（全厂共 {rows.length} 条）</span>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-soft"
+                            onClick={() => { setCatFilter('all'); setZoneFilter('all'); setSearch(''); }}
+                          >
+                            清空全部筛选条件
+                          </button>
+                        </div>
+                      ) : (
+                        <span style={{ color: '#059669', fontWeight: 600 }}>当前全厂无待处置异常</span>
+                      )}
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -644,10 +672,14 @@ export default function DecisionCenterPage() {
           )}
         </div>
 
-        <div className="v136-card">
+        {intelExpanded && (
+        <div className="v136-card" data-testid="decision-intel-panel">
           <div className="v136-card-head">
             <h3>{radarTitle || platformCaps?.radar_title || '行业情报雷达'} · 外部风险摘要</h3>
-            <span className="v136-pill">{intelItems.length} 条</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="v136-pill">{intelItems.length} 条</span>
+              <button type="button" className="btn btn-xs btn-ghost" onClick={() => setIntelExpanded(false)}>收起</button>
+            </div>
           </div>
           <div className="v136-card-scroll">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -690,6 +722,7 @@ export default function DecisionCenterPage() {
             </div>
           </div>
         </div>
+        )}
       </section>
 
       <PlanBranchDiffModal

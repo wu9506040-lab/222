@@ -173,7 +173,7 @@ export function DemandNetReqDrawer({
                             onChange={(e) => setSkuSsOverrides((prev) => ({ ...prev, [it.sku_id]: Math.max(0, Number(e.target.value) || 0) }))}
                           />
                           <TraceNumber traceRef={`safety_stock:${it.sku_id}:main`}>
-                            <span className={`pill ${it.ss_source === 'manual' ? 'pill-warn' : 'pill-info'}`} style={{ fontSize: 9.5, padding: '0 4px' }}>
+                            <span className={`pill ${it.ss_source === 'manual' ? 'pill-warn' : 'pill-info'}`} style={{ fontSize: 11, padding: '0 4px' }}>
                               {it.ss_source === 'manual' ? '手工' : '模型'}
                             </span>
                           </TraceNumber>

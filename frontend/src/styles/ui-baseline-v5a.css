@@ -1,0 +1,289 @@
+/* ==========================================================================
+   Wave 5A Visual, Typography, Hierarchy & Four-State Feedback Baseline (U1-U15)
+   ========================================================================== */
+
+/* ── U1: 字号底线（正文 ≥12.5px / 辅助 ≥11px / 甘特 ≥10px） ── */
+:root {
+  --ds-fs-xs: 11px;
+  --ds-fs-sm: 12.5px;
+  --ds-fs-base: 13px;
+}
+
+body {
+  font-size: var(--ds-fs-base);
+  line-height: 1.48;
+  color: var(--ds-ink);
+}
+
+/* 抬升历史遗留 <11px 辅助文本到 ≥11px，杜绝 9px/9.5px 蚂蚁字 */
+.demand-event-main i,
+.v3-tree-label small,
+.v3-tree-meta em,
+.v3-tree-foot,
+.v3-activity-type,
+.v3-ledger-sku small,
+.sub-text,
+.muted,
+.pill,
+.badge,
+.v136-pill,
+.v136-status,
+.v136-kpi-sub,
+.v3-kpi-sub {
+  font-size: max(11px, 0.785rem);
+  line-height: 1.38;
+}
+
+/* 甘特图内部条块与排队徽标严格 ≥10px */
+.aps-gantt-bar,
+.aps-bar-txt,
+.gantt-bar-label,
+[data-cip-queue-badge="1"] {
+  font-size: max(10px, 0.715rem) !important;
+}
+
+/* ── U2: 首屏拥挤与留白收敛（1366×768 友好呼吸感） ── */
+.v136-page {
+  gap: 10px;
+}
+
+.v136-toolbar {
+  padding: 8px 12px;
+  gap: 8px;
+}
+
+.v136-kpi-grid-4 {
+  gap: 10px;
+}
+
+.v136-kpi-card {
+  padding: 10px 13px;
+}
+
+.v136-kpi-val {
+  font-size: 21px;
+  line-height: 1.25;
+}
+
+@media (max-width: 1440px) {
+  .v136-page {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .v136-kpi-card {
+    padding: 9px 12px;
+  }
+  .v136-kpi-val {
+    font-size: 19px;
+  }
+  .v136-card-head {
+    padding: 8px 12px;
+  }
+}
+
+/* ── U3: 每页单主按钮焦点收敛与告警三色规范 ── */
+/* 同一工具栏若并排出现多个 btn-primary，仅保留最后一个作为主 CTA，其余自动降级为描边次按钮 */
+.v136-toolbar-right .btn-primary:not(:last-of-type),
+.cc-actions .btn-primary:not(:last-of-type) {
+  background: var(--ds-surface);
+  color: var(--ds-brand);
+  border: 1px solid var(--ds-brand-border);
+  box-shadow: none;
+}
+.v136-toolbar-right .btn-primary:not(:last-of-type):hover,
+.cc-actions .btn-primary:not(:last-of-type):hover {
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand);
+}
+
+/* 告警色统一收束到语义红/琥珀/绿，降低刺眼高饱和冲突 */
+.v136-status.is-risk,
+.pill-err {
+  background: var(--ds-risk-bg);
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+.v136-status.is-warn,
+.pill-warn {
+  background: var(--ds-warn-bg);
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+.v136-status.is-ok,
+.pill-ok {
+  background: var(--ds-ok-bg);
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+/* ── U4-U5: 免悬停可读图例/甘特条与明确交互反馈 ── */
+.recharts-legend-item-text {
+  font-size: 11.5px !important;
+  color: var(--ds-ink-2) !important;
+  opacity: 1 !important;
+}
+
+.btn,
+.seg-btn,
+.ds-chip,
+.cc-nav-item {
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease, box-shadow 120ms ease;
+}
+
+.btn:not(:disabled):active,
+.seg-btn:not(:disabled):active,
+.ds-chip:not(:disabled):active {
+  transform: translateY(0.5px);
+}
+
+.btn:focus-visible,
+.seg-btn:focus-visible,
+.ds-chip:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ds-brand);
+  outline-offset: 1px;
+}
+
+/* ── U6 & U15: 决策页情报折叠与全站双向折叠面板 ── */
+.ui-collapsible-grid {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  transition: grid-template-columns 180ms ease;
+}
+.ui-collapsible-grid.is-side-open {
+  grid-template-columns: minmax(0, 64%) minmax(0, 1fr);
+}
+.ui-collapsible-grid.is-side-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ui-collapse-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  font-size: 12.5px;
+  color: var(--ds-ink-2);
+}
+
+/* ── U7: 配置页防溢出破版修复 ── */
+.config-layout,
+.cc-layout,
+.cc-shell,
+.cc-main,
+.cc-content,
+.cc-card,
+.v136-card {
+  min-width: 0;
+}
+
+.cc-content,
+.cc-main,
+.v136-card-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.data-table {
+  width: 100%;
+  min-width: 680px;
+}
+
+/* ── U8: 全站等宽数字对齐 (tabular-nums) ── */
+.tnum,
+td.num,
+th.num,
+.v136-kpi-val,
+.v3-kpi-val,
+.kpi-val,
+.data-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── U9: 收敛弱链接（去掉散乱蓝下划线噪声，统一为克制点线/胶囊） ── */
+.trace-num,
+.weak-link,
+.subtle-link {
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(37, 99, 235, 0.35);
+  color: inherit;
+  border-radius: 3px;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.trace-num:hover,
+.weak-link:hover,
+.subtle-link:hover {
+  background: var(--ds-brand-soft);
+  border-bottom-color: var(--ds-brand);
+  color: var(--ds-brand);
+}
+
+/* ── U10-U13: 骨架屏、失败重试缓存与三态空态统一样式 ── */
+.ui-skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+}
+.ui-skeleton-line {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 37%, #f1f5f9 63%);
+  background-size: 480px 100%;
+  animation: dsShimmer 1.3s ease-in-out infinite;
+}
+.ui-write-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.ui-write-feedback.is-saving {
+  background: var(--ds-brand-soft);
+  border: 1px solid var(--ds-brand-border);
+  color: #1e40af;
+}
+.ui-write-feedback.is-saved {
+  background: var(--ds-ok-bg);
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+.ui-write-feedback.is-error {
+  background: var(--ds-risk-bg);
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+/* ── U14: 禁用按钮明确态与面板层级防遮挡 ── */
+button:disabled,
+.btn:disabled,
+[aria-disabled="true"] {
+  opacity: 0.48 !important;
+  cursor: not-allowed !important;
+  filter: grayscale(18%);
+  box-shadow: none !important;
+}
+
+.termtip-popover,
+.infotip-popover,
+.rich-hover-card {
+  z-index: calc(var(--z-modal) + 40) !important;
+}
+.toast-container,
+.app-toast-stack {
+  z-index: var(--z-toast) !important;
+}

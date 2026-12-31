@@ -548,7 +548,7 @@ export const ApsGanttTrackBlocks = memo(function ApsGanttTrackBlocks({
                   <span data-family-dot="1" title={`产品族: ${job.family_name || job.family_id} · 过敏原: ${job.allergen_tag || '无'} · BOM ${job.bom_version_locked || 'V1.0'}`} style={{ display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: job.family_color, border: '1px solid rgba(255,255,255,0.9)', marginRight: 4, flexShrink: 0 }} />
                 )}
                 {(job.cip_queue_wait_h ?? 0) > 0 && (
-                  <span data-cip-queue-badge="1" title={`共享 CIP 站排队等待 +${job.cip_queue_wait_h}h`} style={{ fontSize: 9, padding: '0 3px', borderRadius: 3, background: '#7c3aed', color: '#fff', marginRight: 3, flexShrink: 0 }}>
+                  <span data-cip-queue-badge="1" title={`共享 CIP 站排队等待 +${job.cip_queue_wait_h}h`} style={{ fontSize: 10, padding: '0 3px', borderRadius: 3, background: '#7c3aed', color: '#fff', marginRight: 3, flexShrink: 0 }}>
                     CIP+{job.cip_queue_wait_h}h
                   </span>
                 )}

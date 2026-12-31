@@ -52,6 +52,7 @@ try {
       'src/utils/safeJson.ts',
       'src/utils/uomFormat.ts',
       'src/utils/terminology.ts',
+      'src/utils/formatters.ts',
       '--outDir',
       outDir,
       '--module',

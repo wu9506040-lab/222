@@ -8,6 +8,7 @@ import './styles/intel-sandbox.css';
 import './styles/aps-gantt.css';
 import './styles/modals.css';
 import './styles/termtip.css';
+import './styles/ui-baseline-v5a.css';
 
 document.title = `${BRAND.name} · ${BRAND.tagline}`;
 

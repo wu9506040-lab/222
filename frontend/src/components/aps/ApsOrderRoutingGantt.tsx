@@ -317,7 +317,7 @@ export function ApsOrderRoutingGantt({
                       <div className="v3-ord-left is-indent">
                         <div className="v3-ord-op-title">
                           <span className="v3-ord-branch">↳</span>
-                          <span className="pill pill-warn" style={{ fontSize: 9.5, padding: '0 4px' }}>半成品</span>
+                          <span className="pill pill-warn" style={{ fontSize: 10.5, padding: '0 4px' }}>半成品</span>
                           <strong title={up.stage_note || up.semi_sku_name}>{up.semi_sku_name}</strong>
                         </div>
                         <small className="tnum" style={{ color: '#64748b' }}>

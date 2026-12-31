@@ -1375,11 +1375,11 @@ export default function SopPage() {
                                 <span>
                                   安全线 {fmtNum(wl.safety_stock, 0)}{' '}
                                   {wl.ss_source === 'model' ? (
-                                    <span className="pill pill-info" style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}>模型</span>
+                                    <span className="pill pill-info" style={{ fontSize: 11, padding: '0 4px', marginLeft: 2 }}>模型</span>
                                   ) : wl.ss_source === 'manual' ? (
                                     <span
                                       className="pill pill-warn"
-                                      style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}
+                                      style={{ fontSize: 11, padding: '0 4px', marginLeft: 2 }}
                                       title={wl.ss_expires_at ? `手工覆盖有效期至 ${wl.ss_expires_at}` : '手工设定'}
                                     >
                                       手工
@@ -1387,7 +1387,7 @@ export default function SopPage() {
                                   ) : (
                                     <span
                                       className="pill pill-neutral"
-                                      style={{ fontSize: 9.5, padding: '0 4px', marginLeft: 2 }}
+                                      style={{ fontSize: 11, padding: '0 4px', marginLeft: 2 }}
                                       title="静态基线水位，点击下方「模型重算安全线」可按 WP-04 动态推导"
                                     >
                                       基线
