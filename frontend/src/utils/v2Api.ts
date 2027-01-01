@@ -60,6 +60,64 @@ export interface V2ExceptionResult {
   pre_replan_blocked?: Record<string, any>;
 }
 
+export interface V2AiExceptionDraft {
+  event_type: 'RUSH_ORDER' | 'LINE_OUTAGE' | 'RM_QC_REJECT';
+  line_code?: string | null;
+  item_code?: string | null;
+  batch_no?: string | null;
+  order_no?: string | null;
+  affected_qty?: number | null;
+  due_date?: string | null;
+  customer_code?: string | null;
+  customer_tier?: string | null;
+  priority_level?: number | null;
+  outage_start_time?: string | null;
+  outage_end_time?: string | null;
+  raw_description?: string;
+}
+
+export interface V2AiParseResult {
+  degraded: boolean;
+  reason?: string;
+  message?: string;
+  model?: string;
+  reference_date?: string;
+  draft?: V2AiExceptionDraft | null;
+  missing_fields?: string[];
+  ready?: boolean;
+  persisted?: boolean;
+  requires_confirmation?: boolean;
+  requested_by?: string;
+  constraint_note?: string;
+}
+
+export interface V2AiRuleDraft {
+  rule_code?: string;
+  title_zh?: string;
+  raw_nl_text?: string;
+  constraint_strength?: string;
+  priority_weight?: number;
+  scope_json?: Record<string, unknown>;
+  compiled_dsl_json?: Record<string, unknown>;
+  status?: string;
+  conflict_check_status?: string;
+  conflict_detail_json?: Record<string, unknown> | null;
+}
+
+export interface V2AiRuleCompileResult {
+  degraded: boolean;
+  reason?: string;
+  message?: string;
+  model?: string;
+  draft?: V2AiRuleDraft | null;
+  conflict_check?: { status?: string; detail?: Record<string, unknown> } | null;
+  guardrail_notes?: string[];
+  persisted?: boolean;
+  requires_confirmation?: boolean;
+  status?: string;
+  requested_by?: string;
+}
+
 export interface V2ContextData {
   tenant_id: string;
   factory_code: string;

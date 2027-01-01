@@ -312,6 +312,32 @@
 .v2-confirm-check { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; color: #334155; line-height: 1.5; cursor: pointer; }
 .v2-confirm-check input { margin-top: 2px; }
 
+/* P3-1 神经符号 AI 入口 */
+.v2-exception-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.v2-exception-group-head .v2-eyebrow { margin-bottom: 0; }
+.v2-ai-entry-btn {
+  border: 1px solid transparent; background: transparent; color: #1d4ed8;
+  font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 7px; cursor: pointer; white-space: nowrap;
+}
+.v2-ai-entry-btn:hover { background: #eff6ff; border-color: #bfdbfe; }
+.v2-ai-entry-btn-solid { background: #eff6ff; border-color: #bfdbfe; padding: 6px 11px; border-radius: 999px; }
+.v2-section-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.v2-scope-select { min-width: 140px; max-width: 220px; }
+.v2-ai-textarea { font-family: inherit; font-size: 13px; line-height: 1.55; }
+.v2-ai-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.v2-ai-example-chip { border: 1px solid #dbeafe; background: #f8fbff; color: #1e3a8a; cursor: pointer; font-family: inherit; line-height: 1.35; text-align: left; }
+.v2-ai-example-chip:hover { background: #eff6ff; border-color: #93c5fd; }
+.v2-ai-degraded { border: 1px solid #fcd34d; background: #fffbeb; border-radius: 11px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.v2-ai-degraded strong { font-size: 12.5px; color: #92400e; }
+.v2-ai-degraded p { margin: 0; font-size: 12px; color: #78350f; line-height: 1.6; }
+.v2-ai-draft { border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 12px; padding: 11px 12px; display: flex; flex-direction: column; gap: 9px; }
+.v2-ai-draft-head { display: flex; flex-direction: column; gap: 2px; }
+.v2-ai-draft-head strong { font-size: 13px; color: #1e3a8a; }
+.v2-ai-draft-head span { font-size: 11.5px; color: #64748b; }
+.v2-ai-draft-note { font-size: 11.5px; color: #64748b; line-height: 1.55; overflow-wrap: anywhere; }
+.v2-ai-dsl { margin: 0; padding: 8px 10px; max-height: 130px; overflow: auto; background: #ffffff; border: 1px solid #dbeafe; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5; color: #334155; white-space: pre-wrap; overflow-wrap: anywhere; }
+.v2-ai-guardrail { font-size: 11.5px; color: #9a3412; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 7px; padding: 5px 8px; line-height: 1.5; }
+
 @media (max-width: 1320px) {
   .v2-page { padding: 16px 16px 24px; }
   .v2-actionbar { padding: 12px 14px; gap: 12px; }

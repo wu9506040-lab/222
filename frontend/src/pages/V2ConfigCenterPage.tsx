@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../api/client';
 import { useAppContext } from '../store/AppContext';
-import { fetchV2Scopes, fmtNum, getExplicitV2Scope, pickV2Scope, rememberV2Scope, type V2ContextData, type V2DictionaryTerm, type V2ExperienceRule, type V2Scope } from '../utils/v2Api';
+import { fetchV2Scopes, fmtNum, getExplicitV2Scope, pickV2Scope, rememberV2Scope, type V2AiRuleCompileResult, type V2ContextData, type V2DictionaryTerm, type V2ExperienceRule, type V2Scope } from '../utils/v2Api';
 
 interface LineSummary {
   line_code: string;
@@ -301,6 +301,153 @@ function DictionaryModal({
   );
 }
 
+function AiRuleDialog({
+  ctx,
+  onClose,
+  onDone,
+}: {
+  ctx: V2ContextData;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [compiled, setCompiled] = useState<V2AiRuleCompileResult | null>(null);
+  const [ruleCode, setRuleCode] = useState('');
+  const [error, setError] = useState('');
+
+  const runCompile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!text.trim()) {
+      setError('请先用一句话描述业务经验');
+      return;
+    }
+    setBusy(true);
+    setCompiled(null);
+    try {
+      const res = await apiPost<V2AiRuleCompileResult>('/v2/ai/compile-rule', {
+        tenant_id: ctx.tenant_id,
+        raw_nl_text: text.trim(),
+        factory_code: ctx.factory_code,
+      });
+      setCompiled(res);
+      if (res?.draft?.rule_code) setRuleCode(res.draft.rule_code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '一句话经验规则编译失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveDraft = async () => {
+    if (!compiled?.draft) return;
+    const draft = compiled.draft;
+    const code = ruleCode.trim();
+    if (!code) {
+      setError('请填写规则编码');
+      return;
+    }
+    const conflictStatus = compiled.conflict_check?.status || draft.conflict_check_status || '';
+    if (conflictStatus === 'CONFLICT') {
+      setError('冲突预检未通过，不能保存草稿');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await apiPost('/v2/experience-rules', {
+        tenant_id: ctx.tenant_id,
+        rule_code: code,
+        raw_nl_text: draft.raw_nl_text || text.trim(),
+        title_zh: draft.title_zh || text.trim().slice(0, 24),
+        constraint_strength: 'SOFT',
+        priority_weight: draft.priority_weight,
+        scope_json: draft.scope_json || {},
+        compiled_dsl_json: draft.compiled_dsl_json || {},
+        explicit_hard_escalation: false,
+        factory_code: ctx.factory_code,
+      });
+      onDone(`AI 经验规则 ${code} 已保存为 DRAFT 草案，请在规则列表核对冲突预检后一键确认生效`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI 经验规则保存草稿失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const draft = compiled?.draft || null;
+  const conflictStatus = compiled?.conflict_check?.status || draft?.conflict_check_status || '';
+
+  return (
+    <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话沉淀经验" data-testid="v2-ai-rule-modal">
+        <div className="v2-modal-head">
+          <div><span className="v2-eyebrow">神经符号 AI 入口</span><h2>一句话沉淀经验</h2></div>
+          <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={busy}>×</button>
+        </div>
+        <form className="v2-form" onSubmit={runCompile}>
+          <label className="v2-field">
+            <span>用一句话写下业务经验（默认编译为 SOFT 软约束草案，只做冲突预检，不自动生效）</span>
+            <textarea
+              className="v2-textarea v2-ai-textarea"
+              rows={3}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="例如：交期接近时，同品类产品尽量排在一起连续生产，减少换型"
+              data-testid="v2-ai-rule-text"
+            />
+          </label>
+          {compiled?.degraded && (
+            <div className="v2-ai-degraded" data-testid="v2-ai-rule-degraded">
+              <strong>AI 入口暂不可用</strong>
+              <p>{compiled.message || '尚未配置可用的大模型 API Key，请先完成模型配置后重试。'}</p>
+              <p>当前不会自动生成、保存或生效任何规则。</p>
+            </div>
+          )}
+          {draft && (
+            <div className="v2-ai-draft" data-testid="v2-ai-rule-draft">
+              <div className="v2-ai-draft-head">
+                <strong>草案 · {draft.title_zh || '未命名规则'}</strong>
+                <span>{compiled?.model || 'AI'} · 人工确认前不保存、不生效</span>
+              </div>
+              <div className="v2-rule-meta">
+                <span className={`v2-status-pill ${draft.constraint_strength === 'HARD' ? 'is-hard' : 'is-soft'}`}>{draft.constraint_strength || 'SOFT'}</span>
+                <span>优先级权重 <strong>{draft.priority_weight ?? '—'}</strong></span>
+                <span>冲突预检 <span className={`v2-status-pill ${conflictStatus === 'CONFLICT' ? 'is-fail' : conflictStatus === 'PASSED' ? 'is-ok' : 'is-neutral'}`}>{conflictStatus || 'PENDING'}</span></span>
+              </div>
+              <div className="v2-rule-scope">适用范围：{draft.scope_json && Object.keys(draft.scope_json).length ? JSON.stringify(draft.scope_json) : '未限定（全局）'}</div>
+              <pre className="v2-ai-dsl">{prettyJson(draft.compiled_dsl_json || {})}</pre>
+              {compiled?.guardrail_notes && compiled.guardrail_notes.length > 0 && (
+                <div className="v2-ai-guardrail">{compiled.guardrail_notes.map((n) => <div key={n}>护栏：{n}</div>)}</div>
+              )}
+              {conflictStatus === 'CONFLICT' && (
+                <div className="v2-form-error">冲突预检未通过：{JSON.stringify(compiled?.conflict_check?.detail || draft.conflict_detail_json || {})}</div>
+              )}
+              <label className="v2-field">
+                <span>规则编码（保存到规则库前可修改）</span>
+                <input className="v2-input" value={ruleCode} onChange={(e) => setRuleCode(e.target.value)} placeholder="例如 EXP-AI-001" data-testid="v2-ai-rule-code" />
+              </label>
+            </div>
+          )}
+          {error && <div className="v2-form-error">{error}</div>}
+          <div className="v2-modal-actions">
+            <button type="button" className="v2-btn v2-btn-ghost" onClick={onClose} disabled={busy}>关闭</button>
+            <button type="submit" className="v2-btn v2-btn-primary" disabled={busy} data-testid="v2-ai-rule-compile">
+              {busy ? '编译中…' : '编译为默认 SOFT 草案'}
+            </button>
+            {draft && (
+              <button type="button" className="v2-btn v2-btn-primary" disabled={busy || conflictStatus === 'CONFLICT' || !ruleCode.trim()} onClick={() => void saveDraft()} data-testid="v2-ai-rule-save">
+                确认保存为草稿
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 export default function V2ConfigCenterPage() {
   const { pushToast } = useAppContext();
   const [scope, setScope] = useState<V2Scope | null>(null);
@@ -316,6 +463,7 @@ export default function V2ConfigCenterPage() {
   const [error, setError] = useState('');
   const [cpModalOpen, setCpModalOpen] = useState(false);
   const [dictModalTerm, setDictModalTerm] = useState<V2DictionaryTerm | null>(null);
+  const [aiRuleOpen, setAiRuleOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
 
   const initScope = useCallback(async () => {
@@ -616,7 +764,12 @@ export default function V2ConfigCenterPage() {
                 <span className="v2-eyebrow">AI 经验规则库 · 默认软约束，冲突预检后确认生效</span>
                 <h2>口语经验沉淀与可追溯命中</h2>
               </div>
-              <span className="v2-chip">默认 SOFT · 人工显式升格才为 HARD</span>
+              <div className="v2-section-actions">
+                <span className="v2-chip">默认 SOFT · 人工显式升格才为 HARD</span>
+                <button type="button" className="v2-ai-entry-btn v2-ai-entry-btn-solid" onClick={() => setAiRuleOpen(true)} data-testid="v2-open-ai-rule">
+                  一句话沉淀经验
+                </button>
+              </div>
             </div>
             <div className="v2-rule-grid">
               {rules.map((r) => (
@@ -679,6 +832,9 @@ export default function V2ConfigCenterPage() {
       )}
       {dictModalTerm && ctx && (
         <DictionaryModal ctx={ctx} term={dictModalTerm} onClose={() => setDictModalTerm(null)} onDone={(message) => { setDictModalTerm(null); pushToast('ok', message); void loadAll(); }} />
+      )}
+      {aiRuleOpen && ctx && (
+        <AiRuleDialog ctx={ctx} onClose={() => setAiRuleOpen(false)} onDone={(message) => { setAiRuleOpen(false); pushToast('ok', message); void loadAll(); }} />
       )}
     </div>
   );

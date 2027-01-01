@@ -11,6 +11,8 @@ import {
   getExplicitV2Scope,
   pickV2Scope,
   rememberV2Scope,
+  type V2AiExceptionDraft,
+  type V2AiParseResult,
   type V2ContextData,
   type V2DictionaryTerm,
   type V2ExceptionResult,
@@ -304,6 +306,184 @@ function ExceptionDialog({
   );
 }
 
+function AiExceptionDialog({
+  ctx,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  ctx: V2ContextData;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (payload: Record<string, any>) => void;
+}) {
+  const [text, setText] = useState('');
+  const [parseBusy, setParseBusy] = useState(false);
+  const [parsed, setParsed] = useState<V2AiParseResult | null>(null);
+  const [draft, setDraft] = useState<V2AiExceptionDraft | null>(null);
+  const [error, setError] = useState('');
+  const examples = ['2号线明天停机半天', 'B-RM01-2606 这批来料质检不合格扣 600kg', '大客户急插 120 箱，1月6日交货'];
+
+  const patchDraft = (patch: Partial<V2AiExceptionDraft>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const runParse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!text.trim()) {
+      setError('请先用一句话描述异常');
+      return;
+    }
+    setParseBusy(true);
+    setParsed(null);
+    setDraft(null);
+    try {
+      const res = await apiPost<V2AiParseResult>('/v2/ai/parse-exception', {
+        tenant_id: ctx.tenant_id,
+        factory_code: ctx.factory_code,
+        text: text.trim(),
+        reference_date: ctx.window.plan_start,
+      });
+      setParsed(res);
+      setDraft(res?.draft ? { ...res.draft } : null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '一句话异常解析失败');
+    } finally {
+      setParseBusy(false);
+    }
+  };
+
+  const canConfirm = !!draft && (
+    draft.event_type === 'RUSH_ORDER'
+      ? !!String(draft.item_code || '').trim() && Number(draft.affected_qty) > 0 && !!String(draft.due_date || '').trim()
+      : draft.event_type === 'LINE_OUTAGE'
+        ? !!String(draft.line_code || '').trim() && !!String(draft.outage_start_time || '').trim()
+        : !!String(draft.item_code || '').trim() && !!String(draft.batch_no || '').trim()
+  );
+
+  const confirm = () => {
+    if (!draft || !canConfirm) {
+      setError('请先补齐异常事件必填字段');
+      return;
+    }
+    setError('');
+    const payload: Record<string, any> = {
+      tenant_id: ctx.tenant_id,
+      factory_code: ctx.factory_code,
+      event_type: draft.event_type,
+      raw_description: String(draft.raw_description || text).trim(),
+      source_channel: 'AI_CONFIRMED',
+    };
+    if (draft.line_code) payload.line_code = draft.line_code;
+    if (draft.item_code) payload.item_code = draft.item_code;
+    if (draft.batch_no) payload.batch_no = draft.batch_no;
+    if (draft.order_no) payload.order_no = draft.order_no;
+    if (draft.affected_qty != null && String(draft.affected_qty) !== '') payload.affected_qty = Number(draft.affected_qty);
+    if (draft.due_date) payload.due_date = draft.due_date;
+    if (draft.customer_code) payload.customer_code = draft.customer_code;
+    if (draft.customer_tier) payload.customer_tier = draft.customer_tier;
+    if (draft.priority_level != null && String(draft.priority_level) !== '') payload.priority_level = Number(draft.priority_level);
+    if (draft.outage_start_time) payload.outage_start_time = draft.outage_start_time;
+    if (draft.outage_end_time) payload.outage_end_time = draft.outage_end_time;
+    onSubmit(payload);
+  };
+
+  return (
+    <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !parseBusy && !busy) onClose(); }}>
+      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话录入异常" data-testid="v2-ai-exception-modal">
+        <div className="v2-modal-head">
+          <div><span className="v2-eyebrow">神经符号 AI 入口</span><h2>一句话录入异常</h2></div>
+          <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={parseBusy || busy}>×</button>
+        </div>
+        <form className="v2-form" onSubmit={runParse}>
+          <label className="v2-field">
+            <span>用一句话描述异常（AI 只抽取字段，排程与指标数字由确定性引擎计算）</span>
+            <textarea
+              className="v2-textarea v2-ai-textarea"
+              rows={3}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="例如：2号线明天停机半天；B-RM01-2606 这批来料质检不合格扣 600kg；大客户急插 120 箱，1月6日交货"
+              data-testid="v2-ai-exception-text"
+            />
+          </label>
+          <div className="v2-ai-examples">
+            {examples.map((ex) => (
+              <button key={ex} type="button" className="v2-chip v2-ai-example-chip" onClick={() => setText(ex)}>{ex}</button>
+            ))}
+          </div>
+          {parsed?.degraded && (
+            <div className="v2-ai-degraded" data-testid="v2-ai-exception-degraded">
+              <strong>AI 入口暂不可用</strong>
+              <p>{parsed.message || '尚未配置可用的大模型 API Key，请先完成模型配置后重试。'}</p>
+              <p>可关闭窗口后使用上方三个手工异常入口，由确定性引擎继续生成 A/B/C 三方案。</p>
+            </div>
+          )}
+          {draft && (
+            <div className="v2-ai-draft" data-testid="v2-ai-exception-draft">
+              <div className="v2-ai-draft-head">
+                <strong>解析结果 · {EXCEPTION_LABEL[draft.event_type] || draft.event_type}</strong>
+                <span>{parsed?.model || 'AI'} · 参考日期 {parsed?.reference_date || ctx.window.plan_start} · 请人工确认</span>
+              </div>
+              {parsed?.missing_fields && parsed.missing_fields.length > 0 && (
+                <div className="v2-form-error">仍需补充字段：{parsed.missing_fields.join('、')}</div>
+              )}
+              {draft.event_type === 'RUSH_ORDER' && (
+                <>
+                  <div className="v2-field-row">
+                    <label className="v2-field"><span>插单物料编码</span><input className="v2-input" value={draft.item_code || ''} onChange={(e) => patchDraft({ item_code: e.target.value })} data-testid="v2-ai-field-item_code" /></label>
+                    <label className="v2-field"><span>数量</span><input className="v2-input" type="number" min="0" value={draft.affected_qty ?? ''} onChange={(e) => patchDraft({ affected_qty: e.target.value === '' ? null : Number(e.target.value) })} data-testid="v2-ai-field-affected_qty" /></label>
+                  </div>
+                  <div className="v2-field-row">
+                    <label className="v2-field"><span>交付日期</span><input className="v2-input" type="date" value={(draft.due_date || '').slice(0, 10)} onChange={(e) => patchDraft({ due_date: e.target.value })} data-testid="v2-ai-field-due_date" /></label>
+                    <label className="v2-field"><span>订单号</span><input className="v2-input" value={draft.order_no || ''} onChange={(e) => patchDraft({ order_no: e.target.value })} data-testid="v2-ai-field-order_no" /></label>
+                  </div>
+                  <div className="v2-field-row">
+                    <label className="v2-field"><span>客户编码（可选）</span><input className="v2-input" value={draft.customer_code || ''} onChange={(e) => patchDraft({ customer_code: e.target.value })} data-testid="v2-ai-field-customer_code" /></label>
+                    <label className="v2-field"><span>优先级（1 最高）</span><input className="v2-input" type="number" min="1" max="9" value={draft.priority_level ?? ''} onChange={(e) => patchDraft({ priority_level: e.target.value === '' ? null : Number(e.target.value) })} /></label>
+                  </div>
+                </>
+              )}
+              {draft.event_type === 'LINE_OUTAGE' && (
+                <>
+                  <div className="v2-field-row">
+                    <label className="v2-field"><span>停机产线编码</span><input className="v2-input" value={draft.line_code || ''} onChange={(e) => patchDraft({ line_code: e.target.value })} data-testid="v2-ai-field-line_code" /></label>
+                    <label className="v2-field"><span>结束日期</span><input className="v2-input" type="date" value={(draft.outage_end_time || draft.outage_start_time || '').slice(0, 10)} onChange={(e) => patchDraft({ outage_end_time: e.target.value })} data-testid="v2-ai-field-outage_end_time" /></label>
+                  </div>
+                  <label className="v2-field"><span>开始日期</span><input className="v2-input" type="date" value={(draft.outage_start_time || '').slice(0, 10)} onChange={(e) => patchDraft({ outage_start_time: e.target.value })} data-testid="v2-ai-field-outage_start_time" /></label>
+                </>
+              )}
+              {draft.event_type === 'RM_QC_REJECT' && (
+                <>
+                  <div className="v2-field-row">
+                    <label className="v2-field"><span>原料编码</span><input className="v2-input" value={draft.item_code || ''} onChange={(e) => patchDraft({ item_code: e.target.value })} data-testid="v2-ai-field-item_code" /></label>
+                    <label className="v2-field"><span>拒收批次号</span><input className="v2-input" value={draft.batch_no || ''} onChange={(e) => patchDraft({ batch_no: e.target.value })} data-testid="v2-ai-field-batch_no" /></label>
+                  </div>
+                  <label className="v2-field"><span>影响数量（kg，可选）</span><input className="v2-input" type="number" min="0" value={draft.affected_qty ?? ''} onChange={(e) => patchDraft({ affected_qty: e.target.value === '' ? null : Number(e.target.value) })} data-testid="v2-ai-field-affected_qty" /></label>
+                </>
+              )}
+              <div className="v2-ai-draft-note">原始描述：{draft.raw_description || text}</div>
+            </div>
+          )}
+          {error && <div className="v2-form-error">{error}</div>}
+          <div className="v2-modal-actions">
+            <button type="button" className="v2-btn v2-btn-ghost" onClick={onClose} disabled={parseBusy || busy}>关闭</button>
+            <button type="submit" className="v2-btn v2-btn-primary" disabled={parseBusy || busy} data-testid="v2-ai-exception-parse">
+              {parseBusy ? '解析中…' : '解析为异常事件'}
+            </button>
+            {draft && (
+              <button type="button" className="v2-btn v2-btn-primary" disabled={!canConfirm || busy} onClick={confirm} data-testid="v2-ai-exception-confirm">
+                {busy ? '求解中…' : '确认并生成三方案'}
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function PlanCard({
   plan,
   selected,
@@ -382,6 +562,7 @@ export default function V2WorkbenchPage() {
   const [modeItem, setModeItem] = useState('');
   const [modeBusy, setModeBusy] = useState(false);
   const [modalType, setModalType] = useState<string | null>(null);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [exceptionBusy, setExceptionBusy] = useState(false);
   const [result, setResult] = useState<V2ExceptionResult | null>(null);
   const [lastPayload, setLastPayload] = useState<Record<string, any> | null>(null);
@@ -475,6 +656,7 @@ export default function V2WorkbenchPage() {
       setLastPayload(payload);
       setSelectedPlan(data.recommended_plan || 'C');
       setModalType(null);
+      setAiModalOpen(false);
       pushToast('ok', '三方案已生成：已按交期、成本换型与平衡目标完成确定性求解');
     } catch (e) {
       pushToast('err', e instanceof Error ? e.message : '异常方案生成失败');
@@ -579,7 +761,12 @@ export default function V2WorkbenchPage() {
           <section className="v2-actionbar" aria-label="计划执行操作入口">
             <ModeSwitchBar ctx={ctx} item={modeItem} setItem={setModeItem} busy={modeBusy} onSwitch={(m) => void handleModeSwitch(m)} />
             <div className="v2-exception-group">
-              <span className="v2-eyebrow">异常触发</span>
+              <div className="v2-exception-group-head">
+                <span className="v2-eyebrow">异常触发</span>
+                <button type="button" className="v2-ai-entry-btn" onClick={() => setAiModalOpen(true)} data-testid="v2-open-ai-exception">
+                  一句话录入异常
+                </button>
+              </div>
               <div className="v2-exception-buttons">
                 {ctx.exception_templates.map((tpl) => (
                   <button
@@ -744,6 +931,14 @@ export default function V2WorkbenchPage() {
           eventType={modalType}
           busy={exceptionBusy}
           onClose={() => { if (!exceptionBusy) setModalType(null); }}
+          onSubmit={(payload) => void handleExceptionSubmit(payload)}
+        />
+      )}
+      {aiModalOpen && ctx && (
+        <AiExceptionDialog
+          ctx={ctx}
+          busy={exceptionBusy}
+          onClose={() => { if (!exceptionBusy) setAiModalOpen(false); }}
           onSubmit={(payload) => void handleExceptionSubmit(payload)}
         />
       )}
