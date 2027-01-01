@@ -32,6 +32,7 @@ from backend.app.api.routers.sku_profile import router as sku_profile_router
 from backend.app.api.routers.sop import router as sop_router
 from backend.app.api.routers.supply_chain_ext import router as supply_chain_ext_router
 from backend.app.api.routers.v2_control_plane import router as v2_control_plane_router
+from backend.app.api.routers.v2_planning import router as v2_planning_router
 
 ALL_DOMAIN_ROUTERS = (
     cockpit_router,
@@ -66,6 +67,7 @@ ALL_DOMAIN_ROUTERS = (
     simulation_router,
     sku_profile_router,
     v2_control_plane_router,
+    v2_planning_router,
 )
 
 __all__ = [
@@ -102,4 +104,5 @@ __all__ = [
     "sop_router",
     "supply_chain_ext_router",
     "v2_control_plane_router",
+    "v2_planning_router",
 ]
