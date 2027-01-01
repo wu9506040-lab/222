@@ -12,10 +12,41 @@ from backend.app.services.v2_schema import (
     ensure_v2_control_plane_schema,
     parse_json_value,
 )
+from backend.app.services.v2_time import today_utc8_iso
 
 
 class DictionaryError(ValueError):
     pass
+
+
+def resolve_snapshot_date(
+    tenant_id: str,
+    *,
+    requested_date: str | None = None,
+    warehouse: Any | None = None,
+) -> tuple[str, str]:
+    """解析业务快照截止日：显式传入优先，否则取数仓最新发运日；数仓无数据时取 UTC+8 今日。
+
+    返回 (YYYY-MM-DD, source)；数仓连接失败时让 WarehouseError 向上抛出，由路由映射为受控 503。
+    """
+    if requested_date:
+        try:
+            return date.fromisoformat(str(requested_date)[:10]).isoformat(), "requested"
+        except ValueError as exc:
+            raise DictionaryError("date_to 必须为 YYYY-MM-DD") from exc
+    client = warehouse or get_warehouse_client()
+    row = client.fetch_one(
+        "SELECT MAX(ship_date) AS max_ship_date FROM dwd_scm_shipment_daily WHERE tenant_id = ?",
+        (str(tenant_id),),
+        tenant_id=str(tenant_id),
+    )
+    latest = (row or {}).get("max_ship_date")
+    if latest:
+        try:
+            return date.fromisoformat(str(latest)[:10]).isoformat(), "warehouse_latest_snapshot"
+        except ValueError as exc:
+            raise DictionaryError(f"数仓最新发运日格式非法: {latest!r}") from exc
+    return today_utc8_iso(), "utc8_today_no_snapshot"
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
@@ -127,50 +158,86 @@ def preview_formula_version_30d(
     *,
     base_version_no: int | None = None,
     candidate_version_no: int | None = None,
-    date_to: str = "2027-01-03",
+    date_to: str | None = None,
     days: int = 30,
     persist: bool = True,
     shipment_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """GS-07：基于近 30 天历史发运对比候选公式与当前生效公式，历史确认快照严格不变。"""
+    """GS-07：基于近 30 天历史发运对比候选公式与当前生效公式，历史确认快照严格不变。
+
+    - date_to 缺省时动态取数仓最新发运日；数仓无数据时取 UTC+8 今日并返回明确的 no_data 结果；
+    - 无生效字典版本或窗口内无发运事实时返回空值提示，绝不编造 0.0/100% 等伪指标。
+    """
     ensure_v2_control_plane_schema(conn)
-    base = get_active_dictionary_term(conn, tenant_id, term_code, effective_on=date_to)
-    if base_version_no is not None:
-        base = get_dictionary_term_version(conn, tenant_id, term_code, base_version_no)
-    if not base:
-        raise DictionaryError(f"找不到基线字典版本: {term_code}")
     if term_code != "otif_rate":
         raise DictionaryError(f"Phase 1 30 天预览仅实现 otif_rate，当前: {term_code}")
-    end = date.fromisoformat(str(date_to)[:10])
+    end_iso, snapshot_source = resolve_snapshot_date(tenant_id, requested_date=date_to)
+    end = date.fromisoformat(end_iso)
     start = end - timedelta(days=max(1, int(days)) - 1)
+    base = get_active_dictionary_term(conn, tenant_id, term_code, effective_on=end_iso)
+    if base_version_no is not None:
+        base = get_dictionary_term_version(conn, tenant_id, term_code, base_version_no)
     if shipment_rows is None:
         shipment_rows = get_warehouse_client().table(
             "dwd_scm_shipment_daily",
             tenant_id,
             where="ship_date >= ? AND ship_date <= ?",
-            params=(start.isoformat(), end.isoformat()),
+            params=(start.isoformat(), end_iso),
             order_by="ship_date",
         )
+    base_preview = {
+        "term_code": term_code,
+        "base_version_no": int(base["version_no"]) if base else None,
+        "candidate_version_no": candidate_version_no,
+        "formula_old": str(base.get("formula_expression") or "") if base else "",
+        "formula_new": candidate_formula_expression,
+        "window_start": start.isoformat(),
+        "window_end": end_iso,
+        "window_days": int(days),
+        "generated_for_snapshot": end_iso,
+        "snapshot_source": snapshot_source,
+    }
+    if not base:
+        return {
+            **base_preview,
+            "old_value": None,
+            "new_value": None,
+            "delta": None,
+            "delta_pp": None,
+            "by_item": {},
+            "active_value_preserved": None,
+            "no_data": True,
+            "reason": "NO_ACTIVE_DICTIONARY_TERM",
+            "message": "业务数据字典暂无生效版本，无法试算 30 天历史影响；请先在配置中心完成字典配置。",
+        }
+    if not shipment_rows:
+        return {
+            **base_preview,
+            "old_value": None,
+            "new_value": None,
+            "delta": None,
+            "delta_pp": None,
+            "by_item": {},
+            "active_value_preserved": None,
+            "no_data": True,
+            "reason": "NO_SHIPMENT_DATA",
+            "message": "所选 30 天窗口内没有发运事实数据，无法试算历史影响。",
+        }
     old_formula = str(base.get("formula_expression") or "")
     old_value = evaluate_otif_expression(shipment_rows, old_formula)
     new_value = evaluate_otif_expression(shipment_rows, candidate_formula_expression)
     delta = round(new_value - old_value, 4)
     preview = {
-        "term_code": term_code,
-        "base_version_no": int(base["version_no"]),
-        "candidate_version_no": candidate_version_no,
-        "formula_old": old_formula,
-        "formula_new": candidate_formula_expression,
-        "window_start": start.isoformat(),
-        "window_end": end.isoformat(),
-        "window_days": int(days),
+        **base_preview,
         "old_value": old_value,
         "new_value": new_value,
         "delta": delta,
         "delta_pp": round(delta * 100, 2),
         "by_item": per_item_otif(shipment_rows),
         "active_value_preserved": old_value,
-        "generated_for_snapshot": end.isoformat(),
+        "no_data": False,
+        "reason": "",
+        "message": "",
     }
     if persist and candidate_version_no is not None:
         exists = get_dictionary_term_version(conn, tenant_id, term_code, candidate_version_no)
@@ -200,7 +267,7 @@ def create_dictionary_version(
     formula_expression: str | None = None,
     formula_inputs_json: dict[str, Any] | None = None,
     version_no: int | None = None,
-    effective_from: str = "2027-01-04",
+    effective_from: str | None = None,
     status: str = "DRAFT",
     updated_by: str = "system",
     preview_30d_impact_json: dict[str, Any] | None = None,
@@ -212,6 +279,11 @@ def create_dictionary_version(
         raise DictionaryError(f"非法 status: {status}")
     if not str(plain_explanation_zh or "").strip():
         raise DictionaryError("plain_explanation_zh 不能为空（悬停白话释义必填）")
+    resolved_effective_from = str(effective_from or today_utc8_iso())[:10]
+    try:
+        date.fromisoformat(resolved_effective_from)
+    except ValueError as exc:
+        raise DictionaryError("effective_from 必须为 YYYY-MM-DD") from exc
     if version_no is None:
         row = conn.execute(
             "SELECT COALESCE(MAX(version_no), 0) AS m FROM cfg_business_dictionary WHERE tenant_id = ? AND term_code = ?",
@@ -240,7 +312,7 @@ def create_dictionary_version(
             formula_expression,
             dump_json_text(formula_inputs_json) if formula_inputs_json is not None else None,
             int(version_no),
-            str(effective_from)[:10],
+            resolved_effective_from,
             dump_json_text(preview_30d_impact_json) if preview_30d_impact_json is not None else None,
             status,
             updated_by,
@@ -265,32 +337,22 @@ def create_dictionary_draft_with_preview(
     formula_expression: str,
     *,
     formula_inputs_json: dict[str, Any] | None = None,
-    effective_from: str = "2027-01-04",
+    effective_from: str | None = None,
     updated_by: str = "system",
-    date_to: str = "2027-01-03",
+    date_to: str | None = None,
     days: int = 30,
 ) -> dict[str, Any]:
-    """GS-07：创建 DRAFT 候选版本并自动写入 30 天影响预览；不改变任何 ACTIVE 口径。"""
+    """GS-07：创建 DRAFT 候选版本并自动写入 30 天影响预览；不改变任何 ACTIVE 口径。
+
+    先完成预览计算（含数仓取数）再写 PG 草稿，确保断数仓时不会留下半成品草稿。
+    """
     ensure_v2_control_plane_schema(conn)
     row = conn.execute(
         "SELECT COALESCE(MAX(version_no), 0) AS m FROM cfg_business_dictionary WHERE tenant_id = ? AND term_code = ?",
         (str(tenant_id), str(term_code)),
     ).fetchone()
     next_ver = int(row["m"] if row and row["m"] is not None else 0) + 1
-    draft = create_dictionary_version(
-        conn,
-        tenant_id,
-        term_code,
-        display_name_zh,
-        "KPI",
-        plain_explanation_zh,
-        formula_expression=formula_expression,
-        formula_inputs_json=formula_inputs_json,
-        version_no=next_ver,
-        effective_from=effective_from,
-        status="DRAFT",
-        updated_by=updated_by,
-    )
+    resolved_effective_from = str(effective_from or today_utc8_iso())[:10]
     preview = preview_formula_version_30d(
         conn,
         tenant_id,
@@ -300,7 +362,22 @@ def create_dictionary_draft_with_preview(
         candidate_version_no=next_ver,
         date_to=date_to,
         days=days,
-        persist=True,
+        persist=False,
+    )
+    create_dictionary_version(
+        conn,
+        tenant_id,
+        term_code,
+        display_name_zh,
+        "KPI",
+        plain_explanation_zh,
+        formula_expression=formula_expression,
+        formula_inputs_json=formula_inputs_json,
+        version_no=next_ver,
+        effective_from=resolved_effective_from,
+        status="DRAFT",
+        updated_by=updated_by,
+        preview_30d_impact_json=preview,
     )
     return {"draft": get_dictionary_term_version(conn, tenant_id, term_code, next_ver), "preview": preview}
 
@@ -351,7 +428,7 @@ def seed_dictionary_rows(conn: Any, rows: list[dict[str, Any]]) -> int:
                 row.get("formula_expression"),
                 dump_json_text(row.get("formula_inputs_json")) if row.get("formula_inputs_json") is not None else None,
                 int(row.get("version_no") or 1),
-                str(row.get("effective_from") or "2026-12-01")[:10],
+                str(row.get("effective_from") or today_utc8_iso())[:10],
                 dump_json_text(row.get("preview_30d_impact_json"))
                 if row.get("preview_30d_impact_json") is not None
                 else None,

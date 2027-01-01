@@ -122,6 +122,8 @@ export interface V2ContextData {
   tenant_id: string;
   factory_code: string;
   window: V2PlanningWindow;
+  data_available?: boolean;
+  message?: string;
   baseline_work_order_count: number;
   baseline_kpi: Record<string, any> | null;
   items: { item_code: string; item_name: string; category_code?: string; safety_stock_qty: number; min_order_qty: number; plan_mode?: string }[];
@@ -204,7 +206,8 @@ export function rememberV2Scope(scope: V2Scope): void {
 
 /** 调用后端可用租户/工厂范围接口（动态数据，不写死任何演示账套）。 */
 export async function fetchV2Scopes(): Promise<V2ScopeOption[]> {
-  const data = await apiGet<{ scopes?: V2ScopeOption[]; count?: number }>('/v2/planning/scopes');
+  // 可用账套/工厂范围必须实时读取：不走 apiGet 120s 缓存，确保空态/错误态“重新检查/重试”按钮真实发出请求
+  const data = await apiGet<{ scopes?: V2ScopeOption[]; count?: number }>('/v2/planning/scopes', undefined, { noCache: true });
   return Array.isArray(data?.scopes) ? data.scopes : [];
 }
 
@@ -227,8 +230,9 @@ export function fmtInt(value: unknown): string {
 }
 
 export function addDays(isoDate: string, days: number): string {
-  const d = new Date(`${isoDate}T00:00:00`);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return isoDate;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days)));
   if (Number.isNaN(d.getTime())) return isoDate;
-  d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from typing import Any
 
 from backend.app.db.connection import now_iso
@@ -12,6 +11,7 @@ from backend.app.services.v2_schema import (
     ensure_v2_control_plane_schema,
     parse_json_value,
 )
+from backend.app.services.v2_time import today_utc8_iso
 
 
 class ControlPlaneError(ValueError):
@@ -87,7 +87,7 @@ def create_control_plane_version(
     payload: dict[str, Any],
     *,
     version_no: int | None = None,
-    effective_from: str = "2026-12-01",
+    effective_from: str | None = None,
     status: str = "DRAFT",
     change_summary: str = "",
     created_by: str = "system",
@@ -99,6 +99,13 @@ def create_control_plane_version(
         raise ControlPlaneError(f"非法 status: {status}")
     if not isinstance(payload, dict):
         raise ControlPlaneError("payload 必须为 JSON 对象")
+    resolved_effective_from = str(effective_from or today_utc8_iso())[:10]
+    try:
+        from datetime import date as _date
+
+        _date.fromisoformat(resolved_effective_from)
+    except ValueError as exc:
+        raise ControlPlaneError("effective_from 必须为 YYYY-MM-DD") from exc
     if version_no is None:
         row = conn.execute(
             "SELECT COALESCE(MAX(version_no), 0) AS m FROM cfg_control_plane_versions "
@@ -125,7 +132,7 @@ def create_control_plane_version(
             config_domain,
             int(version_no),
             status,
-            str(effective_from)[:10],
+            resolved_effective_from,
             dump_json_text(payload),
             change_summary,
             created_by,
@@ -237,7 +244,7 @@ def seed_control_plane_rows(conn: Any, rows: list[dict[str, Any]]) -> int:
                 str(row["config_domain"]),
                 int(row["version_no"]),
                 str(row.get("status") or "DRAFT"),
-                str(row.get("effective_from") or date.today().isoformat())[:10],
+                str(row.get("effective_from") or today_utc8_iso())[:10],
                 dump_json_text(payload if payload is not None else row.get("payload") or {}),
                 str(row.get("change_summary") or ""),
                 str(row.get("created_by") or "seed"),

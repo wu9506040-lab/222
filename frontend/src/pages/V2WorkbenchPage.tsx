@@ -234,7 +234,7 @@ function ExceptionDialog({
                 </label>
                 <label className="v2-field">
                   <span>客户编码（可选）</span>
-                  <input className="v2-input" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="例如 CUST-KA-01" />
+                  <input className="v2-input" value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="可选，如客户编码" data-testid="v2-rush-customer" />
                 </label>
               </div>
             </>
@@ -322,7 +322,7 @@ function AiExceptionDialog({
   const [parsed, setParsed] = useState<V2AiParseResult | null>(null);
   const [draft, setDraft] = useState<V2AiExceptionDraft | null>(null);
   const [error, setError] = useState('');
-  const examples = ['2号线明天停机半天', 'B-RM01-2606 这批来料质检不合格扣 600kg', '大客户急插 120 箱，1月6日交货'];
+  const examples = ['某产线明天停机半天', '某批次原料质检不合格扣减 600kg', '大客户急插 120 箱，要求 3 天后交货'];
 
   const patchDraft = (patch: Partial<V2AiExceptionDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -404,7 +404,7 @@ function AiExceptionDialog({
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="例如：2号线明天停机半天；B-RM01-2606 这批来料质检不合格扣 600kg；大客户急插 120 箱，1月6日交货"
+              placeholder="例如：某产线明天停机半天；某批次原料质检不合格扣减 600kg；大客户急插 120 箱，要求 3 天后交货"
               data-testid="v2-ai-exception-text"
             />
           </label>
@@ -756,7 +756,21 @@ export default function V2WorkbenchPage() {
         </div>
       )}
 
-      {!scopeLoading && !loading && !error && scope && ctx && (
+      {!scopeLoading && !loading && !error && scope && ctx && ctx.data_available === false && (
+        <div className="v2-empty-stage">
+          <div className="v2-empty-card" data-testid="v2-no-data-context">
+            <span className="v2-eyebrow">暂无业务数据</span>
+            <h2>当前租户 / 工厂暂无可排程事实数据</h2>
+            <p>{ctx.message || '数仓事实表为空且未配置基线工单，无法生成三方案或试算指标；请先导入事实数据或基线工单后重试。'}</p>
+            <div className="v2-empty-steps">
+              <button type="button" className="v2-btn v2-btn-primary" onClick={() => void loadContext()}>重新读取</button>
+              <Link to="/v2/config" className="v2-link-btn">前往配置中心</Link>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!scopeLoading && !loading && !error && scope && ctx && ctx.data_available !== false && (
         <>
           <section className="v2-actionbar" aria-label="计划执行操作入口">
             <ModeSwitchBar ctx={ctx} item={modeItem} setItem={setModeItem} busy={modeBusy} onSwitch={(m) => void handleModeSwitch(m)} />

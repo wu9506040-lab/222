@@ -14,12 +14,12 @@ from backend.app.services import v2_control_plane as cp_svc
 from backend.app.services import v2_experience_rules as rule_svc
 from backend.app.services import v2_planning_engine as engine
 from backend.app.services.v2_schema import ensure_v2_control_plane_schema, parse_json_value
-
-logger = logging.getLogger(__name__)
+from backend.app.services.v2_time import today_utc8_iso
 
 PLAN_DAYS = 14
 HISTORY_DAYS = 30
 PLAN_LABELS = {"A": "保交期", "B": "控成本换型", "C": "平衡推荐"}
+logger = logging.getLogger(__name__)
 
 
 class PlanningServiceError(ValueError):
@@ -28,6 +28,14 @@ class PlanningServiceError(ValueError):
 
 def ensure_planning_store_schema(conn: Any) -> None:
     ensure_v2_control_plane_schema(conn)
+    try:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' AND name = 'scm_baseline_work_orders'"
+        ).fetchone()
+        if row is not None and int(row[0] if not isinstance(row, dict) else row["c"]) == 1:
+            return
+    except Exception as exc:
+        logger.debug("v2 baseline table metadata probe failed: %s", exc)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS scm_baseline_work_orders (
@@ -118,16 +126,12 @@ def list_available_scopes(conn: Any, *, user_tenant_id: str | None = None) -> li
             tenant_set.add(tenant_hint)
     client = warehouse_client.get_warehouse_client()
     for tenant in sorted(tenant_set):
-        try:
-            rows = client.query(
-                "SELECT DISTINCT default_factory_code AS factory_code FROM dwd_scm_item_master "
-                "WHERE tenant_id = ? AND default_factory_code IS NOT NULL AND default_factory_code <> ''",
-                (tenant,),
-                tenant_id=tenant,
-            )
-        except warehouse_client.WarehouseError as exc:
-            logger.warning("scope discovery warehouse lookup skipped tenant=%s: %s", tenant, exc)
-            continue
+        rows = client.query(
+            "SELECT DISTINCT default_factory_code AS factory_code FROM dwd_scm_item_master "
+            "WHERE tenant_id = ? AND default_factory_code IS NOT NULL AND default_factory_code <> ''",
+            (tenant,),
+            tenant_id=tenant,
+        )
         for row in rows:
             factory = str(row.get("factory_code") or "").strip()
             if factory:
@@ -181,9 +185,10 @@ def resolve_plan_window(
             tenant_id=str(tenant_id),
         )
         max_ship = (row or {}).get("max_ship_date")
-        if not max_ship:
-            raise PlanningServiceError("数仓缺少发运事实，无法推导计划窗口，请显式传入 snapshot_date")
-        snap = date.fromisoformat(str(max_ship)[:10])
+        if max_ship:
+            snap = date.fromisoformat(str(max_ship)[:10])
+        else:
+            snap = date.fromisoformat(today_utc8_iso())
     start = date.fromisoformat(str(plan_start)[:10]) if plan_start else snap + timedelta(days=1)
     end = date.fromisoformat(str(plan_end)[:10]) if plan_end else start + timedelta(days=PLAN_DAYS - 1)
     if end < start:
@@ -276,6 +281,8 @@ def switch_planning_mode(
         plan_end=plan_end,
         baseline_work_orders=baseline_work_orders,
     )
+    if item_code not in ctx.items:
+        raise PlanningServiceError(f"当前租户/工厂暂无可切换物料主数据: {item_code}")
     eff = str(effective_from or window["plan_start"])[:10]
     payload = _active_planning_payload(conn, tenant_id, window["plan_start"])
     if isinstance(payload_json, dict):
@@ -404,6 +411,8 @@ def execute_exception_plan(
     )
     if not ctx.baseline_work_orders:
         raise PlanningServiceError("当前租户/工厂未导入基线排程工单，无法生成异常三方案")
+    if not any(str(item.get("item_type") or "") == "FG" for item in ctx.items.values()):
+        raise PlanningServiceError("当前租户/工厂暂无可排产成品主数据，无法生成异常三方案")
     req = dict(req)
     req["_plan_start"] = window["plan_start"]
     event, extra = _event_payload(req, event_type)

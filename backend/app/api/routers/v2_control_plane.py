@@ -1,6 +1,7 @@
 """SCM v2 控制面 / 业务数据字典 / AI 经验规则 API（P1-3）。"""
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Query
@@ -13,14 +14,16 @@ from backend.app.api.auth_guard import (
     require_roles,
     trusted_actor_name,
 )
-from backend.app.api.deps import err, ok
+from backend.app.api.deps import err, ok, warehouse_unavailable_response
 from backend.app.db.connection import db_session
+from backend.app.db.warehouse_client import WarehouseError
 from backend.app.services import (
     v2_business_dictionary as dict_svc,
     v2_control_plane as cp_svc,
     v2_experience_rules as rule_svc,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v2", tags=["v2-control-plane"])
 
 
@@ -29,7 +32,7 @@ class ControlPlaneVersionCreateReq(BaseModel):
     config_domain: str
     payload_json: dict[str, Any]
     version_no: int | None = None
-    effective_from: str = "2027-01-04"
+    effective_from: str | None = None
     status: str = "DRAFT"
     change_summary: str = ""
     actor: str = "planner"
@@ -41,9 +44,9 @@ class DictionaryDraftReq(BaseModel):
     plain_explanation_zh: str
     formula_expression: str
     formula_inputs_json: dict[str, Any] | None = None
-    effective_from: str = "2027-01-04"
+    effective_from: str | None = None
     updated_by: str = "planner"
-    date_to: str = "2027-01-03"
+    date_to: str | None = None
     days: int = Field(default=30, ge=1, le=365)
 
 
@@ -203,7 +206,7 @@ def preview_dictionary_formula(
     candidate_formula_expression: str = Query(...),
     base_version_no: int | None = Query(default=None),
     candidate_version_no: int | None = Query(default=None),
-    date_to: str = Query(default="2027-01-03"),
+    date_to: str | None = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
 ) -> Any:
     try:
@@ -220,6 +223,9 @@ def preview_dictionary_formula(
                 persist=False,
             )
             return ok(result)
+    except WarehouseError as exc:
+        logger.warning("dictionary preview warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except dict_svc.DictionaryError as exc:
         return err("DICTIONARY_PREVIEW_ERROR", str(exc), 422)
 
@@ -246,6 +252,9 @@ def create_dictionary_draft(
                 days=body.days,
             )
             return ok(result)
+    except WarehouseError as exc:
+        logger.warning("dictionary draft warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except dict_svc.DictionaryError as exc:
         return err("DICTIONARY_DRAFT_ERROR", str(exc), 422)
 

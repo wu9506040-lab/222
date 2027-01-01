@@ -957,11 +957,12 @@ def preview_formula_version_30d(
     tenant_id: str,
     term_code: str = "otif_rate",
     *,
-    snapshot_date: str = "2027-01-03",
+    snapshot_date: str | None = None,
     days: int = 30,
 ) -> dict[str, Any]:
-    """GS-07：读取业务数据字典生效版本并试算 v2 草稿 30 天历史影响。"""
-    active = dict_svc.get_active_dictionary_term(conn, tenant_id, term_code, effective_on=snapshot_date)
+    """GS-07：读取业务数据字典生效版本并试算 v2 草稿 30 天历史影响（快照日动态解析，不写死）。"""
+    effective_date, _source = dict_svc.resolve_snapshot_date(tenant_id, requested_date=snapshot_date)
+    active = dict_svc.get_active_dictionary_term(conn, tenant_id, term_code, effective_on=effective_date)
     versions = [
         dict_svc.get_dictionary_term_version(conn, tenant_id, term_code, v)
         for v in (1, 2)
@@ -976,34 +977,45 @@ def preview_formula_version_30d(
         tenant_id,
         term_code,
         str(v2.get("formula_expression") or ""),
-        date_to=snapshot_date,
+        date_to=effective_date,
         days=days,
         persist=False,
     )
     profit = dict_svc.get_active_dictionary_term(conn, tenant_id, "profit_amount_nullable")
+
+    def _round_or_none(value: Any, digits: int) -> float | None:
+        if value is None:
+            return None
+        return round(_f(value), digits)
+
+    no_data = bool(preview.get("no_data"))
+    v1_value = v1.get("value") if v1 and v1.get("value") is not None else preview.get("old_value")
     return {
         term_code: {
             "v1": {
-                "version_no": int(v1.get("version_no") or 1),
-                "status": str(v1.get("status") or "ACTIVE"),
-                "formula_expression": str(v1.get("formula_expression") or ""),
-                "value": round(_f(preview.get("old_value")), 6),
+                "version_no": int(v1.get("version_no") or 1) if v1 else None,
+                "status": str(v1.get("status") or "ACTIVE") if v1 else None,
+                "formula_expression": str(v1.get("formula_expression") or "") if v1 else "",
+                "value": _round_or_none(v1_value, 6),
             },
             "v2": {
                 "version_no": int(v2.get("version_no") or 2),
                 "status": str(v2.get("status") or "DRAFT"),
                 "formula_expression": str(v2.get("formula_expression") or ""),
-                "value": round(_f(preview.get("new_value")), 6),
+                "value": _round_or_none(preview.get("new_value"), 6),
                 "by_item": {k: round(_f(v), 6) for k, v in (preview.get("by_item") or {}).items()},
-                "delta": round(_f(preview.get("delta")), 6),
-                "delta_pp": round(_f(preview.get("delta_pp")), 4),
+                "delta": _round_or_none(preview.get("delta"), 6),
+                "delta_pp": _round_or_none(preview.get("delta_pp"), 4),
             },
         },
         "history_snapshot": {
-            snapshot_date: {term_code: round(_f(v1.get("value") if v1.get("value") is not None else preview.get("old_value")), 6)}
+            effective_date: {term_code: _round_or_none(v1_value, 6)}
         },
-        "effective_otif_rate_version": int(active.get("version_no") or 1),
-        "profit_amount_nullable": None if profit.get("formula_expression") is None else profit.get("formula_expression"),
+        "effective_otif_rate_version": int(active.get("version_no")) if active and active.get("version_no") else None,
+        "profit_amount_nullable": None if profit is None or profit.get("formula_expression") is None else profit.get("formula_expression"),
+        "no_data": no_data,
+        "reason": preview.get("reason") or ("NO_ACTIVE_DICTIONARY_TERM" if active is None else ""),
+        "message": preview.get("message") or "",
     }
 
 

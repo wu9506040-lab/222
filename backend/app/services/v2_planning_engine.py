@@ -129,13 +129,25 @@ def build_planning_context(
     plan_end: str,
     snapshot_date: str,
     *,
-    history_start: str = "2026-12-05",
-    history_end: str = "2027-01-03",
+    history_start: str | None = None,
+    history_end: str | None = None,
     conn: Any | None = None,
     baseline_work_orders: list[dict[str, Any]] | None = None,
     warehouse: warehouse_client.WarehouseClient | None = None,
 ) -> PlanningContext:
-    """从只读数仓 + PG 控制面构建确定性计划上下文。"""
+    """从只读数仓 + PG 控制面构建确定性计划上下文。
+
+    趋势窗口默认由调用方传入的 snapshot_date 动态推导（含快照日共 30 天），不写死任何夹具日期。
+    """
+    snap = date.fromisoformat(str(snapshot_date)[:10])
+    resolved_history_end = date.fromisoformat(str(history_end)[:10]) if history_end else snap
+    resolved_history_start = (
+        date.fromisoformat(str(history_start)[:10])
+        if history_start
+        else resolved_history_end - timedelta(days=29)
+    )
+    if resolved_history_start > resolved_history_end:
+        raise ValueError("history_start 不能晚于 history_end")
     client = warehouse or warehouse_client.get_warehouse_client()
     items_list = sku_repo.list_warehouse_items(tenant_id, factory_code=factory_code, status=None)
     items = {str(r["item_code"]): dict(r) for r in items_list}
@@ -176,8 +188,8 @@ def build_planning_context(
     forecasts_raw = demand_forecast_repo.compute_mts_daily_forecast_warehouse(
         tenant_id,
         factory_code=factory_code,
-        date_from=history_start,
-        date_to=history_end,
+        date_from=resolved_history_start.isoformat(),
+        date_to=resolved_history_end.isoformat(),
         window_days=30,
     )
     forecasts = {str(k): round(_f(v), 6) for k, v in forecasts_raw.items()}
@@ -213,13 +225,7 @@ def build_planning_context(
 
     lines: list[dict[str, Any]] = []
     if conn is not None:
-        try:
-            from backend.app.db.adapter import table_exists
-
-            if table_exists(conn, "cfg_control_plane_versions"):
-                lines = cp_svc.get_lines(conn, tenant_id, effective_on=plan_start)
-        except Exception:  # noqa: BLE001 - 控制面表不存在时回退数仓路线字典，不伪造数据
-            lines = []
+        lines = cp_svc.get_lines(conn, tenant_id, effective_on=plan_start)
 
     planning_modes: dict[str, dict[str, Any]] = {}
     for item_code, item in items.items():
@@ -227,15 +233,9 @@ def build_planning_context(
             continue
         mode_info: dict[str, Any] | None = None
         if conn is not None:
-            try:
-                from backend.app.db.adapter import table_exists
-
-                if table_exists(conn, "cfg_control_plane_versions"):
-                    mode_info = cp_svc.get_planning_mode(
-                        conn, tenant_id, item_code=item_code, effective_on=plan_start
-                    )
-            except Exception:  # noqa: BLE001 - 无控制面版本时用主数据安全库存推导默认模式
-                mode_info = None
+            mode_info = cp_svc.get_planning_mode(
+                conn, tenant_id, item_code=item_code, effective_on=plan_start
+            )
         if not mode_info or not mode_info.get("plan_mode"):
             ss = _f(item.get("safety_stock_qty"))
             default_mode = "MTS" if ss > 0 else "MTO"

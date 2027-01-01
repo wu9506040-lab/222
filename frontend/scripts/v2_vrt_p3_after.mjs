@@ -78,7 +78,7 @@ async function triggerRushAndWait(page) {
   await page.fill('[data-testid="v2-rush-qty"]', '120');
   await page.fill('[data-testid="v2-rush-due"]', '2027-01-06');
   await page.fill('[data-testid="v2-rush-order"]', 'SO-2611');
-  await page.fill('[data-testid="v2-exception-modal"] input[placeholder="例如 CUST-KA-01"]', 'CUST-KA-01');
+  await page.fill('[data-testid="v2-rush-customer"]', 'CUST-KA-01');
   await page.click('[data-testid="v2-exception-submit"]');
   await page.waitForSelector('[data-testid="v2-plan-card-A"]', { timeout: 40000 });
   await waitToastsGone(page);

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from backend.app.core import llm_client
 from backend.app.services import v2_experience_rules as rule_svc
+from backend.app.services.v2_time import today_utc8_iso
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ def _call_llm_json(conn: Any, *, system_prompt: str, user_prompt: str) -> tuple[
 def _normalize_reference_date(reference_date: str | None) -> str:
     raw = str(reference_date or "").strip()
     if not raw:
-        return date.today().isoformat()
+        return today_utc8_iso()
     try:
         return date.fromisoformat(raw[:10]).isoformat()
     except ValueError as exc:

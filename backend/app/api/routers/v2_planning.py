@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -18,8 +19,9 @@ from backend.app.api.auth_guard import (
     require_roles,
     trusted_actor_name,
 )
-from backend.app.api.deps import err, ok
+from backend.app.api.deps import err, ok, warehouse_unavailable_response
 from backend.app.db.connection import db_session
+from backend.app.db.warehouse_client import WarehouseError
 from backend.app.services import (
     v2_business_dictionary as dict_svc,
     v2_control_plane as cp_svc,
@@ -28,6 +30,7 @@ from backend.app.services import (
     v2_planning_service as svc,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v2/planning", tags=["v2-planning"])
 
 
@@ -92,6 +95,9 @@ def list_planning_scopes(
         with db_session() as conn:
             scopes = svc.list_available_scopes(conn, user_tenant_id=tenant_hint)
         return ok({"scopes": scopes, "count": len(scopes)})
+    except WarehouseError as exc:
+        logger.warning("planning scopes warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
         return err("PLANNING_SCOPE_ERROR", str(exc), 422)
 
@@ -159,6 +165,8 @@ def get_planning_context(
                 "tenant_id": tenant_id,
                 "factory_code": factory_code,
                 "window": window,
+                "data_available": bool(ctx.items or ctx.baseline_work_orders),
+                "message": "" if (ctx.items or ctx.baseline_work_orders) else "当前租户/工厂暂无可排程事实数据（数仓为空且未配置基线工单）",
                 "baseline_work_order_count": len(ctx.baseline_work_orders),
                 "baseline_kpi": dict((baseline_eval or {}).get("kpis") or {}) if baseline_eval else None,
                 "items": fg_items,
@@ -194,6 +202,9 @@ def get_planning_context(
                 "rules": rules,
                 "control_plane_versions": versions,
             })
+    except WarehouseError as exc:
+        logger.warning("planning context warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
         return err("PLANNING_CONTEXT_ERROR", str(exc), 422)
 
@@ -243,6 +254,9 @@ def switch_planning_mode(
                 actor=actor,
             )
             return ok(result)
+    except WarehouseError as exc:
+        logger.warning("planning mode-switch warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
         return err("PLANNING_MODE_SWITCH_ERROR", str(exc), 422)
 
@@ -257,6 +271,9 @@ def trigger_planning_exception(
         with db_session() as conn:
             result = svc.execute_exception_plan(conn, body.model_dump(), actor=actor)
             return ok(result)
+    except WarehouseError as exc:
+        logger.warning("planning exception warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
         return err("PLANNING_EXCEPTION_ERROR", str(exc), 422)
 
@@ -276,5 +293,8 @@ def export_planning_package(
                 actor=actor,
             )
             return ok(package)
+    except WarehouseError as exc:
+        logger.warning("planning export warehouse unavailable: %s", exc)
+        return warehouse_unavailable_response(exc)
     except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
         return err("PLANNING_EXPORT_ERROR", str(exc), 422)

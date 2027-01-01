@@ -190,6 +190,10 @@ function DictionaryModal({
       setError('请先试算 30 天历史影响并确认后再生效');
       return;
     }
+    if (activate && preview?.no_data) {
+      setError('当前没有足够历史数据，无法确认生效');
+      return;
+    }
     if (activate && !confirmed) {
       setError('请先勾选确认 30 天历史影响与生效日期');
       return;
@@ -269,29 +273,37 @@ function DictionaryModal({
                 <strong>30 天历史影响预览</strong>
                 <span>{preview.window_start} ~ {preview.window_end} · 草稿保存前试算，不改历史快照</span>
               </div>
-              <div className="v2-preview-grid">
-                <div><span>当前生效值</span><strong>{fmtNum(preview.old_value, 4)}</strong></div>
-                <div><span>候选公式值</span><strong>{fmtNum(preview.new_value, 4)}</strong></div>
-                <div><span>变化</span><strong className={Number(preview.delta) < 0 ? 'v2-delta-down' : 'v2-delta-up'}>{fmtNum(preview.delta, 4)} / {fmtNum(preview.delta_pp, 2)} pp</strong></div>
-              </div>
-              {preview.by_item && (
-                <div className="v2-preview-items">
-                  {Object.entries(preview.by_item as Record<string, number>).map(([sku, val]) => (
-                    <span key={sku} className="v2-chip">{sku} · {fmtNum(val, 2)}</span>
-                  ))}
+              {preview.no_data ? (
+                <div className="v2-form-error" data-testid="v2-dict-preview-nodata">
+                  {String(preview.message || '当前没有足够的历史数据，无法试算；请先确认字典生效版本与发运事实数据。')}
                 </div>
+              ) : (
+                <>
+                  <div className="v2-preview-grid">
+                    <div><span>当前生效值</span><strong>{fmtNum(preview.old_value, 4)}</strong></div>
+                    <div><span>候选公式值</span><strong>{fmtNum(preview.new_value, 4)}</strong></div>
+                    <div><span>变化</span><strong className={Number(preview.delta) < 0 ? 'v2-delta-down' : 'v2-delta-up'}>{fmtNum(preview.delta, 4)} / {fmtNum(preview.delta_pp, 2)} pp</strong></div>
+                  </div>
+                  {preview.by_item && Object.keys(preview.by_item as Record<string, number>).length > 0 && (
+                    <div className="v2-preview-items">
+                      {Object.entries(preview.by_item as Record<string, number>).map(([sku, val]) => (
+                        <span key={sku} className="v2-chip">{sku} · {fmtNum(val, 2)}</span>
+                      ))}
+                    </div>
+                  )}
+                  <label className="v2-confirm-check" data-testid="v2-dict-confirm-label">
+                    <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="v2-dict-confirm-check" />
+                    我已确认上述 30 天历史影响，并按 effective_from={effectiveFrom} 生效
+                  </label>
+                </>
               )}
-              <label className="v2-confirm-check" data-testid="v2-dict-confirm-label">
-                <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} data-testid="v2-dict-confirm-check" />
-                我已确认上述 30 天历史影响，并按 effective_from={effectiveFrom} 生效
-              </label>
             </div>
           )}
           {error && <div className="v2-form-error">{error}</div>}
           <div className="v2-modal-actions">
             <button type="button" className="v2-btn v2-btn-ghost" onClick={onClose} disabled={busy}>取消</button>
             <button type="button" className="v2-btn" onClick={() => void persist(false)} disabled={busy} data-testid="v2-dict-save-draft">仅保存草稿</button>
-            <button type="button" className="v2-btn v2-btn-primary" onClick={() => void persist(true)} disabled={busy || !preview || !confirmed} data-testid="v2-dict-activate-btn" title={!preview ? '请先试算 30 天历史影响' : !confirmed ? '请勾选确认' : ''}>
+            <button type="button" className="v2-btn v2-btn-primary" onClick={() => void persist(true)} disabled={busy || !preview || !confirmed || Boolean(preview.no_data)} data-testid="v2-dict-activate-btn" title={!preview ? '请先试算 30 天历史影响' : preview.no_data ? '暂无历史数据，无法确认生效' : !confirmed ? '请勾选确认' : ''}>
               确认生效
             </button>
           </div>

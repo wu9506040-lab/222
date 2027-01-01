@@ -30,6 +30,16 @@ def err(code: str, message: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"code": code, "data": None, "message": message})
 
 
+def warehouse_unavailable_response(_exc: Exception) -> JSONResponse:
+    """只读数仓不可用时的统一受控 503 响应（白话提示，绝不暴露堆栈或回退本地模拟数据）。"""
+    return err(
+        "WAREHOUSE_UNAVAILABLE",
+        "数仓服务暂不可用，无法读取计划事实数据；请检查 Doris 服务状态与 SCM_DATA_SOURCE / DORIS_* 连接配置后重试。"
+        "系统不会回退本地模拟数据或历史种子。",
+        503,
+    )
+
+
 class UploadTooLargeError(ValueError):
     """上传文件超出体积上限（路由层返回 HTTP 413）。"""
 

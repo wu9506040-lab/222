@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from backend.app.db.adapter import get_dialect
+
+_LOG = logging.getLogger(__name__)
 
 CONTROL_PLANE_DOMAINS = ("LINES", "SHIFTS_CALENDAR", "CONSTRAINTS_5M1E", "PLANNING_MODE")
 DICTIONARY_CATEGORIES = ("TERM", "KPI", "FORMULA", "RULE_PARAM")
@@ -12,8 +15,31 @@ RULE_STRENGTHS = ("SOFT", "HARD")
 
 
 def ensure_v2_control_plane_schema(conn: Any) -> None:
-    """幂等建表：当前连接 schema 下的 3 张 P1 控制面核心表（不修改冻结 DDL 文件）。"""
+    """幂等建表：当前连接 schema 下的 3 张 P1 控制面核心表（不修改冻结 DDL 文件）。
+
+    高频只读接口也会调用本函数：表已齐全时直接查元数据快速返回，避免每次请求执行
+    CREATE TABLE IF NOT EXISTS 触发 SQLite 写锁/DDL 锁竞争（导致并发写请求 database is locked）。
+    """
     pg = get_dialect(conn) == "postgresql"
+    tables = ("cfg_control_plane_versions", "cfg_business_dictionary", "ai_experience_rules")
+    try:
+        if pg:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM information_schema.tables "
+                "WHERE table_schema = current_schema() AND table_name IN (?, ?, ?)",
+                tables,
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM sqlite_master WHERE type = 'table' "
+                "AND name IN (?, ?, ?)",
+                tables,
+            ).fetchone()
+        if row is not None and int(row[0] if not isinstance(row, dict) else row["c"]) == 3:
+            return
+    except Exception as exc:
+        # 元数据查询异常（如只读/特殊 schema）时仍走下方幂等建表，由数据库裁决
+        _LOG.debug("v2 control-plane schema metadata probe failed: %s", exc)
     id_col = "BIGSERIAL PRIMARY KEY" if pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
     json_type = "JSONB" if pg else "TEXT"
     ts_type = "TIMESTAMPTZ" if pg else "TEXT"
