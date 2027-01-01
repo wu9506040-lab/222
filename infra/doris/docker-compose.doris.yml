@@ -1,0 +1,90 @@
+# ==============================================================================
+# SCM v2 P0-2: 本地单节点 Apache Doris 启动套件 (1 FE + 1 BE)
+# ------------------------------------------------------------------------------
+# 启动前宿主机一次性准备（Windows WSL2 / Linux 宿主机必须执行，否则 BE 启动会报内存映射不足）：
+#   Windows (WSL2 PowerShell / CMD):
+#     wsl -d docker-desktop -u root sysctl -w vm.max_map_count=2000000
+#   Linux:
+#     sudo sysctl -w vm.max_map_count=2000000
+#
+# 推荐资源：宿主机分配给 Docker 的内存 >= 8 GB（FE 2G + BE 4G + 预留 2G）
+# 启动命令：
+#   docker compose -f docker-compose.doris.yml up -d
+#
+# 注册 BE 节点（首次启动等待 FE 就绪 ~30s 后执行一次）：
+#   mysql -h 127.0.0.1 -P 9030 -u root -e "ALTER SYSTEM ADD BACKEND 'doris-be:9050';"
+#   mysql -h 127.0.0.1 -P 9030 -u root -e "SHOW BACKENDS\G"
+#
+# 初始化标准库表与语义视图：
+#   mysql -h 127.0.0.1 -P 9030 -u root < doris_v2_init_ddl.sql
+#
+# 常用端口：
+#   - FE MySQL 协议连接端口: 127.0.0.1:9030 (默认用户 root，密码为空)
+#   - FE Web UI 管理控制台:  http://127.0.0.1:8030
+#   - BE Stream Load HTTP:   http://127.0.0.1:8040
+# ==============================================================================
+
+services:
+  doris-fe:
+    image: apache/doris:2.1.7-fe
+    container_name: scm-doris-fe
+    hostname: doris-fe
+    environment:
+      - FE_SERVERS=fe1:doris-fe:9010
+      - FE_ID=1
+      - TZ=Asia/Shanghai
+    ports:
+      - "8030:8030"   # FE HTTP / Web UI
+      - "9030:9030"   # FE MySQL protocol (PyMySQL / mysql-client)
+    volumes:
+      - doris_fe_meta:/opt/apache-doris/fe/doris-meta
+      - doris_fe_log:/opt/apache-doris/fe/log
+      - ./doris_v2_init_ddl.sql:/docker-entrypoint-initdb.d/doris_v2_init_ddl.sql:ro
+    networks:
+      doris_net:
+        ipv4_address: 172.28.0.10
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8030/api/bootstrap | grep -q '\"msg\":\"success\"' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    restart: unless-stopped
+
+  doris-be:
+    image: apache/doris:2.1.7-be
+    container_name: scm-doris-be
+    hostname: doris-be
+    depends_on:
+      doris-fe:
+        condition: service_healthy
+    environment:
+      - FE_SERVERS=fe1:doris-fe:9010
+      - BE_ADDR=doris-be:9050
+      - TZ=Asia/Shanghai
+    ports:
+      - "8040:8040"   # BE HTTP / Stream Load
+    volumes:
+      - doris_be_storage:/opt/apache-doris/be/storage
+      - doris_be_log:/opt/apache-doris/be/log
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    networks:
+      doris_net:
+        ipv4_address: 172.28.0.11
+    restart: unless-stopped
+
+networks:
+  doris_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  doris_fe_meta:
+  doris_fe_log:
+  doris_be_storage:
+  doris_be_log:
