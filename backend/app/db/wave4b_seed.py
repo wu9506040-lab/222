@@ -6,10 +6,12 @@ import datetime as dt
 import sqlite3
 
 from backend.app.db.migrations import ensure_v16_wave4b_supply_chain_schema
+from backend.app.db.seed_state import assert_demo_seed_allowed
 
 
 def ensure_wave4b_demo_seeded(conn: sqlite3.Connection) -> None:
     """幂等初始化 Wave 4B 九大供应链与资源扩展演示数据（仅在对应表为空时写入）。"""
+    assert_demo_seed_allowed("wave4b_seed.ensure_wave4b_demo_seeded")
     from backend.app.db.adapter import is_readonly_conn
 
     if is_readonly_conn(conn):

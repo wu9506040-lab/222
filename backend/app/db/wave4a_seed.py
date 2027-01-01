@@ -10,6 +10,7 @@ import sqlite3
 from typing import Any
 
 from backend.app.db.migrations import ensure_v16_wave4a_modeling_schema
+from backend.app.db.seed_state import assert_demo_seed_allowed
 
 FAMILY_SPECS: dict[str, tuple[str, str, str, str, str]] = {
     # category -> (family_id, family_name, parent_recipe_id, default_allergen, family_color)
@@ -70,6 +71,7 @@ def _infer_flavor_and_pack(sku_name: str, category: str) -> tuple[str, str, str]
 
 def ensure_wave4a_demo_seeded(conn: sqlite3.Connection) -> None:
     """幂等写入 Wave 4A 演示数据（确保 M1/M2/M5/M6/M7/M13/M14 每项均有真实可点开记录）。"""
+    assert_demo_seed_allowed("wave4a_seed.ensure_wave4a_demo_seeded")
     ensure_v16_wave4a_modeling_schema(conn)
     now_iso = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -404,6 +406,7 @@ def insert_sales_order_line_record(
     header_id: str,
 ) -> None:
     """DB 持久化层销售订单行写入。"""
+    assert_demo_seed_allowed("wave4a_seed.insert_sales_order_line_record")
     conn.execute(
         """
         INSERT INTO sales_orders
@@ -419,6 +422,7 @@ def update_sales_order_shipment_record(
     conn: Any, *, order_id: str, shipped_qty: float, shipped_at: str, status: str
 ) -> None:
     """DB 持久化层销售订单行发运实绩更新。"""
+    assert_demo_seed_allowed("wave4a_seed.update_sales_order_shipment_record")
     conn.execute(
         "UPDATE sales_orders SET shipped_qty = ?, shipped_at = ?, status = ? WHERE order_id = ?",
         (float(shipped_qty), shipped_at, status, order_id),

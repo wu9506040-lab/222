@@ -25,6 +25,7 @@ import numpy as np
 
 from backend.app.db.adapter import table_exists
 from backend.app.db.connection import now_iso
+from backend.app.db.seed_state import assert_demo_seed_allowed
 from backend.app.services import seasonal_calendar
 
 _LOG = logging.getLogger(__name__)
@@ -1275,6 +1276,7 @@ def _recompute_all_sku_baselines_in_place(conn: sqlite3.Connection) -> dict[str,
 
 def ensure_v11_food_factory_foundation(conn: sqlite3.Connection) -> dict[str, Any]:
     """幂等执行 V11 食品制造厂真实数据底盘升级（14 -> 26 SKU + 104 周真实季节波形 + 日历锁定多模型基线）。"""
+    assert_demo_seed_allowed("food_factory_seed.ensure_v11_food_factory_foundation")
     flag = conn.execute("SELECT val FROM system_kv WHERE k = ?", (V11_SEED_FLAG,)).fetchone()
     if flag and str(flag["val"] or "") == "1":
         return {"changed": False}
@@ -1339,6 +1341,7 @@ DEFAULT_ENTERPRISE_PROFILE: dict[str, Any] = {
 
 
 def build_aps_w2_seed_orders(week_start: date) -> list[tuple[Any, ...]]:
+    assert_demo_seed_allowed("food_factory_seed.build_aps_w2_seed_orders")
     return [
         ("MO-2612-W201", "SKU-1004", "果汁软糖 200g", "L1", "L1 糖果线", "DG", 1480.0, 15.0, 0.5, 98.8, (week_start + timedelta(days=10)).isoformat(), "高", 0, "齐套", "", "第二周弹性滚动补库"),
         ("MO-2612-W207", "SKU-1012", "喜糖散装 5kg", "L1", "L1 糖果线", "DG", 1620.0, 16.4, 0.5, 98.8, (week_start + timedelta(days=13)).isoformat(), "中", 0, "齐套", "", "年货节糖果备货"),
@@ -1352,6 +1355,7 @@ def build_aps_w2_seed_orders(week_start: date) -> list[tuple[Any, ...]]:
 
 
 def build_aps_default_downtime_event(pm_date: str) -> dict[str, Any]:
+    assert_demo_seed_allowed("food_factory_seed.build_aps_default_downtime_event")
     return {
         "event_id": "DT-PM-V301",
         "line_code": "L2",
@@ -1439,6 +1443,7 @@ DEFAULT_SKU_ALIAS_PAIRS: tuple[tuple[str, str], ...] = (
 
 def get_demo_warehouse_plan_specs(sid: str, idx: int) -> list[tuple[str, float, float, float, float]]:
     """标杆食品账套多仓健康度演示分布（供 sop 初始化演示仓网时调用）。"""
+    assert_demo_seed_allowed("food_factory_seed.get_demo_warehouse_plan_specs")
     if sid in ("SKU-1002", "SKU-1009"):
         return [
             ("WH-DG", 0.44, 25.0, 0.76, 180.0),

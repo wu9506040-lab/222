@@ -8,6 +8,7 @@ from typing import Any
 from backend.app.db.adapter import table_exists
 from backend.app.db.connection import now_iso
 from backend.app.db.repositories import inventory_repo
+from backend.app.db.seed_state import assert_demo_seed_allowed
 
 
 def _build_inventory_products(conn: sqlite3.Connection, factory: str | None = None) -> list[dict[str, Any]]:
@@ -175,6 +176,7 @@ _DEFAULT_ALTERNATES: tuple[dict[str, Any], ...] = (
 
 def ensure_inventory_health_seeded(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
     """幂等建表（WP-D3：严格禁止版本号变更时 DELETE 重造客户库存，仅允许 demo_pack 显式安装）。"""
+    assert_demo_seed_allowed("sop_inventory_seed.ensure_inventory_health_seeded")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS warehouses (

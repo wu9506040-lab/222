@@ -31,6 +31,8 @@ _PREV_SOLVER_MODE: str | None = None
 _PREV_SKIP_LIFESPAN: str | None = None
 _PREV_DISABLE_NET: str | None = None
 _PREV_FAST_FC: str | None = None
+_PREV_SCM_DATA_SOURCE: str | None = None
+_PREV_SCM_ALLOW_DEMO_SEED: str | None = None
 _FULL_CPSAT = False
 _TEST_TIMEOUT_SEC = 30.0
 
@@ -81,6 +83,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     global _TEST_TMP_DIR, _GOLDEN_DB_PATH, _PREV_DB_PATH, _PREV_DB_URL, _PREV_SOLVER_MODE
     global _PREV_SKIP_LIFESPAN, _PREV_DISABLE_NET, _PREV_FAST_FC
+    global _PREV_SCM_DATA_SOURCE, _PREV_SCM_ALLOW_DEMO_SEED
     global _FULL_CPSAT, _TEST_TIMEOUT_SEC
     _PREV_DB_PATH = os.environ.get("PLATFORM_DB_PATH")
     _PREV_DB_URL = os.environ.get("DATABASE_URL")
@@ -88,6 +91,8 @@ def pytest_configure(config: pytest.Config) -> None:
     _PREV_SKIP_LIFESPAN = os.environ.get("PYTEST_SKIP_LIFESPAN_BOOTSTRAP")
     _PREV_DISABLE_NET = os.environ.get("PLATFORM_DISABLE_EXTERNAL_NETWORK")
     _PREV_FAST_FC = os.environ.get("PLATFORM_FAST_TEST_FORECAST")
+    _PREV_SCM_DATA_SOURCE = os.environ.get("SCM_DATA_SOURCE")
+    _PREV_SCM_ALLOW_DEMO_SEED = os.environ.get("SCM_ALLOW_DEMO_SEED")
     _FULL_CPSAT = bool(config.getoption("--full-cpsat", default=False))
     _TEST_TIMEOUT_SEC = float(config.getoption("--test-timeout", default=60.0) or 0.0)
 
@@ -95,6 +100,8 @@ def pytest_configure(config: pytest.Config) -> None:
     _GOLDEN_DB_PATH = _TEST_TMP_DIR / "golden_template.db"
     os.environ["PLATFORM_DB_PATH"] = str(_GOLDEN_DB_PATH)
     os.environ.pop("DATABASE_URL", None)
+    os.environ["SCM_DATA_SOURCE"] = "local"
+    os.environ["SCM_ALLOW_DEMO_SEED"] = "true"
     os.environ["LLM_API_KEY"] = ""
     os.environ["DASHSCOPE_API_KEY"] = ""
     os.environ["APS_DEFAULT_SOLVER_MODE"] = "cpsat" if _FULL_CPSAT else "heuristic"
@@ -112,6 +119,8 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         ("PYTEST_SKIP_LIFESPAN_BOOTSTRAP", _PREV_SKIP_LIFESPAN),
         ("PLATFORM_DISABLE_EXTERNAL_NETWORK", _PREV_DISABLE_NET),
         ("PLATFORM_FAST_TEST_FORECAST", _PREV_FAST_FC),
+        ("SCM_DATA_SOURCE", _PREV_SCM_DATA_SOURCE),
+        ("SCM_ALLOW_DEMO_SEED", _PREV_SCM_ALLOW_DEMO_SEED),
     ):
         if prev_v is None:
             os.environ.pop(env_k, None)

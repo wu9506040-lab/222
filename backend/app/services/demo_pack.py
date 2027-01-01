@@ -17,7 +17,7 @@ from typing import Any
 from backend.app.db.adapter import list_tables
 from backend.app.db.cache import bump_write_version
 from backend.app.db.connection import append_audit, now_iso
-from backend.app.db.seed_state import clear_seed_state, get_seed_state, set_seed_state
+from backend.app.db.seed_state import assert_demo_seed_allowed, clear_seed_state, get_seed_state, set_seed_state
 
 _LOG = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ def get_demo_pack_status(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def uninstall_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> dict[str, Any]:
     """彻底卸载业务与演示数据，收口 system_kv / meta / system_seed_flags / seed_state，保留审计与账号。"""
+    assert_demo_seed_allowed("demo_pack.uninstall_demo_pack")
     from backend.app.services import importer
 
     importer._clear_domain_tables(conn)
@@ -132,6 +133,7 @@ def uninstall_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> d
 
 def ensure_demo_post_migration_backfills(conn: sqlite3.Connection) -> None:
     """承接原 db/migrations.py 中的 3 项演示账套数据回填（幂等，仅非 blank 模式执行）。"""
+    assert_demo_seed_allowed("demo_pack.ensure_demo_post_migration_backfills")
     # 1) 成品/原料默认 90 天保质期差异化回填
     try:
         from backend.app.services.shelf_life import material_min_shelf_life, sku_min_shelf_life
@@ -339,6 +341,7 @@ def ensure_demo_post_migration_backfills(conn: sqlite3.Connection) -> None:
 
 def install_demo_pack(conn: sqlite3.Connection, *, actor: str = "系统") -> dict[str, Any]:
     """幂等安装完整食品快消演示账套（先卸载清理再重建，保证连续两次结果完全一致）。"""
+    assert_demo_seed_allowed("demo_pack.install_demo_pack")
     from backend.app.services import (
         aps,
         consensus,

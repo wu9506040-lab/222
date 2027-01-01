@@ -70,6 +70,17 @@ class Settings:
     default_as_of_date: str = ""
     # 连接器允许访问的内网 CIDR 白名单（如 10.0.0.0/8,192.168.1.0/24）；永远禁止 loopback 与云元数据
     connector_allowed_cidrs: tuple[str, ...] = ()
+    # SCM v2 数据源切换：doris=只读数仓（生产/联调）；local=本地黄金夹具（离线开发/单测）
+    scm_data_source: str = "local"
+    # 仅 local 模式下显式开启才允许 7 个历史演示种子脚本执行；doris 模式永远禁止
+    scm_allow_demo_seed: bool = False
+    # Apache Doris FE MySQL 协议连接配置（SCM_DATA_SOURCE=doris 时使用）
+    doris_host: str = "127.0.0.1"
+    doris_port: int = 9030
+    doris_user: str = "root"
+    doris_password: str = ""
+    doris_database: str = "scm_dw"
+    doris_query_timeout_sec: int = 10
     # 演示类开关：默认全部关闭，仅在显式环境变量 + 本地开发环境下放行
     allow_demo_auth: bool = False
     demo_quick_switch: bool = False
@@ -126,6 +137,18 @@ def get_settings() -> Settings:
     allow_demo_auth = _env_flag("ALLOW_DEMO_AUTH", False) and platform_env == "development"
     demo_quick_switch = _env_flag("DEMO_QUICK_SWITCH", False)
     demo_mode = _env_flag("DEMO_MODE", False)
+    scm_data_source = os.environ.get("SCM_DATA_SOURCE", "local").strip().lower() or "local"
+    if scm_data_source not in ("doris", "local"):
+        raise ValueError(f"SCM_DATA_SOURCE 必须为 'doris' 或 'local'，当前值非法: {scm_data_source!r}")
+    scm_allow_demo_seed = _env_flag("SCM_ALLOW_DEMO_SEED", False)
+
+    def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+        raw = str(os.environ.get(name, "") or "").strip()
+        try:
+            val = int(raw) if raw else default
+        except ValueError:
+            val = default
+        return max(lo, min(hi, val))
 
     return Settings(
         project_root=PROJECT_ROOT,
@@ -140,6 +163,14 @@ def get_settings() -> Settings:
         bootstrap_mode=bootstrap_mode,
         default_as_of_date=default_as_of_date,
         connector_allowed_cidrs=connector_allowed_cidrs,
+        scm_data_source=scm_data_source,
+        scm_allow_demo_seed=scm_allow_demo_seed,
+        doris_host=os.environ.get("DORIS_HOST", "127.0.0.1").strip() or "127.0.0.1",
+        doris_port=_env_int("DORIS_PORT", 9030, 1, 65535),
+        doris_user=os.environ.get("DORIS_USER", "root").strip() or "root",
+        doris_password=os.environ.get("DORIS_PASSWORD", ""),
+        doris_database=os.environ.get("DORIS_DATABASE", "scm_dw").strip() or "scm_dw",
+        doris_query_timeout_sec=_env_int("DORIS_QUERY_TIMEOUT_SEC", 10, 1, 300),
         allow_demo_auth=allow_demo_auth,
         demo_quick_switch=demo_quick_switch,
         demo_mode=demo_mode,

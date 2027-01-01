@@ -9,6 +9,7 @@ from typing import Any
 
 from backend.app.db.connection import now_iso
 from backend.app.db.repositories import demand_forecast_repo, sku_repo
+from backend.app.db.seed_state import assert_demo_seed_allowed
 from backend.app.services.food_factory_seed import DEFAULT_PRICE_BY_CATEGORY as PRICE_BY_CATEGORY
 
 
@@ -29,6 +30,7 @@ def _ensure_v09_baseline(conn: sqlite3.Connection) -> None:
 
 def ensure_commercial_seed(conn: sqlite3.Connection, *, force_demo_seed: bool = False) -> None:
     """幂等建表（WP-D3：仅允许 demo_pack 显式安装时写价格/分仓权重/经营目标）。"""
+    assert_demo_seed_allowed("consensus_commercial_seed.ensure_commercial_seed")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS sop_consensus (

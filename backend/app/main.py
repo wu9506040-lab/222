@@ -96,25 +96,28 @@ def ensure_platform_ready() -> None:
     """三层解耦启动链（WP-D1）：
     - Layer A（schema-only，必跑）：建表/补列/索引，绝不写入任何业务行；
     - Layer B（系统必需定义，必跑）：策略/算子定义/空结构，0 业务行；
-    - Layer C（演示包，仅 PLATFORM_BOOTSTRAP=demo 时执行）：blank 模式 0 业务行、0 食品演示数据。
+    - Layer C（演示包，仅 PLATFORM_BOOTSTRAP=demo 且种子门禁放行时执行）：blank 模式 0 业务行、0 食品演示数据。
+    P1 种子门禁：SCM_DATA_SOURCE=doris 硬阻断本地演示种子；local 模式需显式 SCM_ALLOW_DEMO_SEED=true。
     """
+    from backend.app.db.seed_state import demo_seed_allowed, get_scm_data_source
+
     _check_production_security()
     lock_conn = get_connection()
     try:
         with bootstrap_lock(lock_conn, "platform_bootstrap"):
             settings_now = get_settings()
             is_blank = settings_now.bootstrap_mode == "blank"
+            seed_gate_open = demo_seed_allowed()
+            data_source = get_scm_data_source()
             init_db()
             with db_session() as conn:
-                from backend.app.db.seed_state import ensure_seed_state_table, get_seed_state
+                from backend.app.db.seed_state import ensure_seed_state_table
                 from backend.app.services import (
                     aps as _aps_sync,
                     aps_enterprise_constraints,
                     core_loop,
                     data_foundation,
-                    demo_pack,
                     events as _events_unit,
-                    food_factory_seed,
                     medium_factory_scale,
                     safety_stock_engine,
                     v14_1_audit_fix,
@@ -122,7 +125,8 @@ def ensure_platform_ready() -> None:
 
                 dialect = get_dialect(conn)
                 # ── Layer A: schema-only (0 business rows) ─────────────────────
-                ensure_seed_state_table(conn)
+                if seed_gate_open:
+                    ensure_seed_state_table(conn)
                 from backend.app.db import migrations as _mig_layer_a
 
                 _mig_layer_a.ensure_v4_schema_columns(conn)
@@ -131,8 +135,9 @@ def ensure_platform_ready() -> None:
                 weather.ensure_tables(conn)
                 industry_intel.ensure_tables(conn)
                 aps_enterprise_constraints.ensure_v13_tables(conn, seed_demo=False)
-                consensus.ensure_commercial_seed(conn, force_demo_seed=False)
-                sop.ensure_inventory_health_seeded(conn, force_demo_seed=False)
+                if seed_gate_open:
+                    consensus.ensure_commercial_seed(conn, force_demo_seed=False)
+                    sop.ensure_inventory_health_seeded(conn, force_demo_seed=False)
                 safety_stock_engine.ensure_event_calendar_seeded(conn, force_demo_seed=False)
                 safety_stock_engine.ensure_safety_stock_seeded(conn)
 
@@ -155,8 +160,11 @@ def ensure_platform_ready() -> None:
 
                     _schema_guards.ensure_schema_on_write_triggers(conn)
 
-                # ── Layer C: demo pack (ONLY when PLATFORM_BOOTSTRAP=demo) ─────
-                if not is_blank:
+                # ── Layer C: demo pack (ONLY when PLATFORM_BOOTSTRAP=demo and seed gate open) ───
+                if not is_blank and seed_gate_open:
+                    from backend.app.db.seed_state import get_seed_state
+                    from backend.app.services import demo_pack, food_factory_seed
+
                     bundled_sqlite = settings_now.var_dir / "platform.db"
                     if not is_seeded(conn) and get_seed_state(conn, demo_pack.DEMO_PACK_KEY) is None:
                         if dialect == "postgresql" and bundled_sqlite.is_file():
@@ -199,11 +207,19 @@ def ensure_platform_ready() -> None:
                     _w4b_seed.ensure_wave4b_demo_seeded(conn)
                     from backend.app.db import wave4c_seed as _w4c_seed
                     _w4c_seed.ensure_wave4c_demo_seeded(conn)
-                else:
+                elif is_blank:
                     # blank 模式下清除默认演示企业名，确保 0 业务痕迹
                     ent_row = conn.execute("SELECT enterprise_name FROM enterprise_config WHERE id = 1").fetchone()
                     if ent_row and "鼎峰" in str(ent_row["enterprise_name"] or "") and not is_seeded(conn):
                         conn.execute("UPDATE enterprise_config SET enterprise_name = '', active_batch_id = '' WHERE id = 1")
+                else:
+                    _log_json(
+                        "INFO",
+                        "demo_seed_gate_blocked",
+                        data_source=data_source,
+                        allow_demo_seed=bool(settings_now.scm_allow_demo_seed),
+                        reason="SCM_DATA_SOURCE=doris 或 local 未显式 SCM_ALLOW_DEMO_SEED=true，跳过 Layer C 本地演示种子",
+                    )
 
                 recovered = job_runner.recover_stale_jobs(conn)
                 _log_json(
@@ -212,6 +228,8 @@ def ensure_platform_ready() -> None:
                     dialect=dialect,
                     env=settings_now.platform_env,
                     bootstrap_mode=settings_now.bootstrap_mode,
+                    data_source=data_source,
+                    seed_gate_open=seed_gate_open,
                     recovered_jobs=recovered,
                 )
     finally:
