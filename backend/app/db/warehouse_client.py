@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import os
 import re
 import sqlite3
@@ -20,6 +21,8 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from backend.app.config import PROJECT_ROOT, Settings, get_settings
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_LOCAL_FIXTURES_DIR = PROJECT_ROOT / "backend" / "tests" / "v2_golden" / "fixtures"
 
@@ -306,8 +309,8 @@ class _LocalBackend:
     def close(self) -> None:
         try:
             self._conn.close()
-        except sqlite3.Error:
-            pass
+        except sqlite3.Error as exc:
+            logger.debug("关闭 local 数仓连接时忽略异常: %s", exc)
 
 
 class _DorisBackend:
@@ -356,8 +359,8 @@ class _DorisBackend:
         finally:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("关闭 Doris 连接时忽略异常: %s", exc)
 
     def ping(self) -> bool:
         conn = self._connect()
@@ -371,8 +374,8 @@ class _DorisBackend:
         finally:
             try:
                 conn.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("关闭 Doris ping 连接时忽略异常: %s", exc)
 
     def close(self) -> None:
         return None
@@ -529,8 +532,8 @@ def reset_warehouse_client_cache() -> None:
         for client in _CLIENTS.values():
             try:
                 client.close()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("清空数仓客户端缓存时忽略关闭异常: %s", exc)
         _CLIENTS.clear()
 
 

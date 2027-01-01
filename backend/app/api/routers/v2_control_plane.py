@@ -106,7 +106,7 @@ def create_control_plane_version(
                 effective_from=body.effective_from,
                 status=body.status,
                 change_summary=body.change_summary,
-                created_by=trusted_actor_name(_user) or body.actor,
+                created_by=trusted_actor_name(_user),
             )
             return ok(row)
     except cp_svc.ControlPlaneError as exc:
@@ -241,7 +241,7 @@ def create_dictionary_draft(
                 body.formula_expression,
                 formula_inputs_json=body.formula_inputs_json,
                 effective_from=body.effective_from,
-                updated_by=trusted_actor_name(_user) or body.updated_by,
+                updated_by=trusted_actor_name(_user),
                 date_to=body.date_to,
                 days=body.days,
             )
@@ -362,7 +362,7 @@ def create_experience_rule(
                 scope_json=body.scope_json or compiled["scope_json"],
                 compiled_dsl_json=body.compiled_dsl_json or compiled["compiled_dsl_json"],
                 source_exception_id=body.source_exception_id,
-                created_by=trusted_actor_name(_user) or body.created_by,
+                created_by=trusted_actor_name(_user),
                 run_conflict_check=True,
             )
             return ok(row)
