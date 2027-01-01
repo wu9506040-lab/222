@@ -33,6 +33,8 @@ const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
 const WorkspaceHubPage = lazy(() => import('./pages/WorkspaceHubPage'));
 const ReviewReportPage = lazy(() => import('./pages/ReviewReportPage'));
 const ExecutiveShareViewPage = lazy(() => import('./pages/ExecutiveShareViewPage'));
+const V2WorkbenchPage = lazy(() => import('./pages/V2WorkbenchPage'));
+const V2ConfigCenterPage = lazy(() => import('./pages/V2ConfigCenterPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -46,6 +48,8 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
+  { path: '/v2', label: 'V2 轻量计划', permPath: '/' },
+  { path: '/v2/config', label: 'V2 配置中心', permPath: '/config' },
   { path: '/', label: '经营总览', permPath: '/' },
   { path: '/demand', label: '需求预测', permPath: '/demand' },
   { path: '/sop', label: '产销平衡', permPath: '/sop' },
@@ -184,6 +188,7 @@ function ShellLayout() {
   const [activeJob, setActiveJob] = useState<{ job_id: string; title: string; progress_pct: number; stage_label: string; status: string } | null>(null);
   const allowedRoutes = currentUser.allowed_routes || ['/'];
   const inGovernance = pathname === '/config' || pathname === '/governance';
+  const isV2Route = pathname === '/v2' || pathname.startsWith('/v2/');
 
   const openFreshness = () => {
     setFreshOpen(true);
@@ -343,7 +348,7 @@ function ShellLayout() {
   }, [aiOpen, setAiOpen]);
 
   return (
-    <div className="app-shell v136-top-shell">
+    <div className={`app-shell v136-top-shell ${isV2Route ? 'v2-shell-mode' : ''}`}>
       {netBusy && (
         <div
           aria-label="页面数据加载中"
@@ -685,7 +690,7 @@ function ShellLayout() {
 
         <div className="shell-body">
           <div className="main-col">
-            <main id="main-content" className={`page-scroll v136-viewport-main ${inGovernance || sandbox.active ? 'is-scrollable' : 'is-onepage'}`}>
+            <main id="main-content" className={`page-scroll v136-viewport-main ${inGovernance || sandbox.active || isV2Route ? 'is-scrollable' : 'is-onepage'}`}>
               {sessionChecked && !isAuthenticated ? (
                 <LoginGate
                   loginName={loginName}
@@ -720,6 +725,15 @@ function ShellLayout() {
                 <Suspense fallback={<div className="empty-state">页面模块加载中…</div>}>
                   <Routes>
                     <Route path="/" element={<CockpitPage />} />
+                    <Route path="/v2" element={<V2WorkbenchPage />} />
+                    <Route
+                      path="/v2/config"
+                      element={
+                        <RequireRole path="/config" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
+                          <V2ConfigCenterPage />
+                        </RequireRole>
+                      }
+                    />
                     <Route
                       path="/demand"
                       element={

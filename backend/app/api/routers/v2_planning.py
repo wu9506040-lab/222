@@ -123,6 +123,24 @@ def get_planning_context(
             line_codes = sorted({
                 str(r.get("line_code")) for r in ctx.bom_rows if r.get("line_code")
             } | {str(w.get("line_code")) for w in ctx.baseline_work_orders if w.get("line_code")})
+            raw_items = [
+                {
+                    "item_code": code,
+                    "item_name": str(row.get("item_name") or code),
+                    "shelf_life_days": row.get("shelf_life_days"),
+                }
+                for code, row in sorted(ctx.items.items())
+                if str(row.get("item_type") or "") == "RM"
+            ]
+            raw_batches = [
+                {
+                    "batch_no": str(b.get("batch_no") or ""),
+                    "item_code": str(b.get("item_code") or ""),
+                    "on_hand_qty": float(b.get("on_hand_qty") or 0),
+                    "qc_status": str(b.get("qc_status") or ""),
+                }
+                for b in ctx.raw_batches
+            ]
             return ok({
                 "tenant_id": tenant_id,
                 "factory_code": factory_code,
@@ -130,6 +148,8 @@ def get_planning_context(
                 "baseline_work_order_count": len(ctx.baseline_work_orders),
                 "baseline_kpi": dict((baseline_eval or {}).get("kpis") or {}) if baseline_eval else None,
                 "items": fg_items,
+                "raw_items": raw_items,
+                "raw_batches": raw_batches,
                 "lines": line_codes,
                 "planning_modes": {
                     code: {
