@@ -82,6 +82,20 @@ class ExceptionTriggerReq(BaseModel):
     plan_label: Literal["A", "B", "C"] | None = None
 
 
+@router.get("/scopes", dependencies=[Depends(require_authenticated_in_production)])
+def list_planning_scopes(
+    _user: dict[str, Any] | None = Depends(require_authenticated_in_production),
+) -> Any:
+    """返回当前可用租户/工厂范围，供前端动态选择；无可用配置时返回空列表，不伪造演示账套。"""
+    try:
+        tenant_hint = str((_user or {}).get("tenant_id") or "").strip() or None
+        with db_session() as conn:
+            scopes = svc.list_available_scopes(conn, user_tenant_id=tenant_hint)
+        return ok({"scopes": scopes, "count": len(scopes)})
+    except (svc.PlanningServiceError, cp_svc.ControlPlaneError, ValueError) as exc:
+        return err("PLANNING_SCOPE_ERROR", str(exc), 422)
+
+
 @router.get("/context", dependencies=[Depends(require_authenticated_in_production)])
 def get_planning_context(
     tenant_id: str = Query(...),

@@ -4,14 +4,19 @@ import { apiGet, apiPost } from '../api/client';
 import { useAppContext } from '../store/AppContext';
 import {
   addDays,
+  fetchV2Scopes,
   fmtInt,
   fmtNum,
   fmtPct,
-  getV2Scope,
+  getExplicitV2Scope,
+  pickV2Scope,
+  rememberV2Scope,
   type V2ContextData,
   type V2DictionaryTerm,
   type V2ExceptionResult,
   type V2PlanData,
+  type V2Scope,
+  type V2ScopeOption,
 } from '../utils/v2Api';
 
 const PLAN_ORDER: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
@@ -368,7 +373,9 @@ function PlanCard({
 
 export default function V2WorkbenchPage() {
   const { currentUser, isAuthenticated, pushToast } = useAppContext();
-  const scope = useMemo(() => getV2Scope(), []);
+  const [scope, setScope] = useState<V2Scope | null>(null);
+  const [scopeOptions, setScopeOptions] = useState<V2ScopeOption[]>([]);
+  const [scopeLoading, setScopeLoading] = useState(true);
   const [ctx, setCtx] = useState<V2ContextData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -381,7 +388,39 @@ export default function V2WorkbenchPage() {
   const [selectedPlan, setSelectedPlan] = useState<'A' | 'B' | 'C'>('C');
   const [exportBusy, setExportBusy] = useState(false);
 
+  const initScope = useCallback(async () => {
+    setScopeLoading(true);
+    setError('');
+    try {
+      const options = await fetchV2Scopes();
+      setScopeOptions(options);
+      const picked = pickV2Scope(options, getExplicitV2Scope());
+      if (picked) {
+        rememberV2Scope(picked);
+        setScope(picked);
+      } else {
+        setScope(null);
+        setCtx(null);
+        setLoading(false);
+      }
+    } catch (e) {
+      setScope(null);
+      setLoading(false);
+      setError(e instanceof Error ? e.message : '可用账套/工厂范围加载失败');
+    } finally {
+      setScopeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void initScope();
+  }, [initScope]);
+
   const loadContext = useCallback(async () => {
+    if (!scope) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -400,11 +439,11 @@ export default function V2WorkbenchPage() {
     } finally {
       setLoading(false);
     }
-  }, [scope.factoryCode, scope.tenantId]);
+  }, [scope]);
 
   useEffect(() => {
-    void loadContext();
-  }, [loadContext]);
+    if (scope) void loadContext();
+  }, [scope, loadContext]);
 
   const handleModeSwitch = async (target: 'MTS' | 'MTO') => {
     if (!ctx || !modeItem) return;
@@ -481,25 +520,61 @@ export default function V2WorkbenchPage() {
           <span className="v2-brand-mark">S2</span>
           <div>
             <div className="v2-brand-title">SCM v2 智能计划执行台</div>
-            <div className="v2-brand-sub">账套 {scope.tenantId} · 工厂 {scope.factoryCode}{ctx ? ` · 计划期 ${ctx.window.plan_start} ~ ${ctx.window.plan_end}` : ''}</div>
+            <div className="v2-brand-sub">{scope ? `账套 ${scope.tenantId} · 工厂 ${scope.factoryCode}` : '账套未配置'}{ctx ? ` · 计划期 ${ctx.window.plan_start} ~ ${ctx.window.plan_end}` : ''}</div>
           </div>
         </div>
         <div className="v2-topbar-right">
+          {scopeOptions.length > 1 && scope && (
+            <select
+              className="v2-select v2-scope-select"
+              aria-label="切换账套与工厂"
+              value={`${scope.tenantId}::${scope.factoryCode}`}
+              onChange={(e) => {
+                const [tenantId, factoryCode] = e.target.value.split('::');
+                const next = { tenantId, factoryCode };
+                rememberV2Scope(next);
+                setResult(null);
+                setSelectedPlan('C');
+                setScope(next);
+              }}
+              data-testid="v2-scope-select"
+            >
+              {scopeOptions.map((o) => (
+                <option key={`${o.tenant_id}::${o.factory_code}`} value={`${o.tenant_id}::${o.factory_code}`}>
+                  {o.label || `${o.tenant_id} / ${o.factory_code}`}
+                </option>
+              ))}
+            </select>
+          )}
           <span className="v2-user-chip">{currentUser?.role || '访客'}{isAuthenticated ? '' : ' · 只读'}</span>
           <Link to="/v2/config" className="v2-link-btn" data-testid="v2-config-link">配置中心 →</Link>
         </div>
       </div>
 
-      {loading && <div className="v2-state-card">正在读取计划上下文…</div>}
-      {!loading && error && (
+      {scopeLoading && <div className="v2-state-card">正在读取可用账套与工厂…</div>}
+      {!scopeLoading && loading && <div className="v2-state-card">正在读取计划上下文…</div>}
+      {!scopeLoading && !loading && error && (
         <div className="v2-state-card is-error">
-          <strong>计划上下文加载失败</strong>
+          <strong>{scope ? '计划上下文加载失败' : '可用账套与工厂加载失败'}</strong>
           <span>{error}</span>
-          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void loadContext()}>重试</button>
+          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void (scope ? loadContext() : initScope())}>重试</button>
+        </div>
+      )}
+      {!scopeLoading && !loading && !error && !scope && (
+        <div className="v2-empty-stage">
+          <div className="v2-empty-card" data-testid="v2-empty-scope">
+            <span className="v2-eyebrow">尚未配置</span>
+            <h2>当前没有可用的租户 / 工厂计划范围</h2>
+            <p>后端没有发现已配置的租户、工厂与基线工单。请先在配置中心完成基础配置或导入基线排程工单，或检查数仓连接（SCM_DATA_SOURCE）后重试；页面不会自动填充任何演示账套。</p>
+            <div className="v2-empty-steps">
+              <button type="button" className="v2-btn v2-btn-primary" onClick={() => void initScope()}>重新检查</button>
+              <Link to="/v2/config" className="v2-link-btn">前往配置中心</Link>
+            </div>
+          </div>
         </div>
       )}
 
-      {!loading && !error && ctx && (
+      {!scopeLoading && !loading && !error && scope && ctx && (
         <>
           <section className="v2-actionbar" aria-label="计划执行操作入口">
             <ModeSwitchBar ctx={ctx} item={modeItem} setItem={setModeItem} busy={modeBusy} onSwitch={(m) => void handleModeSwitch(m)} />

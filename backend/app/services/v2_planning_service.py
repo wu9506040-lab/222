@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, timedelta
 from typing import Any
 
@@ -13,6 +14,8 @@ from backend.app.services import v2_control_plane as cp_svc
 from backend.app.services import v2_experience_rules as rule_svc
 from backend.app.services import v2_planning_engine as engine
 from backend.app.services.v2_schema import ensure_v2_control_plane_schema, parse_json_value
+
+logger = logging.getLogger(__name__)
 
 PLAN_DAYS = 14
 HISTORY_DAYS = 30
@@ -84,6 +87,55 @@ def save_baseline_work_orders(
         )
         count += 1
     return count
+
+
+def list_available_scopes(conn: Any, *, user_tenant_id: str | None = None) -> list[dict[str, str]]:
+    """动态发现可用的租户 × 工厂范围：PG 基线/控制面 + 数仓主数据；不写死任何演示账套或工厂。"""
+    ensure_planning_store_schema(conn)
+    tenant_set: set[str] = set()
+    pairs: set[tuple[str, str]] = set()
+    base_rows = conn.execute(
+        "SELECT DISTINCT tenant_id, factory_code FROM scm_baseline_work_orders "
+        "WHERE tenant_id <> '' AND factory_code <> '' ORDER BY tenant_id, factory_code"
+    ).fetchall()
+    for row in base_rows:
+        tenant = str(row["tenant_id"] or "").strip()
+        factory = str(row["factory_code"] or "").strip()
+        if tenant and factory:
+            pairs.add((tenant, factory))
+            tenant_set.add(tenant)
+    for table in ("cfg_control_plane_versions", "cfg_business_dictionary", "ai_experience_rules"):
+        rows = conn.execute(
+            f"SELECT DISTINCT tenant_id FROM {table} WHERE tenant_id IS NOT NULL AND tenant_id <> ''"
+        ).fetchall()
+        for row in rows:
+            tenant = str(row["tenant_id"] or "").strip()
+            if tenant:
+                tenant_set.add(tenant)
+    if user_tenant_id:
+        tenant_hint = str(user_tenant_id).strip()
+        if tenant_hint:
+            tenant_set.add(tenant_hint)
+    client = warehouse_client.get_warehouse_client()
+    for tenant in sorted(tenant_set):
+        try:
+            rows = client.query(
+                "SELECT DISTINCT default_factory_code AS factory_code FROM dwd_scm_item_master "
+                "WHERE tenant_id = ? AND default_factory_code IS NOT NULL AND default_factory_code <> ''",
+                (tenant,),
+                tenant_id=tenant,
+            )
+        except warehouse_client.WarehouseError as exc:
+            logger.warning("scope discovery warehouse lookup skipped tenant=%s: %s", tenant, exc)
+            continue
+        for row in rows:
+            factory = str(row.get("factory_code") or "").strip()
+            if factory:
+                pairs.add((tenant, factory))
+    return [
+        {"tenant_id": tenant, "factory_code": factory, "label": f"{tenant} / {factory}"}
+        for tenant, factory in sorted(pairs)
+    ]
 
 
 def load_baseline_work_orders(conn: Any, tenant_id: str, factory_code: str) -> list[dict[str, Any]]:

@@ -1,3 +1,5 @@
+import { apiGet } from '../api/client';
+
 export interface V2PlanningWindow {
   snapshot_date: string;
   plan_start: string;
@@ -80,8 +82,14 @@ export interface V2Scope {
   factoryCode: string;
 }
 
-/** v2 演示/执行面上下文：允许 URL query 或 localStorage 覆盖，便于多租户/多工厂切换。 */
-export function getV2Scope(): V2Scope {
+export interface V2ScopeOption {
+  tenant_id: string;
+  factory_code: string;
+  label?: string;
+}
+
+/** 仅读取显式选择（URL query 或 localStorage），不提供任何写死的演示租户/工厂回退。 */
+export function getExplicitV2Scope(): V2Scope {
   let queryTenant = '';
   let queryFactory = '';
   try {
@@ -100,9 +108,46 @@ export function getV2Scope(): V2Scope {
     // ignore
   }
   return {
-    tenantId: queryTenant || lsTenant || 'T_GD01',
-    factoryCode: queryFactory || lsFactory || 'FAC01',
+    tenantId: queryTenant || lsTenant || '',
+    factoryCode: queryFactory || lsFactory || '',
   };
+}
+
+/** 从后端可用范围中动态选中当前租户/工厂：显式选择优先，其次第一项，绝不在前端硬填演示值。 */
+export function pickV2Scope(options: V2ScopeOption[], explicit?: V2Scope): V2Scope | null {
+  const usable = (options || []).filter((o) => String(o.tenant_id || '').trim() && String(o.factory_code || '').trim());
+  if (!usable.length) return null;
+  const t = String(explicit?.tenantId || '').trim();
+  const f = String(explicit?.factoryCode || '').trim();
+  if (t && f) {
+    const hit = usable.find((o) => o.tenant_id === t && o.factory_code === f);
+    if (hit) return { tenantId: hit.tenant_id, factoryCode: hit.factory_code };
+  }
+  if (t) {
+    const hit = usable.find((o) => o.tenant_id === t);
+    if (hit) return { tenantId: hit.tenant_id, factoryCode: hit.factory_code };
+  }
+  if (f) {
+    const hit = usable.find((o) => o.factory_code === f);
+    if (hit) return { tenantId: hit.tenant_id, factoryCode: hit.factory_code };
+  }
+  const first = usable[0];
+  return { tenantId: first.tenant_id, factoryCode: first.factory_code };
+}
+
+export function rememberV2Scope(scope: V2Scope): void {
+  try {
+    window.localStorage.setItem('v2_tenant_id', scope.tenantId);
+    window.localStorage.setItem('v2_factory_code', scope.factoryCode);
+  } catch {
+    // ignore storage failures
+  }
+}
+
+/** 调用后端可用租户/工厂范围接口（动态数据，不写死任何演示账套）。 */
+export async function fetchV2Scopes(): Promise<V2ScopeOption[]> {
+  const data = await apiGet<{ scopes?: V2ScopeOption[]; count?: number }>('/v2/planning/scopes');
+  return Array.isArray(data?.scopes) ? data.scopes : [];
 }
 
 export function fmtNum(value: unknown, digits = 2): string {

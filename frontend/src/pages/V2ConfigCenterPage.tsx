@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiGet, apiPost } from '../api/client';
 import { useAppContext } from '../store/AppContext';
-import { fmtNum, getV2Scope, type V2ContextData, type V2DictionaryTerm, type V2ExperienceRule } from '../utils/v2Api';
+import { fetchV2Scopes, fmtNum, getExplicitV2Scope, pickV2Scope, rememberV2Scope, type V2ContextData, type V2DictionaryTerm, type V2ExperienceRule, type V2Scope } from '../utils/v2Api';
 
 interface LineSummary {
   line_code: string;
@@ -303,7 +303,8 @@ function DictionaryModal({
 
 export default function V2ConfigCenterPage() {
   const { pushToast } = useAppContext();
-  const scope = useMemo(() => getV2Scope(), []);
+  const [scope, setScope] = useState<V2Scope | null>(null);
+  const [scopeLoading, setScopeLoading] = useState(true);
   const [ctx, setCtx] = useState<V2ContextData | null>(null);
   const [versions, setVersions] = useState<Record<string, any>[]>([]);
   const [terms, setTerms] = useState<V2DictionaryTerm[]>([]);
@@ -317,7 +318,38 @@ export default function V2ConfigCenterPage() {
   const [dictModalTerm, setDictModalTerm] = useState<V2DictionaryTerm | null>(null);
   const [actionBusy, setActionBusy] = useState('');
 
+  const initScope = useCallback(async () => {
+    setScopeLoading(true);
+    setError('');
+    try {
+      const options = await fetchV2Scopes();
+      const picked = pickV2Scope(options, getExplicitV2Scope());
+      if (picked) {
+        rememberV2Scope(picked);
+        setScope(picked);
+      } else {
+        setScope(null);
+        setCtx(null);
+        setLoading(false);
+      }
+    } catch (e) {
+      setScope(null);
+      setLoading(false);
+      setError(e instanceof Error ? e.message : '可用账套/工厂范围加载失败');
+    } finally {
+      setScopeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void initScope();
+  }, [initScope]);
+
   const loadAll = useCallback(async () => {
+    if (!scope) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -346,11 +378,11 @@ export default function V2ConfigCenterPage() {
     } finally {
       setLoading(false);
     }
-  }, [scope.factoryCode, scope.tenantId]);
+  }, [scope]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (scope) void loadAll();
+  }, [scope, loadAll]);
 
   const activateVersion = async (domain: string, versionNo: number) => {
     if (!ctx) return;
@@ -417,7 +449,7 @@ export default function V2ConfigCenterPage() {
           <span className="v2-brand-mark">S2</span>
           <div>
             <div className="v2-brand-title">SCM v2 配置中心</div>
-            <div className="v2-brand-sub">账套 {scope.tenantId} · 工厂 {scope.factoryCode} · 版本化生效与历史影响可追溯</div>
+            <div className="v2-brand-sub">{scope ? `账套 ${scope.tenantId} · 工厂 ${scope.factoryCode}` : '账套未配置'} · 版本化生效与历史影响可追溯</div>
           </div>
         </div>
         <div className="v2-topbar-right">
@@ -431,15 +463,29 @@ export default function V2ConfigCenterPage() {
         <a href="#v2-config-rules" className="v2-config-nav-item">AI 经验规则库</a>
       </div>
 
-      {loading && <div className="v2-state-card">正在读取配置中心数据…</div>}
-      {!loading && error && (
+      {scopeLoading && <div className="v2-state-card">正在读取可用账套与工厂…</div>}
+      {!scopeLoading && loading && <div className="v2-state-card">正在读取配置中心数据…</div>}
+      {!scopeLoading && !loading && error && (
         <div className="v2-state-card is-error">
-          <strong>配置中心加载失败</strong><span>{error}</span>
-          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void loadAll()}>重试</button>
+          <strong>{scope ? '配置中心加载失败' : '可用账套与工厂加载失败'}</strong><span>{error}</span>
+          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void (scope ? loadAll() : initScope())}>重试</button>
+        </div>
+      )}
+      {!scopeLoading && !loading && !error && !scope && (
+        <div className="v2-empty-stage">
+          <div className="v2-empty-card" data-testid="v2-config-empty-scope">
+            <span className="v2-eyebrow">尚未配置</span>
+            <h2>当前没有可用的租户 / 工厂配置范围</h2>
+            <p>后端没有发现已配置的租户、工厂与基线工单。请先完成基础数据导入或检查数仓连接（SCM_DATA_SOURCE）后重试；页面不会自动填充任何演示账套。</p>
+            <div className="v2-empty-steps">
+              <button type="button" className="v2-btn v2-btn-primary" onClick={() => void initScope()}>重新检查</button>
+              <Link to="/v2" className="v2-link-btn">返回计划执行台</Link>
+            </div>
+          </div>
         </div>
       )}
 
-      {!loading && !error && ctx && (
+      {!scopeLoading && !loading && !error && scope && ctx && (
         <>
           <section id="v2-config-control-plane" className="v2-section" data-testid="v2-section-control-plane">
             <div className="v2-section-head">
