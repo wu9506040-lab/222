@@ -1,0 +1,69 @@
+{
+  "scenario_id": "GS-05",
+  "overlay_type": "exception_event",
+  "event_csv": "GS-05_exception_event.csv",
+  "exception_event": {
+    "tenant_id": "T_GD01",
+    "event_id": "EV-GS05-001",
+    "event_type": "RM_QC_REJECT",
+    "event_time": "2027-01-04 10:00:00",
+    "factory_code": "FAC01",
+    "line_code": null,
+    "item_code": "RM-01",
+    "batch_or_order_no": "B-RM01-2606",
+    "affected_qty": 600.0,
+    "outage_start_time": null,
+    "outage_end_time": null,
+    "source_channel": "QMS",
+    "raw_description": "来料检验不合格，生牛乳批次B-RM01-2606整批退回",
+    "etl_loaded_at": "2027-01-04 10:00:05"
+  },
+  "inventory_overrides": {
+    "batch": {
+      "tenant_id": "T_GD01",
+      "snapshot_date": "2027-01-03",
+      "warehouse_code": "WH-RM",
+      "item_code": "RM-01",
+      "batch_no": "B-RM01-2606",
+      "item_type": "RM",
+      "on_hand_qty": 600.0,
+      "from_qc_status": "AVAILABLE",
+      "to_qc_status": "REJECTED",
+      "usable_delta": -600.0,
+      "qc_blocked_delta": 600.0,
+      "total_on_hand_delta": 0.0
+    },
+    "rm_01_before": {
+      "usable_available_qty": 2600.0,
+      "qc_blocked_qty": 0.0,
+      "total_on_hand_qty": 2600.0
+    },
+    "rm_01_after": {
+      "usable_available_qty": 2000.0,
+      "qc_blocked_qty": 600.0,
+      "total_on_hand_qty": 2600.0
+    }
+  },
+  "pre_replan_blocked_work_orders": [
+    {
+      "wo_key": "LN-01/2027-01-13/FG-MTS-04",
+      "line_code": "LN-01",
+      "calendar_date": "2027-01-13",
+      "item_code": "FG-MTS-04",
+      "wo_qty": 93.0,
+      "missing_item": "RM-01",
+      "missing_qty_kg": 110.32
+    },
+    {
+      "wo_key": "LN-02/2027-01-13/FG-MTS-02",
+      "line_code": "LN-02",
+      "calendar_date": "2027-01-13",
+      "item_code": "FG-MTS-02",
+      "wo_qty": 25.0,
+      "missing_item": "RM-01",
+      "missing_qty_kg": 61.2
+    }
+  ],
+  "pre_replan_total_shortage_kg": 171.52,
+  "allocation_assumption": "按 LN-01→LN-02 顺序分配（RR-16）"
+}

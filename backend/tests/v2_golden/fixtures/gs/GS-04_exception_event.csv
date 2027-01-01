@@ -1,0 +1,2 @@
+tenant_id,event_id,event_type,event_time,factory_code,line_code,item_code,batch_or_order_no,affected_qty,outage_start_time,outage_end_time,source_channel,raw_description,etl_loaded_at
+T_GD01,EV-GS04-001,LINE_OUTAGE,2027-01-07 06:00:00,FAC01,LN-02,,,,2027-01-07 00:00:00,2027-01-08 23:59:59,MES,LN-02低温酸奶线配电故障，预计停机2天,2027-01-07 06:00:05

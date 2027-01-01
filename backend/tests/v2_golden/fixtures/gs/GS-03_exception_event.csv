@@ -1,0 +1,2 @@
+tenant_id,event_id,event_type,event_time,factory_code,line_code,item_code,batch_or_order_no,affected_qty,outage_start_time,outage_end_time,source_channel,raw_description,etl_loaded_at
+T_GD01,EV-GS03-001,RUSH_ORDER,2027-01-04 09:00:00,FAC01,,FG-MTS-01,SO-2611,120.0000,,,MANUAL_VOICE,KA客户临时追加FG-MTS-01 120箱，要求1月6日交货，最高优先级,2027-01-04 09:00:05

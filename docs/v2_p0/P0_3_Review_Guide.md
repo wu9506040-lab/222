@@ -4,10 +4,10 @@
 | :--- | :--- |
 | 文档编号 | P0-3-REVIEW-001 |
 | 项目 | 产销一体智能平台（SCM v2）— P0-3 黄金数据集与 GS-01–GS-07 验收夹具 |
-| 适用基线 | `repo222/main` @ `fbfe2ae`（本说明书随 P0-3 S1–S3 成果一并提交） |
-| 当前进度 | **S1 规格冻结、S2 基线夹具、S3 Excel 手算真值表已完成并自验通过**；S4（GS 验收矩阵与 expected）、S5（校验器与棘轮测试）、S6（终审）待启动 |
+| 适用基线 | `repo222/main` @ `fcd9157` + P0-3-Final 收口提交（本说明书已同步） |
+| 当前进度 | **P0-3 已收口（S1–S3 + P0-3-Final 完成并自验通过），等待用户审核；通过后启动 P1-1 真后端 CQRS** |
 | 负责角色 | Lead / Worker-A / Worker-B / Worker-C（未参与）/ Reviewer（独立对抗评审） |
-| 规格版本 | `P0-3-SPEC-001@v1.0.1` |
+| 规格版本 | `P0-3-SPEC-001@v1.0.2` |
 
 > 本文档写给来审核的人：先读本文件了解全貌与审核路径，再按需打开规格书、Excel 真值表、夹具与评审报告。所有数字均为合成夹具数据，不涉及真实企业数据。
 
@@ -15,21 +15,22 @@
 
 ## 1. 一句话结论
 
-P0-3 的「1 工厂 × 14 天 × 6 个成品（4 MTS + 2 MTO）+ 4 个原料 × 3 条产线」黄金数据集、基线可行排程、库存守恒、产能负荷、KPI 以及 GS-03/04/05 各 3 套方案的手算真值已经落地；S1/S2/S3 校验脚本均 `exit 0` 通过，Excel 工作簿 2370 个公式经本机 Excel 重算后 `S90_Checks!B30 = PASS`，与独立 Python 引擎复算的最大绝对偏差为 `0.0000`。
+P0-3 的「1 工厂 × 14 天 × 6 个成品（4 MTS + 2 MTO）+ 4 个原料 × 3 条产线」黄金数据集、基线可行排程、库存守恒、产能负荷、KPI 以及 GS-03/04/05 各 3 套方案的手算真值已经落地；P0-3-Final 已完成路径去中文、ADR-04 默认 SOFT 规则、`fixtures/gs/`、`expected/GS-01..07.json`、`verify_golden_kit.py`（**537 项校验、exit 0**）与 S09/S90 VRT 截图。工作簿 2370 个公式经 Excel 重算后 `S90_Checks!B30 = PASS`，与独立 Python 引擎复算的最大绝对偏差为 `0.0000`。
 
 ---
 
 ## 2. 推荐审核顺序（10 分钟版）
 
 1. **本文档 §1–§7**：了解范围、口径、KPI 真值与三方案结论。
-2. **`数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`**：
+2. **`data/v2_golden/SCM_v2_Golden_Dataset.xlsx`**：
    - 先看 `S00_README`（Sheet 索引与冻结口径）；
    - 看 `S09_KPI`（基线 KPI）与 `S05_NetInv`（84 行逐日库存守恒）；
    - 看 `S20_GS03`、`S21_GS04`、`S22_GS05`（三方案 KPI、Excel 公式断言、四段式白话简报、改动工单明细）；
    - 最后看 `S90_Checks!B30`：应显示 **PASS**，`B16:B29` 全为 OK。
 3. **`docs/v2_p0/P0_3_Golden_Dataset_Spec.md`**：需要核对契约/公式/勘误时再查。
-4. **`docs/v2_p0/reviews/P0_3_Gate_Report.md`** 与 **`P0_3_Reviewer_Report.md`**：查看每步真实命令与原始输出、Role 分工、对抗评审发现与遗留风险。
-5. **`backend/tests/v2_golden/fixtures/README.md`** 与 `manifest.json`：查看原料批次/在途逐行明细与哈希。
+4. **`docs/v2_p0/reviews/`**：`P0_3_Gate_Report.md`、`P0_3_Reviewer_Report.md`（S1–S3 历史）与 **`P0_3_Final_Report.md`**（P0-3-Final 自审与独立对抗评审，含 VRT 核验与原始输出）。
+5. **`backend/tests/v2_golden/fixtures/README.md`** 与 `manifest.json`：查看原料批次/在途逐行明细、哈希与两条经验规则说明（`EXP-DEFAULT-SOFT-01` 默认 SOFT、`EXP-GS06-R01` 人工升格 HARD 特例）。
+6. **一键对账**：`python backend/tests/v2_golden/verify_golden_kit.py`（退出码应为 0）；VRT 截图见 `docs/v2_p0/vrt/`。
 
 > 打开 Excel 若公式无缓存值，请按 `Ctrl+Alt+F9` 全量重算（本文件已用本机 Excel 2016 COM 重算并保存缓存值）。请勿修改 `infra/` 下两份 DDL。
 
@@ -46,7 +47,12 @@ P0-3 的「1 工厂 × 14 天 × 6 个成品（4 MTS + 2 MTO）+ 4 个原料 × 
 | `backend/tests/v2_golden/fixtures/README.md` | Worker-A | 夹具说明、原料批次/在途逐行明细、齐套验证结论、变更记录 |
 | `backend/tests/v2_golden/fixtures/manifest.json` | Worker-A | 12 个数据夹具的行数、字节数、sha256 |
 | `backend/tests/v2_golden/fixtures/dwd_scm_*.csv`、`dws_scm_*.csv`、`pg_*.json` | Worker-A / S2（S3 复核修订） | 9 个 Doris 表 CSV（按 DDL 列序）+ 3 个 PG 控制面/字典/经验 JSON |
-| `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx` | Worker-B / S3 | 15 个 Sheet、2370 个公式的 Excel 手算真值表（83KB） |
+| `data/v2_golden/SCM_v2_Golden_Dataset.xlsx` | Worker-B / S3 | 15 个 Sheet、2370 个公式的 Excel 手算真值表（已从旧中文路径迁移；VRT 修复两表列宽截断） |
+| `backend/tests/v2_golden/fixtures/gs/` | Worker-A / P0-3-Final | 仅 GS-03/04/05 三个异常事件覆盖层（3 CSV + 3 overlay JSON） |
+| `backend/tests/v2_golden/expected/GS-01..07.json` | Worker-B / P0-3-Final | 7 大黄金场景精简机器断言（含精确 KPI/规则/字典试算） |
+| `backend/tests/v2_golden/verify_golden_kit.py` | Worker-B / P0-3-Final | 一键校验器（Doris/PG 契约、manifest、DWS/产能、规则、GS 覆盖层、expected、Excel 缓存值） |
+| `docs/v2_p0/reviews/P0_3_Final_Report.md` | Lead / Reviewer / P0-3-Final | P0-3-Final 自审与对抗评审报告 |
+| `docs/v2_p0/vrt/` | Reviewer / P0-3-Final | `S09_KPI`、`S90_Checks` 改动前/后 4 张 PNG 截图 |
 
 **不在本次提交范围（原本已存在于工作区）**：仓库根目录未跟踪的 `cd`（0 字节误建文件）与 `docker-compose.doris.yml`、`doris_v2_init_ddl.sql`、`p0_1_v1_inventory_and_hardcoding_audit.md`、`pg_v2_control_plane_ddl.sql`（均为 `infra/`、`docs/v2_p0/` 权威文件的旧副本，未纳入提交，避免混淆）。
 
@@ -145,13 +151,14 @@ S3 排程因产能、周日不排产、停机/插单约束需要预排，原料�
 | S1 规格契约检查 | `check_p0_3_s1.py` | `FINAL_RESULT: PASS`，exit 0；17 张表/视图全命中、未解释标识符 0、14 项算术自检全 OK、禁词 0 |
 | S2 夹具契约与齐套检查 | `check_p0_3_s2.py` | `ERRORS: 0`、`FINAL_RESULT: PASS`，exit 0；9 CSV 表头与 DDL 列序列 100% 一致、42 行产能公式一致、14 个文件 sha256 与 manifest 一致 |
 | S3 工作簿校验 | Excel COM `CalculateFull` + `check_p0_3_s3.py` | 15 Sheet、2370 公式、`#` 错误 0；基线 84 行守恒最大误差 0；产能违约 0；MTO 关联 10/10 OK；原料齐套 56/56 OK；S90 `PASS`、10/10 方案 hard=OK；`max_abs_diff(py vs wb)=0`，exit 0 |
-| 工作簿自有结论 | `S90_Checks!B30` | `PASS` |
+| P0-3-Final 一键校验 | `python backend/tests/v2_golden/verify_golden_kit.py` | 输出 `VERIFY_GOLDEN_KIT: PASS (checks=537, errors=0)`，exit 0 |
+| P0-3-Final VRT | Excel COM 导出 PDF → PyMuPDF 200 DPI PNG；Reviewer 逐张检查 | 修复 S09_KPI A23 标签截断与 S90_Checks 表头换行；`docs/v2_p0/vrt/S09_KPI_{before,after}.png`、`S90_Checks_{before,after}.png`；无报错值、无截断/错位 |
 
-> 说明：上述 `check_p0_3_s*.py` 为各阶段在会话工作区执行的临时校验脚本（未入库）；S5 会将校验固化为仓库内 `backend/tests/v2_golden/test_p0_3_golden_truth.py` 棘轮测试。
+> 说明：S1–S3 的 `check_p0_3_s*.py` 为历史临时校验脚本；P0-3-Final 已将可复跑的校验逻辑正式固化为仓库内 `backend/tests/v2_golden/verify_golden_kit.py`（537 项检查）。
 
 **审核时可自行复核的最小步骤**：
 
-1. 打开 `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`，按 `Ctrl+Alt+F9` 重算；查看 `S90_Checks!B30` 是否为 `PASS`；`S20_GS03`/`S21_GS04`/`S22_GS05` 的断言区是否全部 `OK`；
+1. 打开 `data/v2_golden/SCM_v2_Golden_Dataset.xlsx`，按 `Ctrl+Alt+F9` 重算；查看 `S90_Checks!B30` 是否为 `PASS`；`S20_GS03`/`S21_GS04`/`S22_GS05` 的断言区是否全部 `OK`；
 2. 抽查 `S05_NetInv` 任一 SKU 的 `ending = opening + production + transit − gross` 是否成立（`L` 列应为 0）；
 3. 用 `backend/tests/v2_golden/fixtures/manifest.json` 中的 sha256 与对应夹具文件比对（12 个数据文件）；
 4. 核对规格书 §12 的 18 项勘误映射是否符合你对 DDL 的理解。
@@ -163,26 +170,25 @@ S3 排程因产能、周日不排产、停机/插单约束需要预排，原料�
 | 编号 | 事项 | 现状/建议 |
 | :--- | :--- | :--- |
 | RR-14 | S2 在途 ETA/余量修订 | 需审核追认（见 §7.2）；原 S2 报告中部分齐套数字已被新数据取代 |
-| RR-15 | 9 个场景方案未逐日全公式展开 | 工作簿对基线做了 84 行逐日公式联动；9 个场景方案由独立 Python 引擎复算并写入 S90（hard=OK），场景 Sheet 的 OTIF/DOS 为公式、其余 KPI 为引擎真值。若要求每个方案也展开逐日公式 Sheet，可在 S4/S5 追加 |
-| RR-16 | GS-05 被阻塞工单依赖分配顺序 | 按产线字典序 LN-01→LN-02：LN-01/FG-MTS-04 93 箱缺 110.32kg、LN-02/FG-MTS-02 25 箱缺 61.20kg；当日总缺口 171.52kg 固定。S4 expected 将固化该顺序假设 |
+| RR-15 | 9 个场景方案未逐日全公式展开 | **用户已追认不追加**；工作簿对基线做了 84 行逐日公式联动；9 个场景方案由独立 Python 引擎复算并写入 S90（hard=OK），场景 Sheet 的 OTIF/DOS 为公式、其余 KPI 为引擎真值 |
+| RR-16 | GS-05 被阻塞工单依赖分配顺序 | 按产线字典序 LN-01→LN-02：LN-01/FG-MTS-04 93 箱缺 110.32kg、LN-02/FG-MTS-02 25 箱缺 61.20kg；当日总缺口 171.52kg 固定；已在 `GS-05.json` 与 `GS-05_overlay.json` 固化该假设 |
 | RR-17 | GS-03 方案 B 顺延 A 类订单 SO-2610 | 符合 §9.1「B 仅 KA 必须按期」；若业务要求 B 不得延期 A 类，需回 S1 改约束并重算 |
-| RR-18 | GS-06 规则生效后重跑、GS-07 字典预览 | 数据与前置条件已就绪（GS-04 方案 B 延期 CUST-A-02 的 SO-2610；字典 v1/v2 与 30 天发运齐全），正式 expected 留 S4 |
+| RR-18 | GS-06 规则生效后重跑、GS-07 字典预览 | **已关闭**：`expected/GS-06.json` 固化 GS-04 方案 B 延期 SO-2610 → 重跑后 CUST-A-02 全按期、`EXP-GS06-R01` 出现、hit_count 0→1；`expected/GS-07.json` 固化 v1=0.9000 / v2=0.8750 / delta=-0.0250 / 逐物料值；`verify_golden_kit.py` 从发运夹具独立重算核对 |
 | RR-19 | 工作簿缓存值依赖 Excel 重算 | 已用本机 Excel COM 重算保存；S5 棘轮测试将复核缓存值 vs 独立引擎 |
 | A-03 / A-04 | MTS 毛需求取 `max(预测, 在手订单)`；MTO 有效安全库存 = 0 | 已在 S2 审核时按“继续”视为冻结通过；如口径有变需回 S1 修订 |
 | E-01–E-18 | RFC 与 DDL 的 18 项字段/枚举/视图缺口 | 规格书 §12 逐项说明 P0-3 处理方式；均未改 DDL，P1/P2 需按清单兜底或修订 |
 
 ---
 
-## 10. 下一步（待审核通过后启动）
+## 10. 下一步（待 P0-3-Final 审核通过后启动）
 
-- **S4**：Lead 定稿 `docs/v2_p0/P0_3_GS_Acceptance_Matrix.md`（GS-01–GS-07 输入、精确断言、RFC 追溯）；Worker-B 产出 `backend/tests/v2_golden/expected/GS-01..07.json`。
-- **S5**：Worker-B 将校验固化为 `backend/tests/v2_golden/test_p0_3_golden_truth.py`（含 manifest sha256 棘轮、守恒/产能/齐套/场景断言、变异自测）。
-- **S6**：Reviewer 独立对抗评审 → Lead 汇总 → 用户终审 → 推送 `repo222 main`。
+- **P1-1**：`warehouse_client.py` 双模 `doris | local` 适配层 + `seed_state.py` 在 `doris` 模式下硬阻断 7 个老演示种子脚本；随后按 CQRS 切分 11 个 Repository。
+- 黄金夹具隔离铁律不变：仅限 `backend/tests/v2_golden/` 与 `data/v2_golden/`，严禁混入生产 `doris` 兜底逻辑。
 
 ---
 
 ## 11. 本文件对应的提交
 
 - 分支/远端：`repo222/main`（不推 `origin`，不使用 `--no-verify`）
-- 提交信息：`feat(p0): add P0-3 golden dataset spec, fixtures, truth workbook and review guide`
-- 提交范围：`docs/v2_p0/**`、`backend/tests/v2_golden/fixtures/**`、`数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`
+- 历史提交：`fcd9157 feat(p0): add P0-3 golden dataset spec, fixtures, truth workbook and review guide`
+- P0-3-Final 收口提交：仅追加 P0-3-Final 四件事及对应文档/截图，提交范围 `docs/v2_p0/**`、`backend/tests/v2_golden/**`、`data/v2_golden/SCM_v2_Golden_Dataset.xlsx`（具体 hash 见 `git log -1`）

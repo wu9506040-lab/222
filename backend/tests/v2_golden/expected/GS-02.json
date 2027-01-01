@@ -1,0 +1,76 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-02",
+  "title": "纯 MTO 急单排产切换",
+  "spec_ref": "P0-3 Spec §10 / RFC §6.1, §9, §11.1",
+  "overlay": {
+    "target": "pg_cfg_control_plane_versions.json#PLANNING_MODE",
+    "patch": {
+      "version_no": 2,
+      "status": "ACTIVE",
+      "effective_from": "2027-01-04",
+      "payload_json": {
+        "default_plan_mode": "MTS",
+        "sku_overrides": {
+          "FG-MTO-01": "MTO",
+          "FG-MTO-02": "MTO",
+          "FG-MTS-02": "MTO"
+        }
+      }
+    }
+  },
+  "assertions": [
+    {
+      "id": "GS02-01",
+      "metric": "planning_mode[FG-MTS-02]",
+      "op": "==",
+      "expected": "MTO"
+    },
+    {
+      "id": "GS02-02",
+      "metric": "forecast_weight[FG-MTS-02]",
+      "op": "==",
+      "expected": 0
+    },
+    {
+      "id": "GS02-03",
+      "metric": "forecast_driven_work_orders[FG-MTS-02]",
+      "op": "==",
+      "expected": 0
+    },
+    {
+      "id": "GS02-04",
+      "metric": "gross_requirement_total[FG-MTS-02]",
+      "op": "==",
+      "expected": 200.0
+    },
+    {
+      "id": "GS02-05",
+      "metric": "effective_safety_stock[FG-MTS-02]",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS02-06",
+      "metric": "planned_production_total[FG-MTS-02]",
+      "op": "==",
+      "expected": 120.0
+    },
+    {
+      "id": "GS02-07",
+      "metric": "mto_output_bound_to_real_order_pct[FG-MTS-02]",
+      "op": "==",
+      "expected": 1.0
+    },
+    {
+      "id": "GS02-08",
+      "metric": "bound_order_lines[FG-MTS-02]",
+      "op": "==",
+      "expected": [
+        "SO-2606:45",
+        "SO-2610:155"
+      ]
+    }
+  ]
+}

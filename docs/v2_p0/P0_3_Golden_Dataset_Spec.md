@@ -3,7 +3,7 @@
 | 文档属性 | 内容 |
 | :--- | :--- |
 | 文档编号 | P0-3-SPEC-001 |
-| 当前版本 | v1.0.1（S1 冻结稿 + S2 数据落地勘误回补） |
+| 当前版本 | v1.0.2（S1 冻结稿 + S2 数据落地勘误回补 + P0-3-Final 路径/默认 SOFT 规则/断言收口） |
 | 基线提交 | `repo222/main` @ `fbfe2ae` |
 | 上游依据 | `scm_v2_architecture_and_engineering_rfc.md`（RFC-SCM-V2-001）、`docs/v2_p0/P0_1_v1_Inventory_and_Hardcoding_Audit.md`、`infra/doris/doris_v2_init_ddl.sql`、`infra/postgres/pg_v2_control_plane_ddl.sql` |
 | 负责角色 | Lead（规格冻结） |
@@ -37,7 +37,7 @@
 | DEC-04 | 库存天数 `inventory_dos_days` = 期末可用库存 ÷ 周期日均需求（成品口径，按 SKU 与工厂汇总同时给出）；订单满足率 `otif_rate` = 按期足量交付数量 ÷ 到期应交付数量（数量加权） | 用户同意 + RFC §4.3 / §6.2 |
 | DEC-05 | MTS 日预测 = 前 30 天日均发运量（`Σshipped_qty / 30`，保留 2 位小数）；MTS 日毛需求 = `max(日预测, 当日在手订单未交量)`；MTO 预测权重严格为 0，毛需求只取在手订单；MTO 有效安全库存 = 0 | 用户同意 + RFC §4.3 / §6.1 |
 | DEC-06 | 历史发运窗口 30 天（`2026-12-05` 至 `2027-01-03`），计划期 14 天（`2027-01-04` 至 `2027-01-17`）；GS-07 的 30 天影响预览使用同一份 30 天历史发运数据 | 用户同意 + RFC §9 / GS-07 |
-| DEC-07 | 产出路径：规格与验收矩阵在 `docs/v2_p0/`；夹具在 `backend/tests/v2_golden/fixtures/`；Excel 在 `数据/v2_golden/`；评审记录在 `docs/v2_p0/reviews/` | 用户同意 |
+| DEC-07 | 产出路径：规格与验收矩阵在 `docs/v2_p0/`；夹具在 `backend/tests/v2_golden/fixtures/`；Excel 在 `data/v2_golden/`；评审记录在 `docs/v2_p0/reviews/` | 用户同意 |
 | DEC-08 | 所有数值均为合成夹具数据，日期、SKU、产线等字面量只存在于数据文件与文档，不得写入业务服务与求解器代码 | RFC §8 零硬编码红线 |
 | DEC-09 | 时区统一 UTC+8；所有数量按基本计量单位（箱/千克/袋/套），不允许隐式单位换算 | RFC §4.1 |
 
@@ -362,13 +362,14 @@ P0-3 仅冻结工单包 JSON 字段契约（用于 S4 expected 与 P2 断言）�
 | GS-06 | AI 经验沉淀与下次生效闭环 | GS-06 覆盖层：在 GS-04 场景方案评估后，对方案 B 点击「否决」并录入口语「A客户订单永不顺延」→ 编译为经验规则 `EXP-GS06-R01`，确认 `ACTIVE` 后重跑 GS-04 | ① 规则结构化字段：`constraint_strength=HARD`、`priority_weight=90`、`scope_json` 含 `factory_code=FAC01` 与 `customer_codes=["CUST-A-02"]`、`compiled_dsl_json` 含 `NO_DEFER_BY_CUSTOMER` 与 `max_delay_days=0`；② 规则与现有规则冲突预检结果 `PASSED`；③ 重跑前（GS-04 方案 B）至少有 1 张 `CUST-A-02` 订单行未按期足量交付，重跑后 `CUST-A-02` 的订单行（SO-2602、SO-2605、SO-2610）100% 按期足量交付；④ 方案四段式简报的「为什么这么改动」中明确出现 `EXP-GS06-R01`；⑤ 规则 `hit_count` 由 0 变为 1 | §6.4、§9 GS-06 |
 | GS-07 | 数据字典公式版本变更试算 | 基线字典 `otif_rate` v1 `ACTIVE` + 候选 v2 `DRAFT`（不生效） | ① v1 公式在 30 天历史（`2026-12-05`–`2027-01-03`）上算出 `otif_rate=0.9000`；② v2 公式（按物料等权平均）算出 `0.8750`，预览差异 = `-0.0250`（-2.50 个百分点），逐物料值 0.9000/0.8000/1.0000/0.8000；③ 修改为 v2 草稿后，历史确认快照（快照日 `2027-01-03`）的 `otif_rate` 仍为 `0.9000`（严格不变）；④ v2 处于 `DRAFT` 时不得被主屏读取为生效口径 | §5.2、§9 GS-07、ADR-05 |
 
-GS-06 经验规则夹具字段（PG `ai_experience_rules` 行，S2 提供草案，S4 在场景中确认生效）：
+GS-06 经验规则夹具字段（PG `ai_experience_rules` 行，S2 提供草案，S4 在场景中确认生效；**P0-3-Final 按 ADR-04 补充默认 SOFT 规则**）：
 
-- `rule_code='EXP-GS06-R01'`、`title_zh='A客户订单永不顺延'`、`raw_nl_text='A 客户的订单永远不能往后顺延，必须按期交货。'`
+- `rule_code='EXP-GS06-R01'`、`title_zh='A客户订单永不顺延（人工显式升格 HARD 特例）'`、`raw_nl_text='A 客户的订单永远不能往后顺延，必须按期交货。'`（该规则仅作为**人工显式升格为 HARD 的特例**，不是默认规则强度）
 - `constraint_strength='HARD'`、`priority_weight=90`
 - `scope_json={"factory_code":"FAC01","customer_codes":["CUST-A-02"]}`
 - `compiled_dsl_json={"type":"NO_DEFER_BY_CUSTOMER","customer_code":"CUST-A-02","max_delay_days":0}`
-- `conflict_check_status='PASSED'`、`conflict_detail_json=NULL`、`status='DRAFT'`、`source_exception_id='EV-GS04-001'`、`hit_count=0`、`created_by='planner_li'`、`approved_by=NULL`
+- `conflict_check_status='PASSED'`、`conflict_detail_json={"manual_escalation":true,"note":"人工显式升格 HARD 特例；默认规则强度为 SOFT"}`、`status='DRAFT'`、`source_exception_id='EV-GS04-001'`、`hit_count=0`、`created_by='planner_li'`、`approved_by=NULL`
+- 默认软约束 `rule_code='EXP-DEFAULT-SOFT-01'`、`title_zh='同品类优先连产（默认软约束）'`、`constraint_strength='SOFT'`、`priority_weight=40`、`status='ACTIVE'`、`scope_json={"factory_code":"FAC01"}`、`compiled_dsl_json={"type":"PREFER_CONSECUTIVE_SAME_CATEGORY","group_by":"category_code","soft_penalty_weight":40,"allow_violation":true}`、`conflict_check_status='PASSED'`、`conflict_detail_json={"checked_against":["EXP-GS06-R01"],"result":"NO_CONFLICT","note":"默认软约束，可被硬约束与交期优先目标覆盖"}`
 
 GS-07 数据字典夹具（PG `cfg_business_dictionary` 必含条目）：
 
@@ -400,9 +401,12 @@ GS-07 数据字典夹具（PG `cfg_business_dictionary` 必含条目）：
 | `backend/tests/v2_golden/fixtures/dws_scm_line_capacity_daily.csv` | 42 | 14 天 × 3 产线 |
 | `backend/tests/v2_golden/fixtures/pg_cfg_control_plane_versions.json` | 4 | 4 个配置域基线 v1 |
 | `backend/tests/v2_golden/fixtures/pg_cfg_business_dictionary.json` | ≥6 | 含 GS-07 的 v1/v2 |
-| `backend/tests/v2_golden/fixtures/pg_ai_experience_rules.json` | 1 | GS-06 规则草案 |
+| `backend/tests/v2_golden/fixtures/pg_ai_experience_rules.json` | 2 | GS-06 人工显式升格 HARD 特例草案 + `EXP-DEFAULT-SOFT-01` 默认 SOFT 软约束（ACTIVE） |
 | `backend/tests/v2_golden/fixtures/manifest.json` | — | 行数、sha256、生成时间、规格版本 |
 | `backend/tests/v2_golden/fixtures/README.md` | — | 原料批次逐行明细、在途逐行明细与夹具假设说明 |
+| `backend/tests/v2_golden/fixtures/gs/` | 6 文件 | 仅 GS-03/04/05 异常事件覆盖层 CSV + overlay JSON（P0-3-Final） |
+| `backend/tests/v2_golden/expected/GS-01.json` … `GS-07.json` | 7 | 7 大黄金场景精简机器断言（P0-3-Final） |
+| `backend/tests/v2_golden/verify_golden_kit.py` | — | 一键校验器（P0-3-Final） |
 
 ### 11.2 钩子约束（S2 验收）
 
@@ -467,3 +471,4 @@ GS-07 数据字典夹具（PG `cfg_business_dictionary` 必含条目）：
 | :--- | :--- | :--- | :--- |
 | v1.0 | 2027-01-01 | 首版：冻结 P0-3 数据集范围、主数据、BOM/工艺、控制面与产能、需求/库存夹具、确定性公式、三方案目标、GS-01–GS-07 概要、DDL 勘误清单 | Lead |
 | v1.0.1 | 2027-01-01 | S2 数据落地回补：① 修正 `B-RM01-2606` 的 `mfg_date` 为 2027-01-01；② 按 `mfg_date + shelf_life_days = expiry_date` 对齐 §7.1 成品批次的 `mfg_date`（效期与库存数量不变）；③ 补充 A-10（在途按 ETA 可用、不建模到货批次效期）与 A-11（原料批次 FEFO、allocated=0）；④ 夹具清单补 `fixtures/README.md` | Lead |
+| v1.0.2 | 2027-01-01 | P0-3-Final 收口：① 工作簿迁移至纯英文 `data/v2_golden/SCM_v2_Golden_Dataset.xlsx` 并同步引用；② 保留 `EXP-GS06-R01` 并明确标注“人工显式升格 HARD 特例”，新增默认 `SOFT` 规则 `EXP-DEFAULT-SOFT-01`（权重 40、冲突预检 PASSED）；③ 固化 `fixtures/gs/`、`expected/GS-01..07.json`、`verify_golden_kit.py`；④ 修复 VRT 发现的 S09_KPI/S90_Checks 列宽截断并留档前后截图 | Lead |

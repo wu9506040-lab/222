@@ -107,12 +107,12 @@
 
 ---
 
-# S3 独立对抗评审报告 — Excel 手算真值表（`数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`）
+# S3 独立对抗评审报告 — Excel 手算真值表（`data/v2_golden/SCM_v2_Golden_Dataset.xlsx`）
 
 | 项目 | 内容 |
 | :--- | :--- |
 | 评审阶段 | S3（基线排程、库存守恒、产能负荷、KPI、GS-03/04/05 三方案手算真值表） |
-| 评审对象 | `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`（15 Sheet、2370 公式、83,433 字节），以及 S3 复核修订后的 `backend/tests/v2_golden/fixtures/` |
+| 评审对象 | `data/v2_golden/SCM_v2_Golden_Dataset.xlsx`（15 Sheet、2370 公式、83,433 字节），以及 S3 复核修订后的 `backend/tests/v2_golden/fixtures/` |
 | 评审角色 | Reviewer（重新打开磁盘最终文件；独立 Python 引擎 + openpyxl + Excel COM 复算） |
 | 评审结论 | 通过 S3 钩子（exit 0）；S2 夹具在途修订需用户追认；遗留 6 项在 S4 前确认事项 |
 
@@ -155,7 +155,7 @@
 - S20/S21/S22 断言分别 6/6、5/5、4/4 OK；三方案 KPI 均不全相同；GS-04 停机窗口产出均 0；GS-04 方案 B `CUST-A-02 延期订单数=1`；GS-05 重排前阻塞工单数=2。
 - `S90_Checks`：10/10 方案 hard=OK，总校验结论 `PASS`。
 - 工作簿全文禁用晦涩词扫描 0 命中；无前端/导出模板改动，VRT 前后对比不适用；已导出 S20/S22 PDF 做版面预览。
-- 越权检查：`git status` 仅见 `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx` 新增、`fixtures/` 修订与 `docs/v2_p0/` 报告更新；`infra/`、`backend/app/` 无改动。
+- 越权检查：`git status` 仅见 `data/v2_golden/SCM_v2_Golden_Dataset.xlsx` 新增、`fixtures/` 修订与 `docs/v2_p0/` 报告更新；`infra/`、`backend/app/` 无改动。
 
 ## S3-Reviewer 签署
 

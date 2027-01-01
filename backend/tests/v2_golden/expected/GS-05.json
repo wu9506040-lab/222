@@ -1,0 +1,141 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-05",
+  "title": "来料质检不合格（异常③）",
+  "spec_ref": "P0-3 Spec §9.2, §10 / RFC §6.1, §6.2, §9",
+  "overlay": "backend/tests/v2_golden/fixtures/gs/GS-05_overlay.json",
+  "inventory_effect": {
+    "batch_no": "B-RM01-2606",
+    "qc_status": "REJECTED",
+    "usable_available_qty_RM-01": 2000.0,
+    "qc_blocked_qty_RM-01": 600.0,
+    "total_on_hand_qty_RM-01": 2600.0
+  },
+  "pre_replan_blocked": {
+    "blocked_work_orders": [
+      "LN-01/2027-01-13/FG-MTS-04:93:110.32",
+      "LN-02/2027-01-13/FG-MTS-02:25:61.20"
+    ],
+    "shortage_kg": 171.52,
+    "allocation_assumption": "LN-01→LN-02"
+  },
+  "plans": {
+    "A": {
+      "otif_rate": 0.9492,
+      "inventory_dos_total": 2.34,
+      "changeover_count": 12,
+      "changeover_minutes": 530,
+      "overtime_hours": 0.0,
+      "changed_work_orders": 1,
+      "shortage_qty": 75,
+      "deferred_orders": [
+        "SO-2608:75"
+      ],
+      "rejected_batch_allocs": 0,
+      "hard_constraints": "OK"
+    },
+    "B": {
+      "otif_rate": 0.8542,
+      "inventory_dos_total": 2.47,
+      "changeover_count": 10,
+      "changeover_minutes": 460,
+      "overtime_hours": 0.0,
+      "changed_work_orders": 3,
+      "shortage_qty": 215,
+      "deferred_orders": [
+        "SO-2608:75",
+        "SO-2604:140"
+      ],
+      "rejected_batch_allocs": 0,
+      "hard_constraints": "OK"
+    },
+    "C": {
+      "otif_rate": 0.9288,
+      "inventory_dos_total": 2.36,
+      "changeover_count": 12,
+      "changeover_minutes": 530,
+      "overtime_hours": 0.0,
+      "changed_work_orders": 2,
+      "shortage_qty": 105,
+      "deferred_orders": [
+        "SO-2606:45",
+        "SO-2609:60"
+      ],
+      "rejected_batch_allocs": 0,
+      "hard_constraints": "OK"
+    }
+  },
+  "assertions": [
+    {
+      "id": "GS05-01",
+      "metric": "rejected_batch[B-RM01-2606].qc_status",
+      "op": "==",
+      "expected": "REJECTED"
+    },
+    {
+      "id": "GS05-02",
+      "metric": "rejected_batch[B-RM01-2606].allocated_qty",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS05-03",
+      "metric": "inventory_effect.RM-01",
+      "op": "==",
+      "expected": {
+        "usable_available_qty": 2000.0,
+        "qc_blocked_qty": 600.0,
+        "total_on_hand_qty": 2600.0
+      }
+    },
+    {
+      "id": "GS05-04",
+      "metric": "pre_replan_blocked.count",
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "id": "GS05-05",
+      "metric": "pre_replan_blocked.shortage_kg",
+      "op": "==",
+      "expected": 171.52
+    },
+    {
+      "id": "GS05-06",
+      "metric": "plans.rejected_batch_allocs",
+      "op": "==",
+      "expected": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "GS05-07",
+      "metric": "plans_hard_constraints",
+      "op": "==",
+      "expected": [
+        "A:OK",
+        "B:OK",
+        "C:OK"
+      ]
+    },
+    {
+      "id": "GS05-08",
+      "metric": "plans_kpi_not_all_equal",
+      "op": "==",
+      "expected": true
+    },
+    {
+      "id": "GS05-09",
+      "metric": "plans_brief_four_parts_present",
+      "op": "==",
+      "expected": [
+        "A:changed,before_after,impact,why",
+        "B:changed,before_after,impact,why",
+        "C:changed,before_after,impact,why"
+      ]
+    }
+  ]
+}

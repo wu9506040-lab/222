@@ -1,0 +1,110 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-04",
+  "title": "产线突发停电/故障（异常②）",
+  "spec_ref": "P0-3 Spec §9.2, §10 / RFC §6.2, §9",
+  "overlay": "backend/tests/v2_golden/fixtures/gs/GS-04_overlay.json",
+  "outage_window": {
+    "line_code": "LN-02",
+    "dates": [
+      "2027-01-07",
+      "2027-01-08"
+    ],
+    "net_available_hours": 0.0,
+    "overtime_cap_hours": 0.0
+  },
+  "plans": {
+    "A": {
+      "otif_rate": 1.0,
+      "inventory_dos_total": 2.3,
+      "changeover_count": 12,
+      "changeover_minutes": 530,
+      "overtime_hours": 0.35,
+      "changed_work_orders": 2,
+      "shortage_qty": 0,
+      "outage_output_qty": 0,
+      "cust_a_deferred_count": 0,
+      "hard_constraints": "OK"
+    },
+    "B": {
+      "otif_rate": 0.8949,
+      "inventory_dos_total": 2.42,
+      "changeover_count": 11,
+      "changeover_minutes": 485,
+      "overtime_hours": 0.0,
+      "changed_work_orders": 9,
+      "shortage_qty": 155,
+      "deferred_orders": [
+        "SO-2610:155"
+      ],
+      "outage_output_qty": 0,
+      "cust_a_deferred_count": 1,
+      "hard_constraints": "OK"
+    },
+    "C": {
+      "otif_rate": 1.0,
+      "inventory_dos_total": 2.3,
+      "changeover_count": 12,
+      "changeover_minutes": 530,
+      "overtime_hours": 0.0,
+      "changed_work_orders": 9,
+      "shortage_qty": 0,
+      "outage_output_qty": 0,
+      "cust_a_deferred_count": 0,
+      "hard_constraints": "OK"
+    }
+  },
+  "assertions": [
+    {
+      "id": "GS04-01",
+      "metric": "outage_window_output_and_load",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS04-02",
+      "metric": "plans_hard_constraints",
+      "op": "==",
+      "expected": [
+        "A:OK",
+        "B:OK",
+        "C:OK"
+      ]
+    },
+    {
+      "id": "GS04-03",
+      "metric": "plan_B.deferred_orders",
+      "op": "contains",
+      "expected": "SO-2610:155"
+    },
+    {
+      "id": "GS04-04",
+      "metric": "plan_B.cust_a_deferred_count",
+      "op": ">=",
+      "expected": 1
+    },
+    {
+      "id": "GS04-05",
+      "metric": "plan_B.overtime_hours",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS04-06",
+      "metric": "plans_kpi_not_all_equal",
+      "op": "==",
+      "expected": true
+    },
+    {
+      "id": "GS04-07",
+      "metric": "plans_brief_four_parts_present",
+      "op": "==",
+      "expected": [
+        "A:changed,before_after,impact,why",
+        "B:changed,before_after,impact,why",
+        "C:changed,before_after,impact,why"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+tenant_id,event_id,event_type,event_time,factory_code,line_code,item_code,batch_or_order_no,affected_qty,outage_start_time,outage_end_time,source_channel,raw_description,etl_loaded_at
+T_GD01,EV-GS05-001,RM_QC_REJECT,2027-01-04 10:00:00,FAC01,,RM-01,B-RM01-2606,600.0000,,,QMS,来料检验不合格，生牛乳批次B-RM01-2606整批退回,2027-01-04 10:00:05

@@ -3,7 +3,7 @@
     "id": 1,
     "tenant_id": "T_GD01",
     "rule_code": "EXP-GS06-R01",
-    "title_zh": "A客户订单永不顺延",
+    "title_zh": "A客户订单永不顺延（人工显式升格 HARD 特例）",
     "raw_nl_text": "A 客户的订单永远不能往后顺延，必须按期交货。",
     "constraint_strength": "HARD",
     "priority_weight": 90,
@@ -19,7 +19,10 @@
       "max_delay_days": 0
     },
     "conflict_check_status": "PASSED",
-    "conflict_detail_json": null,
+    "conflict_detail_json": {
+      "manual_escalation": true,
+      "note": "人工显式升格 HARD 特例；默认规则强度为 SOFT"
+    },
     "status": "DRAFT",
     "source_exception_id": "EV-GS04-001",
     "hit_count": 0,
@@ -27,5 +30,38 @@
     "approved_by": null,
     "created_at": "2027-01-08T10:00:00+08:00",
     "updated_at": "2027-01-08T10:00:00+08:00"
+  },
+  {
+    "id": 2,
+    "tenant_id": "T_GD01",
+    "rule_code": "EXP-DEFAULT-SOFT-01",
+    "title_zh": "同品类优先连产（默认软约束）",
+    "raw_nl_text": "交期接近时，优先把同品类产品排在一起连续生产，尽量减少换型。",
+    "constraint_strength": "SOFT",
+    "priority_weight": 40,
+    "scope_json": {
+      "factory_code": "FAC01"
+    },
+    "compiled_dsl_json": {
+      "type": "PREFER_CONSECUTIVE_SAME_CATEGORY",
+      "group_by": "category_code",
+      "soft_penalty_weight": 40,
+      "allow_violation": true
+    },
+    "conflict_check_status": "PASSED",
+    "conflict_detail_json": {
+      "checked_against": [
+        "EXP-GS06-R01"
+      ],
+      "result": "NO_CONFLICT",
+      "note": "默认软约束，可被硬约束与交期优先目标覆盖"
+    },
+    "status": "ACTIVE",
+    "source_exception_id": null,
+    "hit_count": 0,
+    "created_by": "golden_seed",
+    "approved_by": "planner_li",
+    "created_at": "2027-01-01T09:00:00+08:00",
+    "updated_at": "2027-01-01T09:00:00+08:00"
   }
 ]

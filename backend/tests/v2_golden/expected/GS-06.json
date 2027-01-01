@@ -1,0 +1,83 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-06",
+  "title": "AI 经验沉淀与下次生效闭环",
+  "spec_ref": "P0-3 Spec §10, ADR-04 / RFC §6.4, §9",
+  "overlay": "backend/tests/v2_golden/fixtures/pg_ai_experience_rules.json + GS-04 方案B",
+  "rules": {
+    "EXP-GS06-R01": {
+      "constraint_strength": "HARD",
+      "priority_weight": 90,
+      "scope_json": {
+        "factory_code": "FAC01",
+        "customer_codes": [
+          "CUST-A-02"
+        ]
+      },
+      "compiled_dsl_json": {
+        "type": "NO_DEFER_BY_CUSTOMER",
+        "customer_code": "CUST-A-02",
+        "max_delay_days": 0
+      },
+      "conflict_check_status": "PASSED",
+      "fixture_status": "DRAFT",
+      "post_confirm_status": "ACTIVE",
+      "hit_count_before": 0,
+      "hit_count_after": 1,
+      "manual_escalation_note": "人工显式升格 HARD 特例"
+    },
+    "EXP-DEFAULT-SOFT-01": {
+      "constraint_strength": "SOFT",
+      "priority_weight": 40,
+      "conflict_check_status": "PASSED",
+      "status": "ACTIVE",
+      "conflict_detail_result": "NO_CONFLICT"
+    }
+  },
+  "assertions": [
+    {
+      "id": "GS06-01",
+      "metric": "pre_rerun_deferred_cust_a_orders",
+      "op": "contains",
+      "expected": "SO-2610"
+    },
+    {
+      "id": "GS06-02",
+      "metric": "post_rerun_cust_a_on_time_pct[SO-2602|SO-2605|SO-2610]",
+      "op": "==",
+      "expected": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "id": "GS06-03",
+      "metric": "post_rerun_brief_why_contains",
+      "op": "contains",
+      "expected": "EXP-GS06-R01"
+    },
+    {
+      "id": "GS06-04",
+      "metric": "EXP-GS06-R01.hit_count",
+      "op": "==",
+      "expected": {
+        "before": 0,
+        "after": 1
+      }
+    },
+    {
+      "id": "GS06-05",
+      "metric": "default_rule_strength",
+      "op": "==",
+      "expected": "SOFT"
+    },
+    {
+      "id": "GS06-06",
+      "metric": "EXP-GS06-R01.manual_escalation_note",
+      "op": "contains",
+      "expected": "人工显式升格 HARD 特例"
+    }
+  ]
+}

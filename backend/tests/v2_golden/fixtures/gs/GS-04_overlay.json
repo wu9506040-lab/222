@@ -1,0 +1,49 @@
+{
+  "scenario_id": "GS-04",
+  "overlay_type": "exception_event",
+  "event_csv": "GS-04_exception_event.csv",
+  "exception_event": {
+    "tenant_id": "T_GD01",
+    "event_id": "EV-GS04-001",
+    "event_type": "LINE_OUTAGE",
+    "event_time": "2027-01-07 06:00:00",
+    "factory_code": "FAC01",
+    "line_code": "LN-02",
+    "item_code": null,
+    "batch_or_order_no": null,
+    "affected_qty": null,
+    "outage_start_time": "2027-01-07 00:00:00",
+    "outage_end_time": "2027-01-08 23:59:59",
+    "source_channel": "MES",
+    "raw_description": "LN-02低温酸奶线配电故障，预计停机2天",
+    "etl_loaded_at": "2027-01-07 06:00:05"
+  },
+  "capacity_overrides": [
+    {
+      "tenant_id": "T_GD01",
+      "calendar_date": "2027-01-07",
+      "factory_code": "FAC01",
+      "line_code": "LN-02",
+      "planned_shift_hours": 8.0,
+      "effective_hours": 6.4,
+      "overtime_cap_hours": 0.0,
+      "downtime_deduct_hours": 6.4,
+      "net_available_hours": 0.0,
+      "control_plane_version": "v1",
+      "note": "停机窗口：net=0、禁止排产、加班上限=0"
+    },
+    {
+      "tenant_id": "T_GD01",
+      "calendar_date": "2027-01-08",
+      "factory_code": "FAC01",
+      "line_code": "LN-02",
+      "planned_shift_hours": 8.0,
+      "effective_hours": 6.4,
+      "overtime_cap_hours": 0.0,
+      "downtime_deduct_hours": 6.4,
+      "net_available_hours": 0.0,
+      "control_plane_version": "v1",
+      "note": "effective=6.4 已含原计划检修 2.0h 扣减，不重复扣"
+    }
+  ]
+}

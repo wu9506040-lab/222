@@ -1,0 +1,92 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-01",
+  "title": "标准 MTS 旺季提前备库",
+  "spec_ref": "P0-3 Spec §10 / RFC §6.1, §9, §11.1",
+  "overlay": null,
+  "assertions": [
+    {
+      "id": "GS01-01",
+      "metric": "forecast_daily[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04]",
+      "op": "==",
+      "expected": [
+        20.0,
+        15.0,
+        40.0,
+        25.0
+      ]
+    },
+    {
+      "id": "GS01-02",
+      "metric": "usable_available_initial[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04]",
+      "op": "==",
+      "expected": [
+        160.0,
+        80.0,
+        300.0,
+        100.0
+      ]
+    },
+    {
+      "id": "GS01-03",
+      "metric": "inventory_conservation_max_error",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS01-04",
+      "metric": "capacity_violation_days",
+      "op": "==",
+      "expected": 0
+    },
+    {
+      "id": "GS01-05",
+      "metric": "baseline_overtime_hours",
+      "op": "==",
+      "expected": 0.0
+    },
+    {
+      "id": "GS01-06",
+      "metric": "otif_rate",
+      "op": "==",
+      "expected": 1.0
+    },
+    {
+      "id": "GS01-07",
+      "metric": "moq_violations",
+      "op": "==",
+      "expected": 0
+    },
+    {
+      "id": "GS01-08",
+      "metric": "baseline_kpi.inventory_dos_days_total",
+      "op": "==",
+      "expected": 2.3
+    },
+    {
+      "id": "GS01-09",
+      "metric": "baseline_kpi.changeover_count",
+      "op": "==",
+      "expected": 12
+    },
+    {
+      "id": "GS01-10",
+      "metric": "baseline_kpi.changeover_minutes",
+      "op": "==",
+      "expected": 530
+    },
+    {
+      "id": "GS01-11",
+      "metric": "baseline_kpi.ending_fg_inventory",
+      "op": "==",
+      "expected": 450.0
+    },
+    {
+      "id": "GS01-12",
+      "metric": "baseline_kpi.profit_amount_nullable",
+      "op": "==",
+      "expected": null
+    }
+  ]
+}

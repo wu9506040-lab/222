@@ -1,6 +1,6 @@
 {
-  "spec_version": "P0-3-SPEC-001@v1.0.1",
-  "generated_at": "2027-01-01T12:00:00+08:00",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "generated_at": "2027-01-01T19:15:00+08:00",
   "owner": "Worker-A",
   "files": [
     {
@@ -59,9 +59,9 @@
     },
     {
       "file": "pg_ai_experience_rules.json",
-      "rows": 1,
-      "bytes": 834,
-      "sha256": "b47d1ff97307f50ecf2c847b69a1a7bf19ffadbccda082b08d8cb6d4a4a12a77"
+      "rows": 2,
+      "bytes": 2026,
+      "sha256": "acd89c037cf8a4027d223e2158ece1db7e5d8ca31134a1e13e1ef2fc056cded1"
     },
     {
       "file": "pg_cfg_business_dictionary.json",

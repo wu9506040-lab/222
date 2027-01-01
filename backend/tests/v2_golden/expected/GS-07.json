@@ -1,0 +1,95 @@
+{
+  "schema_version": "p0-3-expected/1.0",
+  "spec_version": "P0-3-SPEC-001@v1.0.2",
+  "scenario_id": "GS-07",
+  "title": "数据字典公式版本变更试算",
+  "spec_ref": "P0-3 Spec §10, ADR-05 / RFC §5.2, §9",
+  "overlay": null,
+  "window": {
+    "ship_date_from": "2026-12-05",
+    "ship_date_to": "2027-01-03",
+    "snapshot_date": "2027-01-03"
+  },
+  "dictionary": {
+    "otif_rate": {
+      "v1": {
+        "version_no": 1,
+        "status": "ACTIVE",
+        "formula_expression": "SUM(on_time_qty) / SUM(shipped_qty)",
+        "value": 0.9
+      },
+      "v2": {
+        "version_no": 2,
+        "status": "DRAFT",
+        "formula_expression": "AVG_over_item(SUM(on_time_qty) / SUM(shipped_qty))",
+        "value": 0.875,
+        "by_item": {
+          "FG-MTS-01": 0.9,
+          "FG-MTS-02": 0.8,
+          "FG-MTS-03": 1.0,
+          "FG-MTS-04": 0.8
+        },
+        "delta": -0.025,
+        "delta_pp": -2.5
+      }
+    },
+    "profit_amount_nullable": {
+      "value": null
+    }
+  },
+  "assertions": [
+    {
+      "id": "GS07-01",
+      "metric": "otif_rate.v1.value",
+      "op": "==",
+      "expected": 0.9
+    },
+    {
+      "id": "GS07-02",
+      "metric": "otif_rate.v2.value",
+      "op": "==",
+      "expected": 0.875
+    },
+    {
+      "id": "GS07-03",
+      "metric": "otif_rate.v2.delta",
+      "op": "==",
+      "expected": -0.025
+    },
+    {
+      "id": "GS07-04",
+      "metric": "otif_rate.v2.by_item[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04]",
+      "op": "==",
+      "expected": [
+        0.9,
+        0.8,
+        1.0,
+        0.8
+      ]
+    },
+    {
+      "id": "GS07-05",
+      "metric": "history_snapshot[2027-01-03].otif_rate",
+      "op": "==",
+      "expected": 0.9
+    },
+    {
+      "id": "GS07-06",
+      "metric": "effective_otif_rate_version",
+      "op": "==",
+      "expected": 1
+    },
+    {
+      "id": "GS07-07",
+      "metric": "otif_rate.v2.status",
+      "op": "==",
+      "expected": "DRAFT"
+    },
+    {
+      "id": "GS07-08",
+      "metric": "profit_amount_nullable",
+      "op": "==",
+      "expected": null
+    }
+  ]
+}

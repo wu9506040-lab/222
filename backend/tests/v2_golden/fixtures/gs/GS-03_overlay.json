@@ -1,0 +1,43 @@
+{
+  "scenario_id": "GS-03",
+  "overlay_type": "exception_event",
+  "event_csv": "GS-03_exception_event.csv",
+  "exception_event": {
+    "tenant_id": "T_GD01",
+    "event_id": "EV-GS03-001",
+    "event_type": "RUSH_ORDER",
+    "event_time": "2027-01-04 09:00:00",
+    "factory_code": "FAC01",
+    "line_code": null,
+    "item_code": "FG-MTS-01",
+    "batch_or_order_no": "SO-2611",
+    "affected_qty": 120.0,
+    "outage_start_time": null,
+    "outage_end_time": null,
+    "source_channel": "MANUAL_VOICE",
+    "raw_description": "KA客户临时追加FG-MTS-01 120箱，要求1月6日交货，最高优先级",
+    "etl_loaded_at": "2027-01-04 09:00:05"
+  },
+  "orders_append": [
+    {
+      "tenant_id": "T_GD01",
+      "order_no": "SO-2611",
+      "order_line_no": 1,
+      "customer_code": "CUST-KA-01",
+      "customer_tier": "KA",
+      "factory_code": "FAC01",
+      "warehouse_code": "WH-FG",
+      "item_code": "FG-MTS-01",
+      "order_qty": 120.0,
+      "shipped_qty": 0.0,
+      "open_qty": 120.0,
+      "due_date": "2027-01-06",
+      "min_remain_shelf_ratio": 0.6667,
+      "is_rush_order": 1,
+      "priority_level": 1,
+      "order_status": "OPEN",
+      "created_at": "2027-01-04 09:00:00",
+      "updated_at": "2027-01-04 09:00:00"
+    }
+  ]
+}

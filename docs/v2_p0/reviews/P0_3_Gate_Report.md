@@ -265,7 +265,7 @@ S1 规格校验器复跑（规格更新为 v1.0.1 后）：`FINAL_RESULT: PASS`�
 ## S2-6. 请用户审核
 
 1. 是否通过 S2，并确认 S1 规格 v1.0.1 的 `mfg_date` 对齐与 A-10/A-11 假设；
-2. 通过后启动 **S3（Worker-B 产出 `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx` 手算真值表：基线排程、库存守恒、产能负荷、KPI、GS-03/04/05 三方案）**。
+2. 通过后启动 **S3（Worker-B 产出 `data/v2_golden/SCM_v2_Golden_Dataset.xlsx` 手算真值表：基线排程、库存守恒、产能负荷、KPI、GS-03/04/05 三方案）**。
 
 > 本轮未执行 git commit / push，等待您审核 S2 后按约定处理。
 
@@ -275,7 +275,7 @@ S1 规格校验器复跑（规格更新为 v1.0.1 后）：`FINAL_RESULT: PASS`�
 
 | 项目 | 内容 |
 | :--- | :--- |
-| 阶段 | P0-3 / S3：`数据/v2_golden/SCM_v2_Golden_Dataset.xlsx` 手算真值表（基线排程、库存守恒、产能负荷、KPI、GS-03/04/05 三方案） |
+| 阶段 | P0-3 / S3：`data/v2_golden/SCM_v2_Golden_Dataset.xlsx` 手算真值表（基线排程、库存守恒、产能负荷、KPI、GS-03/04/05 三方案） |
 | 日期 | 2027-01-01 |
 | 状态 | 已完成自审与对抗评审，**等待用户审核确认后进入 S4** |
 | 角色模式 | 单会话串行分片（Worker-A 夹具复核 + Worker-B 求解公式 + Reviewer 独立重读），未虚构并发日志 |
@@ -284,7 +284,7 @@ S1 规格校验器复跑（规格更新为 v1.0.1 后）：`FINAL_RESULT: PASS`�
 
 | 角色 | 本轮动作 | 写入/更新文件 | 越权检查 |
 | :--- | :--- | :--- | :--- |
-| Worker-B（求解与公式） | 设计并验证 10 个可行排程（基线 + GS-03/04/05 各 A/B/C）；生成 15 个 Sheet、2370 个公式单元格的 Excel 真值表；用本机 Excel COM `CalculateFull` 重算并保存缓存值 | `数据/v2_golden/SCM_v2_Golden_Dataset.xlsx`（83,433 字节） | 仅写 `数据/v2_golden/`，未动 DDL、业务代码、夹具 |
+| Worker-B（求解与公式） | 设计并验证 10 个可行排程（基线 + GS-03/04/05 各 A/B/C）；生成 15 个 Sheet、2370 个公式单元格的 Excel 真值表；用本机 Excel COM `CalculateFull` 重算并保存缓存值 | `data/v2_golden/SCM_v2_Golden_Dataset.xlsx`（83,433 字节） | 仅写 `data/v2_golden/`，未动 DDL、业务代码、夹具 |
 | Worker-A（数据与契约） | S3 复核发现 S2 在途 ETA 无法支撑可行排程的提前领料，按 S1 §7.2 约束修订在途（见 S3-2），重新生成夹具并复验 | `backend/tests/v2_golden/fixtures/dwd_scm_supply_in_transit.csv`、`dws_scm_inventory_available.csv`、`manifest.json`、`README.md` | 仅写 `fixtures/**`，未改 DDL/代码 |
 | Lead | 汇总本报告、更新审核记录 | `docs/v2_p0/reviews/P0_3_Gate_Report.md` | 未改规格口径、未改代码/数据 |
 | Worker-C（前端） | P0-3 全程不参与 | 无 | 符合 |
@@ -310,7 +310,7 @@ S1 规格校验器复跑（规格更新为 v1.0.1 后）：`FINAL_RESULT: PASS`�
 ?? docs/v2_p0/P0_3_Golden_Dataset_Spec.md
 ?? docs/v2_p0/reviews/P0_3_Gate_Report.md
 ?? docs/v2_p0/reviews/P0_3_Reviewer_Report.md
-?? 数据/v2_golden/SCM_v2_Golden_Dataset.xlsx
+?? data/v2_golden/SCM_v2_Golden_Dataset.xlsx
 ```
 
 > `infra/` 与 `backend/app/` 仍无任何改动；所有文件均为未跟踪新产出（S1/S2 尚未 commit）。
@@ -403,7 +403,7 @@ $xl = New-Object -ComObject Excel.Application; ... $wb = $xl.Workbooks.Open($pat
 输出：
 
 ```
-SAVED E:\new\数据\v2_golden\SCM_v2_Golden_Dataset.xlsx
+SAVED E:\new\data\v2_golden\SCM_v2_Golden_Dataset.xlsx
 overall_cell B30
 RECALC_SAVED
 ```
