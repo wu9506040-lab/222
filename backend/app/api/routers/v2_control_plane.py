@@ -50,8 +50,8 @@ class DictionaryDraftReq(BaseModel):
 class ExperienceRuleCompileReq(BaseModel):
     raw_nl_text: str
     explicit_hard_escalation: bool = False
-    factory_code: str = "FAC01"
-    customer_code: str = "CUST-A-02"
+    factory_code: str | None = None
+    customer_code: str | None = None
 
 
 class ExperienceRuleCreateReq(BaseModel):
@@ -66,8 +66,8 @@ class ExperienceRuleCreateReq(BaseModel):
     source_exception_id: str | None = None
     explicit_hard_escalation: bool = False
     created_by: str = "planner"
-    factory_code: str = "FAC01"
-    customer_code: str = "CUST-A-02"
+    factory_code: str | None = None
+    customer_code: str | None = None
 
 
 @router.get("/control-plane/versions", dependencies=[Depends(require_authenticated_in_production)])

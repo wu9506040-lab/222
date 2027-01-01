@@ -57,8 +57,8 @@ def compile_experience_rule(
     raw_nl_text: str,
     *,
     explicit_hard_escalation: bool = False,
-    factory_code: str = "FAC01",
-    customer_code: str = "CUST-A-02",
+    factory_code: str | None = None,
+    customer_code: str | None = None,
 ) -> dict[str, Any]:
     """口语 -> 结构化默认 SOFT 规则；只有显式升格才生成 HARD（ADR-04）。"""
     text = str(raw_nl_text or "").strip()
@@ -66,15 +66,19 @@ def compile_experience_rule(
         raise ExperienceRuleError("raw_nl_text 不能为空")
     strength = "HARD" if explicit_hard_escalation else "SOFT"
     priority = 90 if explicit_hard_escalation else 50
+    scope: dict[str, Any] = {}
+    if factory_code:
+        scope["factory_code"] = factory_code
     if any(k in text for k in ("不顺延", "不能往后", "必须按期", "永不顺延")):
         title = "客户订单永不顺延" if explicit_hard_escalation else "优先保障客户订单按期（软约束）"
         dsl: dict[str, Any] = {
             "type": "NO_DEFER_BY_CUSTOMER",
-            "customer_code": customer_code,
             "max_delay_days": 0,
             "allow_violation": strength == "SOFT",
         }
-        scope = {"factory_code": factory_code, "customer_codes": [customer_code]}
+        if customer_code:
+            dsl["customer_code"] = customer_code
+            scope["customer_codes"] = [customer_code]
     elif any(k in text for k in ("同品类", "同系列", "连续生产", "少换型", "减少换型")):
         title = "同品类优先连产"
         dsl = {
@@ -83,13 +87,11 @@ def compile_experience_rule(
             "soft_penalty_weight": 40,
             "allow_violation": True,
         }
-        scope = {"factory_code": factory_code}
         strength = "SOFT"
         priority = 40
     else:
         title = text[:24]
         dsl = {"type": "PREFERENCE_NOTE", "text": text, "allow_violation": True}
-        scope = {"factory_code": factory_code}
         strength = "SOFT"
         priority = 50
     if explicit_hard_escalation:
@@ -196,7 +198,7 @@ def create_experience_rule(
     if exists:
         raise ExperienceRuleError(f"规则已存在: {rule_code}")
     ts = now_iso()
-    scope = dict(scope_json or {"factory_code": "FAC01"})
+    scope = dict(scope_json or {})
     dsl = dict(compiled_dsl_json or {"type": "PREFERENCE_NOTE", "text": raw_nl_text, "allow_violation": True})
     if constraint_strength == "HARD" and conflict_detail_json is None:
         conflict_detail_json = {"manual_escalation": True, "note": "人工显式升格 HARD 特例；默认规则强度为 SOFT"}
