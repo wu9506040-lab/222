@@ -169,3 +169,114 @@ def get_default_line_code(conn: Any | None = None, *, factory: str = "all") -> s
         if row and row["line_code"]:
             return str(row["line_code"])
     return _EMPTY_DB_FALLBACK_LINE
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：主数据/工厂/仓库读 Doris，产线配置读 PG 控制面
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_warehouse_skus(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    item_type: str | None = None,
+    status: str | None = "ACTIVE",
+) -> list[dict[str, Any]]:
+    """主数据 SKU 读 Doris dwd_scm_item_master；返回兼容字段（sku_id/sku_name/factory_code）。"""
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["default_factory_code"] = factory_code
+    if item_type:
+        filters["item_type"] = item_type
+    if status:
+        filters["status"] = status
+    rows = get_warehouse_client().table(
+        "dwd_scm_item_master", tenant_id, filters=filters or None, order_by="item_code"
+    )
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item.setdefault("sku_id", r.get("item_code"))
+        item.setdefault("sku_name", r.get("item_name"))
+        item.setdefault("factory_code", r.get("default_factory_code"))
+        item.setdefault("main_line", None)
+        out.append(item)
+    return out
+
+
+def get_warehouse_sku(tenant_id: str, sku_code: str) -> dict[str, Any] | None:
+    rows = list_warehouse_skus(tenant_id, status=None)
+    for row in rows:
+        if str(row.get("item_code")) == str(sku_code) or str(row.get("sku_id")) == str(sku_code):
+            return row
+    return None
+
+
+def list_factories_from_warehouse(tenant_id: str) -> list[str]:
+    """从 Doris DWS 日产能/订单事实中提取当前租户工厂清单。"""
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    rows = get_warehouse_client().query(
+        "SELECT DISTINCT factory_code FROM dws_scm_line_capacity_daily WHERE tenant_id = ? ORDER BY factory_code",
+        (tenant_id,),
+        tenant_id,
+    )
+    return [str(r["factory_code"]) for r in rows if r.get("factory_code")]
+
+
+def list_warehouses_from_warehouse(tenant_id: str) -> list[str]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    rows = get_warehouse_client().query(
+        "SELECT DISTINCT warehouse_code FROM dws_scm_inventory_available WHERE tenant_id = ? ORDER BY warehouse_code",
+        (tenant_id,),
+        tenant_id,
+    )
+    return [str(r["warehouse_code"]) for r in rows if r.get("warehouse_code")]
+
+
+def list_production_lines_from_control_plane(
+    conn: Any,
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    effective_on: str | None = None,
+) -> list[dict[str, Any]]:
+    """产线配置改读 PG 控制面 cfg_control_plane_versions（LINES 域最新生效版本）。"""
+    import json as _json
+
+    from backend.app.db.adapter import table_exists
+
+    if conn is None or not table_exists(conn, "cfg_control_plane_versions"):
+        return []
+    if effective_on:
+        row = conn.execute(
+            "SELECT version_no, effective_from, payload_json, status FROM cfg_control_plane_versions "
+            "WHERE tenant_id = ? AND config_domain = 'LINES' AND status = 'ACTIVE' AND effective_from <= ? "
+            "ORDER BY effective_from DESC, version_no DESC LIMIT 1",
+            (str(tenant_id), str(effective_on)),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT version_no, effective_from, payload_json, status FROM cfg_control_plane_versions "
+            "WHERE tenant_id = ? AND config_domain = 'LINES' AND status = 'ACTIVE' "
+            "ORDER BY effective_from DESC, version_no DESC LIMIT 1",
+            (str(tenant_id),),
+        ).fetchone()
+    if not row:
+        return []
+    payload = row["payload_json"]
+    if isinstance(payload, str):
+        payload = _json.loads(payload or "{}")
+    lines = list((payload or {}).get("lines") or [])
+    out: list[dict[str, Any]] = []
+    for ln in lines:
+        item = dict(ln)
+        if factory_code and item.get("factory_code") not in (None, "", factory_code):
+            continue
+        item.setdefault("factory_code", factory_code or item.get("factory_code"))
+        item["control_plane_version"] = row["version_no"]
+        out.append(item)
+    return out

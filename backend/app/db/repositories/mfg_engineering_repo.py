@@ -791,3 +791,109 @@ def cleanup_non_assembly_atype_links(conn: sqlite3.Connection, valid_fg_ids: set
     )
     return int(cur.rowcount or 0)
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：BOM/工艺/换型基准读 Doris + PG 控制面覆写
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_bom_routing_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    parent_item_code: str | None = None,
+    child_item_code: str | None = None,
+    line_code: str | None = None,
+    is_primary: int | None = None,
+    effective_on: str | None = None,
+    bom_version: str | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if parent_item_code:
+        filters["parent_item_code"] = parent_item_code
+    if child_item_code:
+        filters["child_item_code"] = child_item_code
+    if line_code:
+        filters["line_code"] = line_code
+    if is_primary is not None:
+        filters["is_primary"] = int(is_primary)
+    if bom_version:
+        filters["bom_version"] = bom_version
+    where = None
+    params: tuple[Any, ...] | None = None
+    if effective_on:
+        where = "effective_from <= ? AND (effective_to IS NULL OR effective_to >= ? OR effective_to = '')"
+        params = (effective_on, effective_on)
+    return get_warehouse_client().table(
+        "dwd_scm_bom_routing",
+        tenant_id,
+        filters=filters or None,
+        where=where,
+        params=params,
+        order_by="parent_item_code",
+    )
+
+
+def list_effective_bom_routing(
+    conn: Any,
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    parent_item_code: str | None = None,
+    line_code: str | None = None,
+    effective_on: str | None = None,
+) -> list[dict[str, Any]]:
+    """Doris BOM/工艺基准 + PG 控制面 CONSTRAINTS_5M1E 生效覆写（如 routing_overrides）。"""
+    import json as _json
+
+    from backend.app.db.adapter import table_exists
+
+    rows = list_bom_routing_warehouse(
+        tenant_id,
+        factory_code=factory_code,
+        parent_item_code=parent_item_code,
+        line_code=line_code,
+        effective_on=effective_on,
+    )
+    overrides: dict[str, Any] = {}
+    version_no = None
+    if conn is not None and table_exists(conn, "cfg_control_plane_versions"):
+        if effective_on:
+            crow = conn.execute(
+                "SELECT version_no, payload_json FROM cfg_control_plane_versions "
+                "WHERE tenant_id = ? AND config_domain = 'CONSTRAINTS_5M1E' AND status = 'ACTIVE' AND effective_from <= ? "
+                "ORDER BY effective_from DESC, version_no DESC LIMIT 1",
+                (str(tenant_id), str(effective_on)),
+            ).fetchone()
+        else:
+            crow = conn.execute(
+                "SELECT version_no, payload_json FROM cfg_control_plane_versions "
+                "WHERE tenant_id = ? AND config_domain = 'CONSTRAINTS_5M1E' AND status = 'ACTIVE' "
+                "ORDER BY effective_from DESC, version_no DESC LIMIT 1",
+                (str(tenant_id),),
+            ).fetchone()
+        if crow:
+            version_no = crow["version_no"]
+            payload = crow["payload_json"]
+            if isinstance(payload, str):
+                payload = _json.loads(payload or "{}")
+            overrides = dict((payload or {}).get("routing_overrides") or {})
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["control_plane_version"] = version_no
+        key_parent = str(item.get("parent_item_code") or "")
+        key_line = str(item.get("line_code") or "")
+        ov = overrides.get(key_parent) or overrides.get(key_line)
+        if isinstance(ov, dict):
+            for k in ("std_rate_per_hour", "std_changeover_minutes", "qty_per_parent", "scrap_rate"):
+                if k in ov:
+                    item[k] = ov[k]
+            item["control_plane_overridden"] = True
+        else:
+            item["control_plane_overridden"] = False
+        out.append(item)
+    return out

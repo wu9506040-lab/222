@@ -331,3 +331,45 @@ def delete_unit_conversion(conn: sqlite3.Connection, sku_id: str, unit_name: str
         (str(sku_id), str(unit_name)),
     )
     return int(cur.rowcount or 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：事实/主数据统一经 warehouse_client（doris | local）
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_warehouse_items(
+    tenant_id: str,
+    *,
+    item_type: str | None = None,
+    factory_code: str | None = None,
+    status: str | None = "ACTIVE",
+    category_code: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """查询物料主档（Doris dwd_scm_item_master / local 黄金夹具），强制 tenant_id。"""
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if item_type:
+        filters["item_type"] = item_type
+    if factory_code:
+        filters["default_factory_code"] = factory_code
+    if status:
+        filters["status"] = status
+    if category_code:
+        filters["category_code"] = category_code
+    return get_warehouse_client().table(
+        "dwd_scm_item_master", tenant_id, filters=filters or None, order_by="item_code", limit=limit
+    )
+
+
+def get_warehouse_item(tenant_id: str, item_code: str) -> dict[str, Any] | None:
+    rows = list_warehouse_items(tenant_id, status=None, limit=1000)
+    for row in rows:
+        if str(row.get("item_code")) == str(item_code):
+            return row
+    return None
+
+
+def warehouse_item_exists(tenant_id: str, item_code: str) -> bool:
+    return get_warehouse_item(tenant_id, item_code) is not None

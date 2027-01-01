@@ -1040,3 +1040,70 @@ def update_sku_model_selection_override(
         (str(selected_model), str(selection_reason), str(notes), str(sku_id)),
     )
     return int(cur.rowcount or 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：历史发运事实读 Doris；预测/共识写保留 PG
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_shipment_history_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    item_code: str | None = None,
+    warehouse_code: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if item_code:
+        filters["item_code"] = item_code
+    if warehouse_code:
+        filters["warehouse_code"] = warehouse_code
+    where_parts: list[str] = []
+    params: list[Any] = []
+    if date_from:
+        where_parts.append("ship_date >= ?")
+        params.append(date_from)
+    if date_to:
+        where_parts.append("ship_date <= ?")
+        params.append(date_to)
+    return get_warehouse_client().table(
+        "dwd_scm_shipment_daily",
+        tenant_id,
+        filters=filters or None,
+        where=" AND ".join(where_parts) if where_parts else None,
+        params=tuple(params) if params else None,
+        order_by="ship_date",
+        limit=limit,
+    )
+
+
+def compute_mts_daily_forecast_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    item_code: str | None = None,
+    date_from: str | None = "2026-12-05",
+    date_to: str | None = "2027-01-03",
+    window_days: int = 30,
+) -> dict[str, float]:
+    """按 DWD 历史发运计算 MTS 日均预测（Σshipped / window_days），确定性供求解器使用。"""
+    rows = list_shipment_history_warehouse(
+        tenant_id,
+        factory_code=factory_code,
+        item_code=item_code,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    totals: dict[str, float] = {}
+    for r in rows:
+        code = str(r.get("item_code") or "")
+        totals[code] = totals.get(code, 0.0) + float(r.get("shipped_qty") or 0)
+    days = max(1, int(window_days))
+    return {k: round(v / days, 6) for k, v in sorted(totals.items())}

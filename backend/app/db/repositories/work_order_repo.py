@@ -430,3 +430,89 @@ def rebind_sales_order_linked_mo(conn: sqlite3.Connection, keep_mo: str, drop_mo
 def clear_active_aps_cache(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM active_aps_meta")
     conn.execute("DELETE FROM active_aps_schedule")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：销售订单事实读 Doris；排程工单/工单包写保留 PG
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_sales_orders_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    item_code: str | None = None,
+    customer_code: str | None = None,
+    order_status: str | None = None,
+    due_from: str | None = None,
+    due_to: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if item_code:
+        filters["item_code"] = item_code
+    if customer_code:
+        filters["customer_code"] = customer_code
+    if order_status:
+        filters["order_status"] = order_status
+    where_parts: list[str] = []
+    params: list[Any] = []
+    if due_from:
+        where_parts.append("due_date >= ?")
+        params.append(due_from)
+    if due_to:
+        where_parts.append("due_date <= ?")
+        params.append(due_to)
+    return get_warehouse_client().table(
+        "dwd_scm_sales_order",
+        tenant_id,
+        filters=filters or None,
+        where=" AND ".join(where_parts) if where_parts else None,
+        params=tuple(params) if params else None,
+        order_by="due_date",
+        limit=limit,
+    )
+
+
+def list_open_sales_orders_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    item_code: str | None = None,
+    due_to: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if item_code:
+        filters["item_code"] = item_code
+    where_parts = ["order_status IN ('OPEN', 'PARTIAL')", "open_qty > ?"]
+    params: list[Any] = [0]
+    if due_to:
+        where_parts.append("due_date <= ?")
+        params.append(due_to)
+    return get_warehouse_client().table(
+        "dwd_scm_sales_order",
+        tenant_id,
+        filters=filters or None,
+        where=" AND ".join(where_parts),
+        params=tuple(params),
+        order_by="due_date",
+        limit=limit,
+    )
+
+
+def get_sales_order_warehouse(
+    tenant_id: str, order_no: str, *, order_line_no: int | None = None
+) -> list[dict[str, Any]]:
+    rows = list_sales_orders_warehouse(tenant_id, limit=5000)
+    out = [r for r in rows if str(r.get("order_no")) == str(order_no)]
+    if order_line_no is not None:
+        out = [r for r in out if int(r.get("order_line_no") or 0) == int(order_line_no)]
+    return out

@@ -469,3 +469,76 @@ def update_shift_item(
 def delete_shift_item(conn: sqlite3.Connection, item_id: int) -> int:
     cur = conn.execute("DELETE FROM shifts_calendar WHERE id = ?", (int(item_id),))
     return int(cur.rowcount or 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：产能日历/停机异常读 Doris DWS/DWD；控制面写保留 PG
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_capacity_daily_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    line_code: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if line_code:
+        filters["line_code"] = line_code
+    where_parts: list[str] = []
+    params: list[Any] = []
+    if date_from:
+        where_parts.append("calendar_date >= ?")
+        params.append(date_from)
+    if date_to:
+        where_parts.append("calendar_date <= ?")
+        params.append(date_to)
+    return get_warehouse_client().table(
+        "dws_scm_line_capacity_daily",
+        tenant_id,
+        filters=filters or None,
+        where=" AND ".join(where_parts) if where_parts else None,
+        params=tuple(params) if params else None,
+        order_by="calendar_date",
+        limit=limit,
+    )
+
+
+def list_downtime_exceptions_warehouse(
+    tenant_id: str,
+    *,
+    factory_code: str | None = None,
+    line_code: str | None = None,
+    event_type: str | None = "LINE_OUTAGE",
+    since: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if factory_code:
+        filters["factory_code"] = factory_code
+    if line_code:
+        filters["line_code"] = line_code
+    if event_type:
+        filters["event_type"] = event_type
+    where = None
+    params: tuple[Any, ...] | None = None
+    if since:
+        where = "event_time >= ?"
+        params = (since,)
+    return get_warehouse_client().table(
+        "dwd_scm_exception_event",
+        tenant_id,
+        filters=filters or None,
+        where=where,
+        params=params,
+        order_by="event_time",
+        limit=limit,
+    )

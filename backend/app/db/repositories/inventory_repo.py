@@ -928,3 +928,112 @@ def rebind_lot_source_mo(conn: sqlite3.Connection, old_mo_id: str, new_mo_id: st
         (str(new_mo_id), str(old_mo_id)),
     )
     return int(cur.rowcount or 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SCM v2 CQRS 只读查询（P1-2）：库存/批次/在途读 Doris；PG 仅保留软锁定事务
+# ─────────────────────────────────────────────────────────────────────────────
+
+def list_inventory_available_warehouse(
+    tenant_id: str,
+    *,
+    warehouse_code: str | None = None,
+    item_code: str | None = None,
+    item_type: str | None = None,
+    snapshot_date: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if warehouse_code:
+        filters["warehouse_code"] = warehouse_code
+    if item_code:
+        filters["item_code"] = item_code
+    if item_type:
+        filters["item_type"] = item_type
+    if snapshot_date:
+        filters["snapshot_date"] = snapshot_date
+    return get_warehouse_client().table(
+        "dws_scm_inventory_available",
+        tenant_id,
+        filters=filters or None,
+        order_by="item_code",
+        limit=limit,
+    )
+
+
+def list_inventory_batches_warehouse(
+    tenant_id: str,
+    *,
+    item_code: str | None = None,
+    warehouse_code: str | None = None,
+    qc_status: str | None = None,
+    snapshot_date: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if item_code:
+        filters["item_code"] = item_code
+    if warehouse_code:
+        filters["warehouse_code"] = warehouse_code
+    if qc_status:
+        filters["qc_status"] = qc_status
+    if snapshot_date:
+        filters["snapshot_date"] = snapshot_date
+    return get_warehouse_client().table(
+        "dwd_scm_inventory_batch",
+        tenant_id,
+        filters=filters or None,
+        order_by="item_code",
+        limit=limit,
+    )
+
+
+def list_supply_in_transit_warehouse(
+    tenant_id: str,
+    *,
+    item_code: str | None = None,
+    target_warehouse_code: str | None = None,
+    supply_type: str | None = None,
+    eta_from: str | None = None,
+    eta_to: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    from backend.app.db.warehouse_client import get_warehouse_client
+
+    filters: dict[str, Any] = {}
+    if item_code:
+        filters["item_code"] = item_code
+    if target_warehouse_code:
+        filters["target_warehouse_code"] = target_warehouse_code
+    if supply_type:
+        filters["supply_type"] = supply_type
+    where_parts: list[str] = []
+    params: list[Any] = []
+    if eta_from:
+        where_parts.append("eta_date >= ?")
+        params.append(eta_from)
+    if eta_to:
+        where_parts.append("eta_date <= ?")
+        params.append(eta_to)
+    return get_warehouse_client().table(
+        "dwd_scm_supply_in_transit",
+        tenant_id,
+        filters=filters or None,
+        where=" AND ".join(where_parts) if where_parts else None,
+        params=tuple(params) if params else None,
+        order_by="eta_date",
+        limit=limit,
+    )
+
+
+def get_usable_inventory_qty(
+    tenant_id: str, item_code: str, *, snapshot_date: str | None = None
+) -> float:
+    rows = list_inventory_available_warehouse(
+        tenant_id, item_code=item_code, snapshot_date=snapshot_date, limit=10
+    )
+    return float(sum(float(r.get("usable_available_qty") or 0) for r in rows))
