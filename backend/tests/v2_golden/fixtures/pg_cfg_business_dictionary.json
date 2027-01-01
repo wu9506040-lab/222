@@ -1,0 +1,152 @@
+[
+  {
+    "id": 1,
+    "tenant_id": "T_GD01",
+    "term_code": "usable_available_qty",
+    "display_name_zh": "可用库存",
+    "term_category": "TERM",
+    "plain_explanation_zh": "能拿来排产的库存：已在库、检验合格、还没过临期线、也没被锁定的数量。",
+    "formula_expression": null,
+    "formula_inputs_json": {
+      "data_source_view": "dws_scm_inventory_available",
+      "fields": [
+        "usable_available_qty"
+      ]
+    },
+    "version_no": 1,
+    "effective_from": "2026-12-01",
+    "preview_30d_impact_json": null,
+    "status": "ACTIVE",
+    "updated_by": "golden_seed",
+    "updated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 2,
+    "tenant_id": "T_GD01",
+    "term_code": "net_requirement_qty",
+    "display_name_zh": "净需求",
+    "term_category": "TERM",
+    "plain_explanation_zh": "还缺多少要排产：当天要交的量加上安全库存，再扣掉手头可用库存和当天到货的在途。",
+    "formula_expression": "max(0, gross_requirement + safety_stock - (opening_available + in_transit_arriving))",
+    "formula_inputs_json": {
+      "data_source_view": "v_sem_net_requirement_input",
+      "fields": [
+        "open_order_qty",
+        "usable_available_qty",
+        "eta_in_transit_qty",
+        "safety_stock_qty"
+      ]
+    },
+    "version_no": 1,
+    "effective_from": "2026-12-01",
+    "preview_30d_impact_json": null,
+    "status": "ACTIVE",
+    "updated_by": "golden_seed",
+    "updated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 3,
+    "tenant_id": "T_GD01",
+    "term_code": "inventory_dos_days",
+    "display_name_zh": "库存天数",
+    "term_category": "KPI",
+    "plain_explanation_zh": "按这段时间平均每天要交的量，手头剩下的可用库存还够顶几天。",
+    "formula_expression": "ending_usable_qty / avg_daily_gross_requirement",
+    "formula_inputs_json": {
+      "data_source_view": "v_sem_kpi_comparison_base",
+      "fields": [
+        "total_open_qty",
+        "inventory_dos_days"
+      ]
+    },
+    "version_no": 1,
+    "effective_from": "2026-12-01",
+    "preview_30d_impact_json": null,
+    "status": "ACTIVE",
+    "updated_by": "golden_seed",
+    "updated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 4,
+    "tenant_id": "T_GD01",
+    "term_code": "otif_rate",
+    "display_name_zh": "订单满足率",
+    "term_category": "KPI",
+    "plain_explanation_zh": "到期订单里，按时而且足量交出去的比例。",
+    "formula_expression": "SUM(on_time_qty) / SUM(shipped_qty)",
+    "formula_inputs_json": {
+      "data_source_view": "dwd_scm_shipment_daily",
+      "fields": [
+        "on_time_qty",
+        "shipped_qty",
+        "ship_date"
+      ],
+      "window_days": 30
+    },
+    "version_no": 1,
+    "effective_from": "2026-12-01",
+    "preview_30d_impact_json": null,
+    "status": "ACTIVE",
+    "updated_by": "golden_seed",
+    "updated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 5,
+    "tenant_id": "T_GD01",
+    "term_code": "otif_rate",
+    "display_name_zh": "订单满足率",
+    "term_category": "KPI",
+    "plain_explanation_zh": "到期订单里，按时而且足量交出去的比例（候选改法：先按每个物料算，再对物料一视同仁取平均）。",
+    "formula_expression": "AVG_over_item(SUM(on_time_qty) / SUM(shipped_qty))",
+    "formula_inputs_json": {
+      "data_source_view": "dwd_scm_shipment_daily",
+      "fields": [
+        "on_time_qty",
+        "shipped_qty",
+        "ship_date",
+        "item_code"
+      ],
+      "window_days": 30
+    },
+    "version_no": 2,
+    "effective_from": "2027-01-04",
+    "preview_30d_impact_json": {
+      "window_start": "2026-12-05",
+      "window_end": "2027-01-03",
+      "old_value": "0.9000",
+      "new_value": "0.8750",
+      "delta": "-0.0250",
+      "by_item": {
+        "FG-MTS-01": "0.9000",
+        "FG-MTS-02": "0.8000",
+        "FG-MTS-03": "1.0000",
+        "FG-MTS-04": "0.8000"
+      }
+    },
+    "status": "DRAFT",
+    "updated_by": "golden_seed",
+    "updated_at": "2027-01-01T00:00:00+08:00"
+  },
+  {
+    "id": 6,
+    "tenant_id": "T_GD01",
+    "term_code": "profit_amount_nullable",
+    "display_name_zh": "利润变动",
+    "term_category": "KPI",
+    "plain_explanation_zh": "利润变化，一期不计算，等接上公司驾驶舱后再显示，现在留空。",
+    "formula_expression": null,
+    "formula_inputs_json": {
+      "data_source_view": "v_sem_kpi_comparison_base",
+      "fields": [
+        "profit_amount_nullable"
+      ],
+      "note": "一期固定为空，待接驾驶舱统一口径"
+    },
+    "version_no": 1,
+    "effective_from": "2026-12-01",
+    "preview_30d_impact_json": null,
+    "status": "ACTIVE",
+    "updated_by": "golden_seed",
+    "updated_at": "2026-12-01T00:00:00+08:00"
+  }
+]

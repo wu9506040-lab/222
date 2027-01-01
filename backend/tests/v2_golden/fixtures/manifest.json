@@ -1,0 +1,79 @@
+{
+  "spec_version": "P0-3-SPEC-001@v1.0.1",
+  "generated_at": "2027-01-01T12:00:00+08:00",
+  "owner": "Worker-A",
+  "files": [
+    {
+      "file": "dwd_scm_bom_routing.csv",
+      "rows": 33,
+      "bytes": 3594,
+      "sha256": "a4c81071f0309c6da080479ad71c57b3c7ec9885fb8f9bbad73cdbbaaf6321a1"
+    },
+    {
+      "file": "dwd_scm_exception_event.csv",
+      "rows": 0,
+      "bytes": 184,
+      "sha256": "30c73e783ff275f57694a0dd9a49e2e52f9b2c36f09f2655385777395440b5eb"
+    },
+    {
+      "file": "dwd_scm_inventory_batch.csv",
+      "rows": 16,
+      "bytes": 1911,
+      "sha256": "208201802524725a03f6b37fa529f786e9dd96ed7ac913b75a7ce08beb28f64a"
+    },
+    {
+      "file": "dwd_scm_item_master.csv",
+      "rows": 10,
+      "bytes": 1217,
+      "sha256": "174b233a64dc3f6f0d0db6adeb71292dcce8ae21e09a8b0dce3d4431886b8f18"
+    },
+    {
+      "file": "dwd_scm_sales_order.csv",
+      "rows": 10,
+      "bytes": 1659,
+      "sha256": "0b7b2d0fc561c21d03ccdaafae9893b9a325cd6056724207c560363db65d5d67"
+    },
+    {
+      "file": "dwd_scm_shipment_daily.csv",
+      "rows": 120,
+      "bytes": 10443,
+      "sha256": "82a9c69bdd25a8a25bad312828c9c66ed7519303f3a116c2205d63cc0c67684f"
+    },
+    {
+      "file": "dwd_scm_supply_in_transit.csv",
+      "rows": 7,
+      "bytes": 781,
+      "sha256": "e2216a4d4921e8357d5182edcb38a12cc915ad63ea98d8ba718e67aad245ea54"
+    },
+    {
+      "file": "dws_scm_inventory_available.csv",
+      "rows": 9,
+      "bytes": 1021,
+      "sha256": "3d4abc1ad460ce647796b56b9610a453e9e46c0560f844870598bec9c0ef0855"
+    },
+    {
+      "file": "dws_scm_line_capacity_daily.csv",
+      "rows": 42,
+      "bytes": 3229,
+      "sha256": "e37bba434f866717c9e689a665582074606aa1c7a5367a6919bdb6fa67443a32"
+    },
+    {
+      "file": "pg_ai_experience_rules.json",
+      "rows": 1,
+      "bytes": 834,
+      "sha256": "b47d1ff97307f50ecf2c847b69a1a7bf19ffadbccda082b08d8cb6d4a4a12a77"
+    },
+    {
+      "file": "pg_cfg_business_dictionary.json",
+      "rows": 6,
+      "bytes": 4795,
+      "sha256": "e34002232add3aa799ab3715e27358d522c5ae462e41841f0b30dd5fd890e1a7"
+    },
+    {
+      "file": "pg_cfg_control_plane_versions.json",
+      "rows": 4,
+      "bytes": 3593,
+      "sha256": "13b690dc08d7b697a6847e32bd5cc2aeb914fb45610f19f0ca0f2ee32c793cea"
+    }
+  ]
+}

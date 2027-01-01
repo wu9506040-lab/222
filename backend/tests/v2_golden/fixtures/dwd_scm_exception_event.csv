@@ -1,0 +1,1 @@
+tenant_id,event_id,event_type,event_time,factory_code,line_code,item_code,batch_or_order_no,affected_qty,outage_start_time,outage_end_time,source_channel,raw_description,etl_loaded_at

@@ -1,0 +1,143 @@
+[
+  {
+    "id": 1,
+    "tenant_id": "T_GD01",
+    "config_domain": "LINES",
+    "version_no": 1,
+    "status": "ACTIVE",
+    "effective_from": "2026-12-01",
+    "payload_json": {
+      "lines": [
+        {
+          "line_code": "LN-01",
+          "line_name": "常温纯奶线",
+          "line_type": "AMBIENT",
+          "status": "ACTIVE"
+        },
+        {
+          "line_code": "LN-02",
+          "line_name": "低温酸奶线",
+          "line_type": "CHILLED",
+          "status": "ACTIVE"
+        },
+        {
+          "line_code": "LN-03",
+          "line_name": "柔性定制线",
+          "line_type": "FLEX",
+          "status": "ACTIVE"
+        }
+      ]
+    },
+    "change_summary": "P0-3 golden dataset baseline",
+    "created_by": "golden_seed",
+    "approved_by": "golden_seed",
+    "created_at": "2026-12-01T00:00:00+08:00",
+    "activated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 2,
+    "tenant_id": "T_GD01",
+    "config_domain": "SHIFTS_CALENDAR",
+    "version_no": 1,
+    "status": "ACTIVE",
+    "effective_from": "2026-12-01",
+    "payload_json": {
+      "week_pattern": [
+        {
+          "weekday": 1,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 2,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 3,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 4,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 5,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 6,
+          "shift_hours": 8,
+          "overtime_cap_hours": 2
+        },
+        {
+          "weekday": 7,
+          "shift_hours": 0,
+          "overtime_cap_hours": 0
+        }
+      ],
+      "holidays": [],
+      "maintenance_windows": [
+        {
+          "line_code": "LN-02",
+          "start": "2027-01-08 08:00:00",
+          "end": "2027-01-08 12:00:00",
+          "deduct_hours": 2.0
+        }
+      ]
+    },
+    "change_summary": "P0-3 golden dataset baseline",
+    "created_by": "golden_seed",
+    "approved_by": "golden_seed",
+    "created_at": "2026-12-01T00:00:00+08:00",
+    "activated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 3,
+    "tenant_id": "T_GD01",
+    "config_domain": "CONSTRAINTS_5M1E",
+    "version_no": 1,
+    "status": "ACTIVE",
+    "effective_from": "2026-12-01",
+    "payload_json": {
+      "oee_factor": {
+        "LN-01": 0.85,
+        "LN-02": 0.8,
+        "LN-03": 0.75
+      },
+      "near_expiry_ratio": 0.3333,
+      "near_expiry_rule": "remaining_days / shelf_life_days < near_expiry_ratio",
+      "fefo": true,
+      "safety_stock_mode": "MTS_ONLY",
+      "changeover_first_order_counts": true
+    },
+    "change_summary": "P0-3 golden dataset baseline",
+    "created_by": "golden_seed",
+    "approved_by": "golden_seed",
+    "created_at": "2026-12-01T00:00:00+08:00",
+    "activated_at": "2026-12-01T00:00:00+08:00"
+  },
+  {
+    "id": 4,
+    "tenant_id": "T_GD01",
+    "config_domain": "PLANNING_MODE",
+    "version_no": 1,
+    "status": "ACTIVE",
+    "effective_from": "2026-12-01",
+    "payload_json": {
+      "default_plan_mode": "MTS",
+      "sku_overrides": {
+        "FG-MTO-01": "MTO",
+        "FG-MTO-02": "MTO"
+      }
+    },
+    "change_summary": "P0-3 golden dataset baseline",
+    "created_by": "golden_seed",
+    "approved_by": "golden_seed",
+    "created_at": "2026-12-01T00:00:00+08:00",
+    "activated_at": "2026-12-01T00:00:00+08:00"
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "id": 1,
+    "tenant_id": "T_GD01",
+    "rule_code": "EXP-GS06-R01",
+    "title_zh": "A客户订单永不顺延",
+    "raw_nl_text": "A 客户的订单永远不能往后顺延，必须按期交货。",
+    "constraint_strength": "HARD",
+    "priority_weight": 90,
+    "scope_json": {
+      "factory_code": "FAC01",
+      "customer_codes": [
+        "CUST-A-02"
+      ]
+    },
+    "compiled_dsl_json": {
+      "type": "NO_DEFER_BY_CUSTOMER",
+      "customer_code": "CUST-A-02",
+      "max_delay_days": 0
+    },
+    "conflict_check_status": "PASSED",
+    "conflict_detail_json": null,
+    "status": "DRAFT",
+    "source_exception_id": "EV-GS04-001",
+    "hit_count": 0,
+    "created_by": "planner_li",
+    "approved_by": null,
+    "created_at": "2027-01-08T10:00:00+08:00",
+    "updated_at": "2027-01-08T10:00:00+08:00"
+  }
+]
