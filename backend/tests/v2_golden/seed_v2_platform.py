@@ -34,6 +34,7 @@ def seed(db_path: str) -> dict[str, int]:
             ).fetchone() else None
         cp_n = cp_svc.seed_control_plane_rows(conn, json.loads((FIX / "pg_cfg_control_plane_versions.json").read_text(encoding="utf-8")))
         dict_n = dict_svc.seed_dictionary_rows(conn, json.loads((FIX / "pg_cfg_business_dictionary.json").read_text(encoding="utf-8")))
+        dict_n += dict_svc.seed_default_dictionary_terms(conn, TENANT)
         rule_n = rule_svc.seed_experience_rule_rows(conn, json.loads((FIX / "pg_ai_experience_rules.json").read_text(encoding="utf-8")))
         baseline = json.loads((FIX / "baseline_work_orders.json").read_text(encoding="utf-8"))["work_orders"]
         wo_n = plan_svc.save_baseline_work_orders(conn, TENANT, FACTORY, baseline)

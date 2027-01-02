@@ -285,15 +285,31 @@ SELECT
     COALESCE(i.usable_available_qty, 0)     AS usable_available_qty,
     COALESCE(i.qc_blocked_qty, 0)           AS qc_blocked_qty,
     COALESCE(i.near_expiry_qty, 0)          AS near_expiry_qty,
-    COALESCE(t.in_transit_qty, 0)           AS eta_in_transit_qty
+    COALESCE(SUM(t.in_transit_qty), 0)      AS eta_in_transit_qty
 FROM dwd_scm_item_master m
 LEFT JOIN open_orders o
     ON m.tenant_id = o.tenant_id AND m.item_code = o.item_code
 LEFT JOIN latest_inv i
     ON m.tenant_id = i.tenant_id AND m.item_code = i.item_code
 LEFT JOIN in_transit t
-    ON m.tenant_id = t.tenant_id AND m.item_code = t.item_code AND o.due_date = t.eta_date
-WHERE m.status = 'ACTIVE';
+    ON m.tenant_id = t.tenant_id AND m.item_code = t.item_code AND t.eta_date <= o.due_date
+WHERE m.status = 'ACTIVE'
+GROUP BY
+    m.tenant_id,
+    m.item_code,
+    m.item_name,
+    m.item_type,
+    m.base_uom,
+    m.default_factory_code,
+    m.min_order_qty,
+    m.safety_stock_qty,
+    o.due_date,
+    o.open_order_qty,
+    o.rush_order_qty,
+    o.highest_priority,
+    i.usable_available_qty,
+    i.qc_blocked_qty,
+    i.near_expiry_qty;
 
 -- 2. KPI 方案对比基线语义视图（预留未来财务利润联邦槽位）
 CREATE OR REPLACE VIEW v_sem_kpi_comparison_base AS

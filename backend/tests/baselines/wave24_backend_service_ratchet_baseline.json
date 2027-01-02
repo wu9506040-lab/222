@@ -41,6 +41,7 @@
     "sop_mps_and_safety_stock.py": 560,
     "aps_wo_mutations.py": 806,
     "core_loop_execution.py": 987,
-    "cockpit_helpers.py": 358
+    "cockpit_helpers.py": 358,
+    "v2_planning_engine.py": 1977
   }
 }

@@ -24,6 +24,8 @@ from backend.app.config import PROJECT_ROOT, Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MAX_ROWS = 10000
+HARD_MAX_ROWS = 100000
 DEFAULT_LOCAL_FIXTURES_DIR = PROJECT_ROOT / "backend" / "tests" / "v2_golden" / "fixtures"
 
 LOCAL_TABLE_FILES: dict[str, str] = {
@@ -299,7 +301,8 @@ class _LocalBackend:
         try:
             cursor = self._conn.execute(adapted, tuple(params))
             rows = cursor.fetchall()
-            return [dict(r) for r in rows]
+            capped = rows[:DEFAULT_MAX_ROWS]
+            return [dict(r) for r in capped]
         except sqlite3.Error as exc:
             raise WarehouseQueryError(f"local 数仓查询失败: {exc}") from exc
 
@@ -351,7 +354,7 @@ class _DorisBackend:
             with conn.cursor() as cursor:
                 cursor.execute(adapted, tuple(params))
                 rows = cursor.fetchall() or []
-                return [dict(r) for r in rows]
+                return [dict(r) for r in rows[:DEFAULT_MAX_ROWS]]
         except WarehouseError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -508,11 +511,12 @@ class WarehouseClient:
                 raise WarehouseQueryError(f"非法 order_by: {order_by!r}")
             direction = (match.group(2) or "ASC").upper()
             sql += f" ORDER BY {match.group(1)} {direction}"
-        if limit is not None:
-            if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or limit > 100000:
-                raise WarehouseQueryError(f"非法 limit: {limit!r}")
-            sql += " LIMIT ?"
-            bind.append(limit)
+        if limit is None:
+            limit = DEFAULT_MAX_ROWS
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0 or limit > HARD_MAX_ROWS:
+            raise WarehouseQueryError(f"非法 limit: {limit!r}")
+        sql += " LIMIT ?"
+        bind.append(limit)
         return self.query(sql, tuple(bind), tenant_id)
 
     def ping(self) -> bool:

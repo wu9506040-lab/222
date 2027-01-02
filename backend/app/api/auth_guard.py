@@ -17,15 +17,15 @@ _AUDIT_WRITE_FAILURES = 0
 
 # 9 大岗位页面访问范围与能力说明（A14/A17：细化查看/编辑/审批/配置，补齐销售/采购/仓管/车间/高管只读）
 ROLE_ALLOWED_ROUTES: dict[str, list[str]] = {
-    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/config", "/governance"],
-    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
-    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/governance"],
-    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance"],
-    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace", "/review"],
-    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
-    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
-    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace", "/review"],
-    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review"],
+    "管理层": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/config", "/governance", "/v2", "/v2/config"],
+    "需求计划员": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance", "/v2", "/v2/config"],
+    "排程主管": ["/", "/ops", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/governance", "/v2", "/v2/config"],
+    "数据管理员": ["/", "/ops", "/inventory", "/decisions", "/workspace", "/review", "/config", "/governance", "/v2", "/v2/config"],
+    "销售专员": ["/", "/demand", "/execution", "/decisions", "/workspace", "/review", "/v2", "/v2/config"],
+    "采购专员": ["/", "/sop", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/v2", "/v2/config"],
+    "仓库管理员": ["/", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/v2", "/v2/config"],
+    "车间班长": ["/", "/aps", "/execution", "/decisions", "/workspace", "/review", "/v2", "/v2/config"],
+    "高管只读": ["/", "/demand", "/sop", "/mps", "/aps", "/inventory", "/execution", "/decisions", "/workspace", "/review", "/v2", "/v2/config"],
 }
 
 # 统一业务域写操作角色矩阵（杜绝裸奔接口与散落硬编码角色名）
@@ -132,6 +132,39 @@ def require_authenticated_in_production(
     if get_settings().platform_env != "production":
         return None
     return require_authenticated(x_platform_token=x_platform_token, authorization=authorization)
+
+
+def resolve_v2_read_user(
+    x_platform_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any] | None:
+    """v2 读接口身份解析：生产态强制登录；开发态只要携带令牌也严格验签，便于多租户隔离测试。"""
+    if get_settings().platform_env == "production" or (x_platform_token or authorization):
+        return require_authenticated(x_platform_token=x_platform_token, authorization=authorization)
+    return None
+
+
+def bound_tenant_id(user: dict[str, Any] | None) -> str | None:
+    """返回令牌绑定的业务租户；default/*/空表示平台级全局身份（仅用于本地初始化/超管上下文）。"""
+    if not user:
+        return None
+    raw = str(user.get("tenant_id") or "").strip()
+    if not raw or raw.lower() in ("default", "*", "platform", "global"):
+        return None
+    return raw
+
+
+def assert_tenant_access(user: dict[str, Any] | None, tenant_id: str | None) -> None:
+    """多租户越权硬门禁：令牌绑定租户与请求租户不一致时直接 403，禁止跨租户读写。"""
+    bound = bound_tenant_id(user)
+    if not bound:
+        return
+    requested = str(tenant_id or "").strip()
+    if requested != bound:
+        raise HTTPException(
+            status_code=403,
+            detail=f"无权访问租户「{requested or '-'}」：当前登录身份仅绑定租户「{bound}」",
+        )
 
 
 def require_demo_quick_switch_enabled() -> None:

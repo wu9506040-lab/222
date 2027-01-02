@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiGet, apiPost } from '../api/client';
+import { apiGet, apiPost, isAbortError } from '../api/client';
 import { useAppContext } from '../store/AppContext';
 import {
   addDays,
   fetchV2Scopes,
+  fetchV2Stages,
   fmtInt,
   fmtNum,
   fmtPct,
+  fmtSigned,
   getExplicitV2Scope,
   pickV2Scope,
   rememberV2Scope,
@@ -16,9 +18,14 @@ import {
   type V2ContextData,
   type V2DictionaryTerm,
   type V2ExceptionResult,
+  type V2Financials,
   type V2PlanData,
+  type V2PlanKpis,
+  type V2PlanningStagesData,
   type V2Scope,
   type V2ScopeOption,
+  type V2SnapshotConfirmResult,
+  type V2WorkOrderPackage,
 } from '../utils/v2Api';
 
 const PLAN_ORDER: Array<'A' | 'B' | 'C'> = ['A', 'B', 'C'];
@@ -27,6 +34,50 @@ const EXCEPTION_LABEL: Record<string, string> = {
   LINE_OUTAGE: '产线停机缺人',
   RM_QC_REJECT: '来料质检不合格',
 };
+const STAGE_TABS = [
+  { key: 'demand', label: '需求来源' },
+  { key: 'net', label: '净需求' },
+  { key: 'mps', label: 'MPS 主计划' },
+  { key: 'aps', label: 'APS 排程' },
+] as const;
+type StageTabKey = typeof STAGE_TABS[number]['key'];
+
+function unitForItem(ctx: V2ContextData | null, itemCode?: string | null): string {
+  if (!ctx) return '单位';
+  const fg = ctx.items.find((it) => it.item_code === itemCode);
+  if (fg?.base_uom) return fg.base_uom;
+  const raw = ctx.raw_items.find((it) => it.item_code === itemCode);
+  if (raw?.base_uom) return raw.base_uom;
+  return '单位';
+}
+
+function aggregateUnit(ctx: V2ContextData | null): string {
+  if (!ctx || !ctx.items.length) return '单位';
+  const units = Array.from(new Set(ctx.items.map((it) => String(it.base_uom || '').trim()).filter(Boolean)));
+  return units.length === 1 ? units[0] : '单位';
+}
+
+function useEscapeAndOutside(open: boolean, busy: boolean, onClose: () => void, rootRef: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const onDown = (e: MouseEvent) => {
+      const node = rootRef.current;
+      if (!busy && node && e.target instanceof Node && !node.contains(e.target)) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open, busy, onClose, rootRef]);
+}
 
 function DictTip({
   termCode,
@@ -40,10 +91,13 @@ function DictTip({
   children?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
   const term = dictionary.find((t) => t.term_code === termCode);
   const tipId = `v2-tip-${termCode}`;
+  useEscapeAndOutside(open, false, () => setOpen(false), wrapRef);
   return (
     <span
+      ref={wrapRef}
       className="v2-dict-tip-wrap"
       tabIndex={0}
       onMouseEnter={() => setOpen(true)}
@@ -140,8 +194,10 @@ function ExceptionDialog({
   eventType: string;
   busy: boolean;
   onClose: () => void;
-  onSubmit: (payload: Record<string, any>) => void;
+  onSubmit: (payload: Record<string, unknown>) => void;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  useEscapeAndOutside(true, busy, onClose, modalRef);
   const mtsItems = useMemo(
     () => ctx.items.filter((it) => (ctx.planning_modes[it.item_code]?.plan_mode || 'MTS') === 'MTS'),
     [ctx.items, ctx.planning_modes],
@@ -154,6 +210,8 @@ function ExceptionDialog({
   const [lineCode, setLineCode] = useState(ctx.lines[0] || '');
   const [startDate, setStartDate] = useState(addDays(ctx.window.plan_start, 3));
   const [endDate, setEndDate] = useState(addDays(ctx.window.plan_start, 4));
+  const [disruptionMode, setDisruptionMode] = useState<'FULL_OUTAGE' | 'DERATING'>('FULL_OUTAGE');
+  const [capacityRatio, setCapacityRatio] = useState('0.5');
   const [rawItem, setRawItem] = useState(ctx.raw_items[0]?.item_code || '');
   const [batchNo, setBatchNo] = useState(
     ctx.raw_batches.find((b) => b.item_code === (ctx.raw_items[0]?.item_code || ''))?.batch_no || ctx.raw_batches[0]?.batch_no || '',
@@ -162,10 +220,12 @@ function ExceptionDialog({
 
   const batchOptions = ctx.raw_batches.filter((b) => !rawItem || b.item_code === rawItem);
   const selectedBatch = ctx.raw_batches.find((b) => b.batch_no === batchNo);
+  const selectedUnit = unitForItem(ctx, itemCode);
+  const rawUnit = unitForItem(ctx, rawItem) || 'kg';
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       tenant_id: ctx.tenant_id,
       factory_code: ctx.factory_code,
       event_type: eventType,
@@ -187,6 +247,8 @@ function ExceptionDialog({
         line_code: lineCode,
         outage_start_time: startDate,
         outage_end_time: endDate,
+        disruption_mode: disruptionMode,
+        capacity_ratio: disruptionMode === 'DERATING' ? Number(capacityRatio) : undefined,
       });
     } else {
       Object.assign(payload, {
@@ -200,7 +262,7 @@ function ExceptionDialog({
 
   return (
     <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="v2-modal" role="dialog" aria-modal="true" aria-label={`触发异常：${EXCEPTION_LABEL[eventType] || eventType}`} data-testid="v2-exception-modal">
+      <div ref={modalRef} className="v2-modal" role="dialog" aria-modal="true" aria-label={`触发异常：${EXCEPTION_LABEL[eventType] || eventType}`} data-testid="v2-exception-modal">
         <div className="v2-modal-head">
           <div>
             <span className="v2-eyebrow">异常事件入口</span>
@@ -219,7 +281,7 @@ function ExceptionDialog({
               </label>
               <div className="v2-field-row">
                 <label className="v2-field">
-                  <span>数量（箱）</span>
+                  <span>数量（{selectedUnit}）</span>
                   <input className="v2-input" type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} required data-testid="v2-rush-qty" />
                 </label>
                 <label className="v2-field">
@@ -257,6 +319,36 @@ function ExceptionDialog({
                   <input className="v2-input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required data-testid="v2-outage-end" />
                 </label>
               </div>
+              <div className="v2-field-row">
+                <label className="v2-field">
+                  <span>停机模式</span>
+                  <select
+                    className="v2-select"
+                    value={disruptionMode}
+                    onChange={(e) => setDisruptionMode(e.target.value === 'DERATING' ? 'DERATING' : 'FULL_OUTAGE')}
+                    data-testid="v2-outage-mode"
+                  >
+                    <option value="FULL_OUTAGE">全停（停机日零产能）</option>
+                    <option value="DERATING">降载（按比例折减产能与节拍）</option>
+                  </select>
+                </label>
+                {disruptionMode === 'DERATING' && (
+                  <label className="v2-field">
+                    <span>产能系数（0~1）</span>
+                    <input
+                      className="v2-input"
+                      type="number"
+                      min="0.05"
+                      max="1"
+                      step="0.05"
+                      value={capacityRatio}
+                      onChange={(e) => setCapacityRatio(e.target.value)}
+                      required
+                      data-testid="v2-outage-ratio"
+                    />
+                  </label>
+                )}
+              </div>
             </>
           )}
           {eventType === 'RM_QC_REJECT' && (
@@ -282,7 +374,7 @@ function ExceptionDialog({
                 <select className="v2-select" value={batchNo} onChange={(e) => setBatchNo(e.target.value)} data-testid="v2-qc-batch">
                   {batchOptions.map((b) => (
                     <option key={b.batch_no} value={b.batch_no}>
-                      {b.batch_no} · {fmtInt(b.on_hand_qty)}kg · {b.qc_status}
+                      {b.batch_no} · {fmtInt(b.on_hand_qty)}{rawUnit} · {b.qc_status}
                     </option>
                   ))}
                 </select>
@@ -315,14 +407,16 @@ function AiExceptionDialog({
   ctx: V2ContextData;
   busy: boolean;
   onClose: () => void;
-  onSubmit: (payload: Record<string, any>) => void;
+  onSubmit: (payload: Record<string, unknown>) => void;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState('');
   const [parseBusy, setParseBusy] = useState(false);
   const [parsed, setParsed] = useState<V2AiParseResult | null>(null);
   const [draft, setDraft] = useState<V2AiExceptionDraft | null>(null);
   const [error, setError] = useState('');
-  const examples = ['某产线明天停机半天', '某批次原料质检不合格扣减 600kg', '大客户急插 120 箱，要求 3 天后交货'];
+  useEscapeAndOutside(true, parseBusy || busy, onClose, modalRef);
+  const examples = ['某产线明天停机半天', '某批次原料质检不合格扣减 600kg', '大客户急插 120 件，要求 3 天后交货'];
 
   const patchDraft = (patch: Partial<V2AiExceptionDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -368,7 +462,7 @@ function AiExceptionDialog({
       return;
     }
     setError('');
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       tenant_id: ctx.tenant_id,
       factory_code: ctx.factory_code,
       event_type: draft.event_type,
@@ -391,7 +485,7 @@ function AiExceptionDialog({
 
   return (
     <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !parseBusy && !busy) onClose(); }}>
-      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话录入异常" data-testid="v2-ai-exception-modal">
+      <div ref={modalRef} className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话录入异常" data-testid="v2-ai-exception-modal">
         <div className="v2-modal-head">
           <div><span className="v2-eyebrow">神经符号 AI 入口</span><h2>一句话录入异常</h2></div>
           <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={parseBusy || busy}>×</button>
@@ -404,7 +498,7 @@ function AiExceptionDialog({
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="例如：某产线明天停机半天；某批次原料质检不合格扣减 600kg；大客户急插 120 箱，要求 3 天后交货"
+              placeholder="例如：某产线明天停机半天；某批次原料质检不合格扣减 600kg；大客户急插 120 件，要求 3 天后交货"
               data-testid="v2-ai-exception-text"
             />
           </label>
@@ -489,16 +583,30 @@ function PlanCard({
   selected,
   recommended,
   dictionary,
+  baselineKpi,
+  unitLabel,
   onSelect,
 }: {
   plan: V2PlanData;
   selected: boolean;
   recommended: boolean;
   dictionary: V2DictionaryTerm[];
+  baselineKpi: V2PlanKpis | null;
+  unitLabel: string;
   onSelect: () => void;
 }) {
-  const k = plan.kpis || {};
+  const k = plan.kpis;
+  const fin: V2Financials | undefined = plan.financials;
   const ok = plan.hard_constraints === 'OK';
+  const baseOtif = Number(baselineKpi?.otif_rate);
+  const baseDos = Number(baselineKpi?.inventory_dos_total);
+  const otifDelta = Number.isFinite(baseOtif) ? (Number(k.otif_rate) - baseOtif) * 100 : NaN;
+  const dosDelta = Number.isFinite(baseDos) ? Number(k.inventory_dos_total ?? 0) - baseDos : NaN;
+  const profitMode = fin?.profit_mode || plan.profit_mode || 'COST_PROXY_MISSING_PRICE';
+  const netProfit = fin?.estimated_net_profit ?? plan.estimated_net_profit;
+  const profitDelta = fin?.profit_delta ?? plan.profit_delta;
+  const opCost = fin?.operational_cost_delta ?? plan.operational_cost_delta ?? 0;
+  const appliedCount = (plan.applied_rules || []).length;
   return (
     <button
       type="button"
@@ -516,10 +624,12 @@ function PlanCard({
         <div className="v2-kpi-main">
           <DictTip termCode="otif_rate" dictionary={dictionary} label="订单满足率" />
           <strong className="v2-kpi-value">{fmtPct(k.otif_rate)}</strong>
+          {Number.isFinite(otifDelta) && <em className={`v2-kpi-delta ${otifDelta < 0 ? 'is-down' : 'is-up'}`}>较基线 {fmtSigned(otifDelta, 2)} pp</em>}
         </div>
         <div className="v2-kpi-cell">
           <DictTip termCode="inventory_dos_days" dictionary={dictionary} label="库存天数" />
           <strong>{fmtNum(k.inventory_dos_total, 2)} 天</strong>
+          {Number.isFinite(dosDelta) && <em className={`v2-kpi-delta ${dosDelta < 0 ? 'is-down' : 'is-up'}`}>较基线 {fmtSigned(dosDelta, 2)} 天</em>}
         </div>
         <div className="v2-kpi-cell">
           <DictTip termCode="changeover_standard" dictionary={dictionary} label="换型" />
@@ -531,24 +641,215 @@ function PlanCard({
         </div>
         <div className="v2-kpi-cell">
           <DictTip termCode="net_requirement_qty" dictionary={dictionary} label="缺口" />
-          <strong>{fmtInt(k.shortage_qty)} 箱</strong>
+          <strong>{fmtInt(k.shortage_qty)} {unitLabel}</strong>
         </div>
         <div className="v2-kpi-cell">
           <DictTip termCode="usable_available_qty" dictionary={dictionary} label="期末库存" />
-          <strong>{fmtInt(k.ending_fg_inventory)} 箱</strong>
+          <strong>{fmtInt(k.ending_fg_inventory)} {unitLabel}</strong>
+        </div>
+        <div className="v2-kpi-finance" data-testid={`v2-plan-finance-${plan.label}`}>
+          {profitMode === 'NET_PROFIT' && netProfit != null ? (
+            <>
+              <span className="v2-kpi-label">预计净边际利润</span>
+              <strong>{fmtNum(netProfit, 2)} 元</strong>
+              <em className={`v2-kpi-delta ${Number(profitDelta) < 0 ? 'is-down' : 'is-up'}`}>
+                较基线 {fmtSigned(profitDelta, 2)} 元
+              </em>
+            </>
+          ) : (
+            <>
+              <span className="v2-kpi-label">运营成本影响（缺毛利单价）</span>
+              <strong>{fmtNum(opCost, 2)} 元</strong>
+              <em className="v2-kpi-delta">加班 + 换型 + 缺货违约成本</em>
+            </>
+          )}
         </div>
       </div>
       <div className="v2-plan-foot">
-        <span className="v2-plan-changed">变动工单 {fmtInt(k.changed_work_orders)} 张</span>
+        <span className="v2-plan-changed">变动工单 {fmtInt(k.changed_work_orders)} 张{appliedCount > 0 ? ` · 规则 ${appliedCount} 条` : ''}</span>
         <span className={`v2-status-pill ${ok ? 'is-ok' : 'is-fail'}`}>
-          硬约束 {ok ? '通过' : '未通过'}
+          {plan.status === 'ABSORBED' ? '缺口已吸收' : `硬约束 ${ok ? '通过' : '未通过'}`}
         </span>
       </div>
       {plan.deferred_orders.length > 0 && (
         <div className="v2-plan-deferred">顺延订单：{plan.deferred_orders.join('、')}</div>
       )}
+      {Number(plan.unscheduled_qty || 0) > 0 && (
+        <div className="v2-plan-deferred">未排缺口：{fmtInt(plan.unscheduled_qty)} {unitLabel}</div>
+      )}
     </button>
   );
+}
+
+function StagesPanel({
+  stages,
+  loading,
+  error,
+  tab,
+  setTab,
+  dictionary,
+}: {
+  stages: V2PlanningStagesData | null;
+  loading: boolean;
+  error: string;
+  tab: StageTabKey;
+  setTab: (tab: StageTabKey) => void;
+  dictionary: V2DictionaryTerm[];
+}) {
+  return (
+    <section className="v2-stages-panel" aria-label="四阶段可追溯计划明细" data-testid="v2-stages-panel">
+      <div className="v2-stages-head">
+        <div>
+          <span className="v2-eyebrow">标准四阶段可追溯</span>
+          <h3>需求来源 → 净需求 → MPS 主计划 → APS 排程</h3>
+        </div>
+        <div className="v2-brief-tabs" role="tablist" aria-label="切换四阶段明细">
+          {STAGE_TABS.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === it.key}
+              className={`v2-brief-tab ${tab === it.key ? 'is-active' : ''}`}
+              onClick={() => setTab(it.key)}
+              data-testid={`v2-stage-tab-${it.key}`}
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {loading && <div className="v2-stage-loading">四阶段明细计算中…</div>}
+      {!loading && error && <div className="v2-form-error" data-testid="v2-stages-error">{error}</div>}
+      {!loading && !error && stages && tab === 'demand' && (
+        <div className="v2-stage-body" data-testid="v2-stage-demand">
+          <div className="v2-stage-summary">
+            <span>预测合计 {fmtNum(stages.stage1_demand_sources.summary.forecast_total, 2)}</span>
+            <span>在手订单合计 {fmtNum(stages.stage1_demand_sources.summary.sales_order_open_total, 2)}</span>
+            <span>有效毛需求 {fmtNum(stages.stage1_demand_sources.summary.effective_gross_total, 2)}</span>
+            <span>MTS {stages.stage1_demand_sources.summary.mts_items.length} 个 · MTO {stages.stage1_demand_sources.summary.mto_items.length} 个</span>
+          </div>
+          <div className="v2-stage-grid">
+            {Object.values(stages.stage1_demand_sources.by_item).map((it) => (
+              <div key={it.item_code} className="v2-stage-card">
+                <div className="v2-stage-card-head">
+                  <strong>{it.item_code} · {it.item_name}</strong>
+                  <span className={`v2-stage-pill ${it.plan_mode === 'MTO' ? 'is-mto' : 'is-mts'}`}>{it.plan_mode} · 预测权重 {it.forecast_weight}</span>
+                </div>
+                <div className="v2-stage-kv">
+                  <span>预测日需求 {fmtNum(Object.values(it.forecast_daily)[0], 2)} {it.base_uom}</span>
+                  <span>有效毛需求 {fmtNum(it.effective_gross_total, 2)} {it.base_uom}</span>
+                </div>
+                <p className="v2-stage-note">{it.deduction_rule}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!loading && !error && stages && tab === 'net' && (
+        <div className="v2-stage-body" data-testid="v2-stage-net">
+          <p className="v2-stage-note">{stages.stage2_net_requirements.explanation}</p>
+          <div className="v2-table-scroll">
+            <table className="v2-data-table">
+              <thead>
+                <tr><th>物料</th><th>日期</th><th>期初可用</th><th>安全库存</th><th>在途到货</th><th>毛需求</th><th>净需求</th><th>计划产出</th><th>期末库存</th></tr>
+              </thead>
+              <tbody>
+                {Object.values(stages.stage2_net_requirements.by_item).flatMap((it) =>
+                  Object.values(it.by_date).map((row) => (
+                    <tr key={`${it.item_code}-${row.date}`}>
+                      <td>{it.item_code}</td><td>{row.date}</td><td>{fmtNum(row.opening_available, 2)}</td>
+                      <td>{fmtNum(row.safety_stock, 2)}</td><td>{fmtNum(row.in_transit_eta_arrivals, 2)}</td>
+                      <td>{fmtNum(row.gross_requirement, 2)}</td><td><strong>{fmtNum(row.net_requirement, 2)}</strong></td>
+                      <td>{fmtNum(row.planned_production, 2)}</td><td>{fmtNum(row.projected_ending_inventory, 2)} {row.base_uom}</td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {!loading && !error && stages && tab === 'mps' && (
+        <div className="v2-stage-body" data-testid="v2-stage-mps">
+          <p className="v2-stage-note">{stages.stage3_mps.balance_equation}</p>
+          <div className="v2-table-scroll">
+            <table className="v2-data-table">
+              <thead>
+                <tr><th>物料</th><th>日期</th><th>毛需求</th><th>计划产出</th><th>期末库存</th><th>安全库存</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                {Object.values(stages.stage3_mps.by_item).flatMap((it) =>
+                  Object.values(it.daily_balance).map((row) => (
+                    <tr key={`${it.item_code}-${row.date}`}>
+                      <td>{it.item_code}</td><td>{row.date}</td><td>{fmtNum(row.gross_requirement, 2)}</td>
+                      <td>{fmtNum(row.planned_production, 2)}</td><td>{fmtNum(row.projected_ending_inventory, 2)} {it.base_uom}</td>
+                      <td>{fmtNum(row.safety_stock, 2)}</td>
+                      <td>{row.below_safety_stock ? '低于安全库存' : '正常'}</td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {!loading && !error && stages && tab === 'aps' && (
+        <div className="v2-stage-body" data-testid="v2-stage-aps">
+          <div className="v2-stage-summary">
+            <span>工单 {stages.traceability.work_order_count} 张</span>
+            <span>原料缺口 {fmtNum(stages.stage4_aps.raw_material_kitting.total_shortage_kg, 2)} kg</span>
+            <span>过期拦截 {fmtNum(stages.stage4_aps.raw_material_kitting.expired_blocked_qty, 2)}</span>
+            <span>软规则命中 {stages.traceability.applied_rules.filter((r) => r.hit).length} 条</span>
+          </div>
+          {stages.five_m_one_e_warnings.length > 0 && (
+            <div className="v2-form-error">5M1E 预警：{stages.five_m_one_e_warnings.join('；')}</div>
+          )}
+          <div className="v2-table-scroll">
+            <table className="v2-data-table">
+              <thead>
+                <tr><th>产线</th><th>日期</th><th>班次</th><th>工单数</th><th>产出</th><th>负荷/净产能</th><th>加班</th><th>负荷率</th><th>换型(分)</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                {Object.values(stages.stage4_aps.by_line).flatMap((ln) =>
+                  Object.values(ln.by_date).map((day) => (
+                    <tr key={`${ln.line_code}-${day.calendar_date}`}>
+                      <td>{ln.line_code}</td><td>{day.calendar_date}</td>
+                      <td>{day.shifts.map((s) => `${s.shift_code} ${fmtNum(s.shift_hours, 1)}h`).join(' / ')}</td>
+                      <td>{day.work_orders.length}</td><td>{fmtNum(day.output_qty, 2)}</td>
+                      <td>{fmtNum(day.load_hours, 2)} / {fmtNum(day.net_available_hours, 2)} h</td>
+                      <td>{fmtNum(day.overtime_hours, 2)} h</td><td>{fmtPct(day.capacity_utilization_rate)}</td>
+                      <td>{fmtNum(day.changeover_minutes, 1)}</td>
+                      <td>{day.capacity_violation ? '超限' : '正常'}</td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="v2-stage-summary">
+            {stages.stage4_aps.routing_and_method && Object.values(stages.stage4_aps.routing_and_method).slice(0, 3).map((r) => (
+              <span key={r.primary_line + r.std_rate_per_hour}>主产线 {r.primary_line} · 节拍 {fmtNum(r.std_rate_per_hour, 1)}/{r.base_uom}·h · 换型标准 {fmtNum(r.std_changeover_minutes, 0)} 分</span>
+            ))}
+            <DictTip termCode="changeover_standard" dictionary={dictionary} label="字典口径" />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function downloadJsonPackage(pkg: V2WorkOrderPackage, filename: string): void {
+  const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // 延迟释放，避免部分浏览器在下载启动前对象 URL 失效
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function V2WorkbenchPage() {
@@ -565,15 +866,25 @@ export default function V2WorkbenchPage() {
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [exceptionBusy, setExceptionBusy] = useState(false);
   const [result, setResult] = useState<V2ExceptionResult | null>(null);
-  const [lastPayload, setLastPayload] = useState<Record<string, any> | null>(null);
+  const [lastPayload, setLastPayload] = useState<Record<string, unknown> | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<'A' | 'B' | 'C'>('C');
   const [exportBusy, setExportBusy] = useState(false);
+  const [stages, setStages] = useState<V2PlanningStagesData | null>(null);
+  const [stageTab, setStageTab] = useState<StageTabKey>('demand');
+  const [stageLoading, setStageLoading] = useState(false);
+  const [stageError, setStageError] = useState('');
+  const [baselineSnapshotId, setBaselineSnapshotId] = useState('');
+  const [baselineConfirmBusy, setBaselineConfirmBusy] = useState(false);
+  const [baselineExportBusy, setBaselineExportBusy] = useState(false);
+  const [exceptionSnapshotId, setExceptionSnapshotId] = useState('');
+  const [exceptionConfirmBusy, setExceptionConfirmBusy] = useState(false);
 
-  const initScope = useCallback(async () => {
+  const initScope = useCallback(async (signal?: AbortSignal) => {
     setScopeLoading(true);
     setError('');
     try {
-      const options = await fetchV2Scopes();
+      const options = await fetchV2Scopes(signal);
+      if (signal?.aborted) return;
       setScopeOptions(options);
       const picked = pickV2Scope(options, getExplicitV2Scope());
       if (picked) {
@@ -585,45 +896,79 @@ export default function V2WorkbenchPage() {
         setLoading(false);
       }
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setScope(null);
       setLoading(false);
       setError(e instanceof Error ? e.message : '可用账套/工厂范围加载失败');
     } finally {
-      setScopeLoading(false);
+      if (!signal?.aborted) setScopeLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void initScope();
+    const controller = new AbortController();
+    void initScope(controller.signal);
+    return () => controller.abort();
   }, [initScope]);
 
-  const loadContext = useCallback(async () => {
+  const loadContext = useCallback(async (signal?: AbortSignal) => {
     if (!scope) {
       setLoading(false);
       return;
     }
     setLoading(true);
     setError('');
+    setStageError('');
     try {
       const data = await apiGet<V2ContextData>('/v2/planning/context', {
         tenant_id: scope.tenantId,
         factory_code: scope.factoryCode,
-      });
+      }, { signal, noCache: true });
+      if (signal?.aborted) return;
       setCtx(data);
       setModeItem((prev) => {
         if (prev && data.items.some((it) => it.item_code === prev)) return prev;
         const mts = data.items.find((it) => (data.planning_modes[it.item_code]?.plan_mode || 'MTS') === 'MTS');
         return mts?.item_code || data.items[0]?.item_code || '';
       });
+      if (data.data_available !== false) {
+        setStageLoading(true);
+        try {
+          const st = await fetchV2Stages(data.tenant_id, data.factory_code, signal);
+          if (!signal?.aborted) setStages(st);
+        } catch (stageErr) {
+          if (!isAbortError(stageErr) && !signal?.aborted) {
+            setStages(null);
+            setStageError(stageErr instanceof Error ? stageErr.message : '四阶段明细加载失败');
+          }
+        } finally {
+          if (!signal?.aborted) setStageLoading(false);
+        }
+      } else {
+        setStages(null);
+        setStageLoading(false);
+      }
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setError(e instanceof Error ? e.message : '计划上下文加载失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [scope]);
 
   useEffect(() => {
-    if (scope) void loadContext();
+    if (!scope) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setResult(null);
+    setLastPayload(null);
+    setExceptionSnapshotId('');
+    setBaselineSnapshotId('');
+    setStages(null);
+    void loadContext(controller.signal);
+    return () => controller.abort();
   }, [scope, loadContext]);
 
   const handleModeSwitch = async (target: 'MTS' | 'MTO') => {
@@ -640,6 +985,9 @@ export default function V2WorkbenchPage() {
         change_summary: `v2 执行面一键切换 ${modeItem} ${current}→${target}`,
       });
       pushToast('ok', `${modeItem} 已切换为 ${target}（控制面版本 v${res?.version?.version_no ?? '-'}）`);
+      setResult(null);
+      setExceptionSnapshotId('');
+      setBaselineSnapshotId('');
       await loadContext();
     } catch (e) {
       pushToast('err', e instanceof Error ? e.message : '计划模式切换失败');
@@ -648,13 +996,14 @@ export default function V2WorkbenchPage() {
     }
   };
 
-  const handleExceptionSubmit = async (payload: Record<string, any>) => {
+  const handleExceptionSubmit = async (payload: Record<string, unknown>) => {
     setExceptionBusy(true);
     try {
       const data = await apiPost<V2ExceptionResult>('/v2/planning/exception', payload);
       setResult(data);
       setLastPayload(payload);
       setSelectedPlan(data.recommended_plan || 'C');
+      setExceptionSnapshotId('');
       setModalType(null);
       setAiModalOpen(false);
       pushToast('ok', '三方案已生成：已按交期、成本换型与平衡目标完成确定性求解');
@@ -665,23 +1014,85 @@ export default function V2WorkbenchPage() {
     }
   };
 
+  const selectPlan = (label: 'A' | 'B' | 'C') => {
+    setSelectedPlan(label);
+    setExceptionSnapshotId('');
+  };
+
+  const handleConfirmBaseline = async () => {
+    if (!ctx) return;
+    setBaselineConfirmBusy(true);
+    try {
+      const res = await apiPost<V2SnapshotConfirmResult>('/v2/planning/confirm', {
+        tenant_id: ctx.tenant_id,
+        factory_code: ctx.factory_code,
+        plan_type: 'BASELINE',
+      });
+      setBaselineSnapshotId(res.snapshot_id);
+      pushToast('ok', `标准基线已锁定快照 ${res.snapshot_id}（${res.work_order_count} 张工单）`);
+    } catch (e) {
+      pushToast('err', e instanceof Error ? e.message : '基线快照锁定失败');
+    } finally {
+      setBaselineConfirmBusy(false);
+    }
+  };
+
+  const handleExportBaselineSnapshot = async () => {
+    if (!baselineSnapshotId) return;
+    setBaselineExportBusy(true);
+    try {
+      const pkg = await apiGet<V2WorkOrderPackage>(
+        `/v2/planning/snapshots/${encodeURIComponent(baselineSnapshotId)}/export`,
+        undefined,
+        { noCache: true },
+      );
+      downloadJsonPackage(pkg, `SCM_v2_标准工单包_基线_${baselineSnapshotId}.json`);
+      pushToast('ok', `基线锁定快照已原样导出（${pkg.work_order_count ?? 0} 张工单，不重跑求解器）`);
+    } catch (e) {
+      pushToast('err', e instanceof Error ? e.message : '基线快照导出失败');
+    } finally {
+      setBaselineExportBusy(false);
+    }
+  };
+
+  const handleConfirmException = async () => {
+    if (!result || !lastPayload || !ctx) return;
+    setExceptionConfirmBusy(true);
+    try {
+      const res = await apiPost<V2SnapshotConfirmResult>('/v2/planning/confirm', {
+        ...lastPayload,
+        tenant_id: ctx.tenant_id,
+        factory_code: ctx.factory_code,
+        plan_type: 'EXCEPTION',
+        plan_label: selectedPlan,
+      });
+      setExceptionSnapshotId(res.snapshot_id);
+      pushToast('ok', `方案 ${selectedPlan} 已锁定快照 ${res.snapshot_id}`);
+    } catch (e) {
+      pushToast('err', e instanceof Error ? e.message : '方案快照锁定失败');
+    } finally {
+      setExceptionConfirmBusy(false);
+    }
+  };
+
   const handleExport = async () => {
     if (!result || !lastPayload) return;
     setExportBusy(true);
     try {
-      const pkg = await apiPost<Record<string, any>>('/v2/planning/exception/export', {
-        ...lastPayload,
-        plan_label: selectedPlan,
-      });
-      const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `SCM_v2_标准工单包_方案${selectedPlan}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      let pkg: V2WorkOrderPackage;
+      if (exceptionSnapshotId) {
+        pkg = await apiGet<V2WorkOrderPackage>(
+          `/v2/planning/snapshots/${encodeURIComponent(exceptionSnapshotId)}/export`,
+          undefined,
+          { noCache: true },
+        );
+      } else {
+        pkg = await apiPost<V2WorkOrderPackage>('/v2/planning/exception/export', {
+          ...lastPayload,
+          plan_label: selectedPlan,
+        });
+      }
+      downloadJsonPackage(pkg, `SCM_v2_标准工单包_方案${selectedPlan}.json`);
       pushToast('ok', `方案 ${selectedPlan} 标准可执行工单包已导出（${pkg.work_order_count ?? 0} 张工单）`);
     } catch (e) {
       pushToast('err', e instanceof Error ? e.message : '工单包导出失败');
@@ -693,6 +1104,8 @@ export default function V2WorkbenchPage() {
   const kpi = ctx?.baseline_kpi;
   const dictionary = ctx?.dictionary || [];
   const selectedPlanData = result?.plans?.[selectedPlan];
+  const unitLabel = aggregateUnit(ctx);
+  const resultUnit = unitForItem(ctx, result?.parsed_event?.item_code);
   const eventLabel = result ? (ctx?.exception_templates.find((t) => t.event_type === result.event_type)?.label || EXCEPTION_LABEL[result.event_type] || result.event_type) : '';
 
   return (
@@ -710,10 +1123,11 @@ export default function V2WorkbenchPage() {
             <select
               className="v2-select v2-scope-select"
               aria-label="切换账套与工厂"
-              value={`${scope.tenantId}::${scope.factoryCode}`}
+              value={String(Math.max(0, scopeOptions.findIndex((o) => o.tenant_id === scope.tenantId && o.factory_code === scope.factoryCode)))}
               onChange={(e) => {
-                const [tenantId, factoryCode] = e.target.value.split('::');
-                const next = { tenantId, factoryCode };
+                const picked = scopeOptions[Number(e.target.value)];
+                if (!picked) return;
+                const next = { tenantId: picked.tenant_id, factoryCode: picked.factory_code };
                 rememberV2Scope(next);
                 setResult(null);
                 setSelectedPlan('C');
@@ -721,8 +1135,8 @@ export default function V2WorkbenchPage() {
               }}
               data-testid="v2-scope-select"
             >
-              {scopeOptions.map((o) => (
-                <option key={`${o.tenant_id}::${o.factory_code}`} value={`${o.tenant_id}::${o.factory_code}`}>
+              {scopeOptions.map((o, idx) => (
+                <option key={`${idx}-${o.tenant_id}-${o.factory_code}`} value={String(idx)}>
                   {o.label || `${o.tenant_id} / ${o.factory_code}`}
                 </option>
               ))}
@@ -739,8 +1153,7 @@ export default function V2WorkbenchPage() {
         <div className="v2-state-card is-error">
           <strong>{scope ? '计划上下文加载失败' : '可用账套与工厂加载失败'}</strong>
           <span>{error}</span>
-          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void (scope ? loadContext() : initScope())}>重试</button>
-        </div>
+          <button type="button" className="v2-btn v2-btn-primary" onClick={() => void (scope ? loadContext() : initScope())}>重试</button>        </div>
       )}
       {!scopeLoading && !loading && !error && !scope && (
         <div className="v2-empty-stage">
@@ -820,11 +1233,36 @@ export default function V2WorkbenchPage() {
                 </div>
                 <div className="v2-baseline-kpi">
                   <DictTip termCode="usable_available_qty" dictionary={dictionary} label="期末成品库存" />
-                  <strong>{fmtInt(kpi.ending_fg_inventory)} 箱</strong>
+                  <strong>{fmtInt(kpi.ending_fg_inventory)} {unitLabel}</strong>
                 </div>
               </div>
             </section>
           )}
+
+          <section className="v2-baseline-lockbar" aria-label="标准排程确认与锁定导出">
+            <div>
+              <span className="v2-eyebrow">主线一 · 标准四阶段与基线锁定</span>
+              <div className="v2-export-sub">确认本次排程后锁定不可变快照，ERP/MES 标准工单包按锁定快照原样导出，不再重跑求解器。</div>
+              {baselineSnapshotId && <div className="v2-snapshot-chip" data-testid="v2-baseline-snapshot-id">已锁定快照：{baselineSnapshotId}</div>}
+            </div>
+            <div className="v2-baseline-actions">
+              <button type="button" className="v2-btn v2-btn-ghost" onClick={() => void handleConfirmBaseline()} disabled={baselineConfirmBusy} data-testid="v2-baseline-confirm">
+                {baselineConfirmBusy ? '锁定中…' : '确认本次排程并锁定快照'}
+              </button>
+              <button type="button" className="v2-btn v2-btn-primary" onClick={() => void handleExportBaselineSnapshot()} disabled={!baselineSnapshotId || baselineExportBusy} data-testid="v2-baseline-export">
+                {baselineExportBusy ? '导出中…' : '一键导出标准工单包（ERP/MES）'}
+              </button>
+            </div>
+          </section>
+
+          <StagesPanel
+            stages={stages}
+            loading={stageLoading}
+            error={stageError}
+            tab={stageTab}
+            setTab={setStageTab}
+            dictionary={dictionary}
+          />
 
           {!result && (
             <section className="v2-empty-stage">
@@ -852,10 +1290,14 @@ export default function V2WorkbenchPage() {
                 <span className="v2-event-chip" data-testid="v2-event-summary">
                   {result.parsed_event?.item_code ? `${result.parsed_event.item_code} · ` : ''}
                   {result.parsed_event?.line_code ? `${result.parsed_event.line_code} · ` : ''}
-                  {result.parsed_event?.affected_qty != null ? `${fmtInt(result.parsed_event.affected_qty)} 箱 · ` : ''}
+                  {result.parsed_event?.affected_qty != null ? `${fmtInt(result.parsed_event.affected_qty)} ${resultUnit} · ` : ''}
                   {result.parsed_event?.due_date ? `交期 ${result.parsed_event.due_date}` : ''}
-                  {result.event_type === 'LINE_OUTAGE' && result.outage_window_output_and_load === 0 ? '停机窗口零产出' : ''}
+                  {result.event_type === 'LINE_OUTAGE' && (result.disruption_mode === 'DERATING' || result.parsed_event?.disruption_mode === 'DERATING')
+                    ? `降载 ${Math.round(Number(result.capacity_ratio ?? result.parsed_event?.capacity_ratio ?? 0.5) * 100)}%`
+                    : ''}
+                  {result.event_type === 'LINE_OUTAGE' && result.outage_window_output_and_load === 0 && result.disruption_mode !== 'DERATING' ? '停机窗口零产出' : ''}
                   {result.event_type === 'RM_QC_REJECT' && result.pre_replan_blocked ? `重排前缺口 ${result.pre_replan_blocked.shortage_kg}kg` : ''}
+                  {result.event_type === 'RM_QC_REJECT' && result.status === 'ABSORBED' ? ' · 缺口已吸收' : ''}
                 </span>
               </section>
 
@@ -867,7 +1309,9 @@ export default function V2WorkbenchPage() {
                     selected={selectedPlan === label}
                     recommended={result.recommended_plan === label}
                     dictionary={dictionary}
-                    onSelect={() => setSelectedPlan(label)}
+                    baselineKpi={kpi ?? null}
+                    unitLabel={unitLabel}
+                    onSelect={() => selectPlan(label)}
                   />
                 ))}
               </section>
@@ -886,7 +1330,7 @@ export default function V2WorkbenchPage() {
                         role="tab"
                         aria-selected={selectedPlan === label}
                         className={`v2-brief-tab ${selectedPlan === label ? 'is-active' : ''}`}
-                        onClick={() => setSelectedPlan(label)}
+                        onClick={() => selectPlan(label)}
                         data-testid={`v2-brief-tab-${label}`}
                       >
                         方案 {label}
@@ -923,16 +1367,36 @@ export default function V2WorkbenchPage() {
                   <div className="v2-export-sub">
                     含 {selectedPlanData?.work_order_package?.work_order_count ?? 0} 张工单 · 硬约束 {selectedPlanData?.hard_constraints === 'OK' ? '通过' : '未通过'} · 仅输出标准包，不直写外部系统
                   </div>
+                  {exceptionSnapshotId && (
+                    <div className="v2-snapshot-chip" data-testid="v2-exception-snapshot-id">已锁定快照：{exceptionSnapshotId}</div>
+                  )}
+                  {selectedPlanData && Number(selectedPlanData.unscheduled_qty || 0) > 0 && (
+                    <div className="v2-form-error" data-testid="v2-partial-suggestions">
+                      部分满足：未排缺口 {fmtInt(selectedPlanData.unscheduled_qty)} {unitLabel}；
+                      建议：{(selectedPlanData.scheduling_suggestions || []).join('；') || '评估跨线补产或加班'}
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="v2-btn v2-btn-primary v2-btn-export"
-                  onClick={() => void handleExport()}
-                  disabled={exportBusy}
-                  data-testid="v2-export-package"
-                >
-                  {exportBusy ? '导出中…' : '一键导出标准可执行工单包'}
-                </button>
+                <div className="v2-baseline-actions">
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-ghost"
+                    onClick={() => void handleConfirmException()}
+                    disabled={exceptionConfirmBusy || exportBusy}
+                    data-testid="v2-exception-confirm"
+                  >
+                    {exceptionConfirmBusy ? '锁定中…' : '确认选中方案并锁定快照'}
+                  </button>
+                  <button
+                    type="button"
+                    className="v2-btn v2-btn-primary v2-btn-export"
+                    onClick={() => void handleExport()}
+                    disabled={exportBusy}
+                    data-testid="v2-export-package"
+                  >
+                    {exportBusy ? '导出中…' : '一键导出标准工单包（ERP/MES）'}
+                  </button>
+                </div>
               </section>
             </>
           )}

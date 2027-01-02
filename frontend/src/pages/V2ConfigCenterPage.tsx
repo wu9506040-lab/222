@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiGet, apiPost } from '../api/client';
+import { apiGet, apiPost, isAbortError } from '../api/client';
 import { useAppContext } from '../store/AppContext';
-import { fetchV2Scopes, fmtNum, getExplicitV2Scope, pickV2Scope, rememberV2Scope, type V2AiRuleCompileResult, type V2ContextData, type V2DictionaryTerm, type V2ExperienceRule, type V2Scope } from '../utils/v2Api';
+import {
+  fetchV2Scopes,
+  fmtNum,
+  getExplicitV2Scope,
+  pickV2Scope,
+  rememberV2Scope,
+  type V2AiRuleCompileResult,
+  type V2ContextData,
+  type V2ControlPlaneVersion,
+  type V2DictionaryTerm,
+  type V2ExperienceRule,
+  type V2Scope,
+  type V2ScopeOption,
+} from '../utils/v2Api';
 
 interface LineSummary {
   line_code: string;
@@ -22,6 +35,71 @@ interface MaintenanceWindow {
 
 interface RuleActionRes {
   status?: string;
+}
+
+interface DictionaryPreview {
+  term_code?: string;
+  old_value?: number | null;
+  new_value?: number | null;
+  delta?: number | null;
+  delta_pp?: number | null;
+  by_item?: Record<string, number>;
+  no_data?: boolean;
+  reason?: string;
+  message?: string;
+  window_start?: string;
+  window_end?: string;
+  supported_metrics?: { term_code: string; display_name_zh: string }[];
+}
+
+interface DictionaryDraftRes {
+  draft?: V2DictionaryTerm;
+  preview?: DictionaryPreview;
+}
+
+interface Constraints5M1E {
+  oee_factor?: Record<string, number>;
+  fefo?: boolean;
+  safety_stock_mode?: string;
+  [key: string]: unknown;
+}
+
+interface ShiftsCalendar {
+  week_pattern?: Array<{ weekday?: number; shift_hours?: number; overtime_cap_hours?: number }>;
+  maintenance_windows?: MaintenanceWindow[];
+  shutdown_days?: string[];
+  [key: string]: unknown;
+}
+
+interface PlanningModePayload {
+  default_plan_mode?: string;
+  sku_overrides?: Record<string, string>;
+}
+
+interface LinesPayload {
+  lines?: LineSummary[];
+}
+
+function useModalEscape(open: boolean, busy: boolean, onClose: () => void, ref: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const onDown = (e: MouseEvent) => {
+      const node = ref.current;
+      if (!busy && node && e.target instanceof Node && !node.contains(e.target)) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open, busy, onClose, ref]);
 }
 
 const DOMAIN_LABEL: Record<string, string> = {
@@ -54,10 +132,11 @@ function ControlPlaneModal({
   onDone,
 }: {
   ctx: V2ContextData;
-  versions: Record<string, any>[];
+  versions: V2ControlPlaneVersion[];
   onClose: () => void;
   onDone: () => void;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const [domain, setDomain] = useState('PLANNING_MODE');
   const [effectiveFrom, setEffectiveFrom] = useState(ctx.window.plan_start);
   const [summary, setSummary] = useState('配置中心新建版本');
@@ -65,6 +144,7 @@ function ControlPlaneModal({
   const [payloadText, setPayloadText] = useState(prettyJson(active?.payload_json || {}));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useModalEscape(true, busy, onClose, modalRef);
 
   const changeDomain = (next: string) => {
     setDomain(next);
@@ -75,10 +155,11 @@ function ControlPlaneModal({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    let payload: Record<string, any>;
+    let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(payloadText);
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('必须为 JSON 对象');
+      const parsed: unknown = JSON.parse(payloadText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('必须为 JSON 对象');
+      payload = parsed as Record<string, unknown>;
     } catch (err) {
       setError(`payload JSON 非法：${err instanceof Error ? err.message : '解析失败'}`);
       return;
@@ -103,7 +184,7 @@ function ControlPlaneModal({
 
   return (
     <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="新建控制面配置版本" data-testid="v2-cp-modal">
+      <div ref={modalRef} className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="新建控制面配置版本" data-testid="v2-cp-modal">
         <div className="v2-modal-head">
           <div><span className="v2-eyebrow">版本化配置</span><h2>新建控制面配置版本</h2></div>
           <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={busy}>×</button>
@@ -151,30 +232,37 @@ function DictionaryModal({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const isPlainTerm = String(term.term_category || '').toUpperCase() === 'TERM' && !String(term.formula_expression || '').trim();
   const [displayName, setDisplayName] = useState(term.display_name_zh || term.term_code);
   const [explanation, setExplanation] = useState(term.plain_explanation_zh || '');
   const [formula, setFormula] = useState(term.formula_expression || '');
   const [effectiveFrom, setEffectiveFrom] = useState(ctx.window.plan_start);
   const [dateTo, setDateTo] = useState(ctx.window.snapshot_date);
-  const [preview, setPreview] = useState<Record<string, any> | null>(null);
+  const [preview, setPreview] = useState<DictionaryPreview | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useModalEscape(true, busy, onClose, modalRef);
 
   const runPreview = async () => {
     setError('');
+    if (isPlainTerm) {
+      setError('纯术语词条仅维护白话释义，不执行 30 天历史公式回测');
+      return;
+    }
     if (!formula.trim()) {
       setError('公式不能为空');
       return;
     }
     setBusy(true);
     try {
-      const data = await apiGet<Record<string, any>>(`/v2/dictionary/terms/${encodeURIComponent(term.term_code)}/preview`, {
+      const data = await apiGet<DictionaryPreview>(`/v2/dictionary/terms/${encodeURIComponent(term.term_code)}/preview`, {
         tenant_id: ctx.tenant_id,
         candidate_formula_expression: formula,
         date_to: dateTo,
         days: 30,
-      });
+      }, { noCache: true });
       setPreview(data);
       setConfirmed(false);
     } catch (err) {
@@ -186,25 +274,32 @@ function DictionaryModal({
 
   const persist = async (activate: boolean) => {
     setError('');
-    if (activate && !preview) {
-      setError('请先试算 30 天历史影响并确认后再生效');
+    if (!explanation.trim()) {
+      setError('业务白话释义不能为空');
       return;
     }
-    if (activate && preview?.no_data) {
-      setError('当前没有足够历史数据，无法确认生效');
-      return;
-    }
-    if (activate && !confirmed) {
-      setError('请先勾选确认 30 天历史影响与生效日期');
-      return;
+    if (!isPlainTerm) {
+      if (activate && !preview) {
+        setError('请先试算 30 天历史影响并确认后再生效');
+        return;
+      }
+      if (activate && preview?.no_data) {
+        setError('当前没有足够历史数据，无法确认生效');
+        return;
+      }
+      if (activate && !confirmed) {
+        setError('请先勾选确认 30 天历史影响与生效日期');
+        return;
+      }
     }
     setBusy(true);
     try {
-      const draftRes = await apiPost<Record<string, any>>(`/v2/dictionary/terms/${encodeURIComponent(term.term_code)}/drafts`, {
+      const draftRes = await apiPost<DictionaryDraftRes>(`/v2/dictionary/terms/${encodeURIComponent(term.term_code)}/drafts`, {
         tenant_id: ctx.tenant_id,
         display_name_zh: displayName,
         plain_explanation_zh: explanation,
-        formula_expression: formula,
+        formula_expression: isPlainTerm ? '' : formula,
+        term_category: term.term_category || undefined,
         effective_from: effectiveFrom,
         date_to: dateTo,
         days: 30,
@@ -225,12 +320,14 @@ function DictionaryModal({
     }
   };
 
+  const activateDisabled = busy || (!isPlainTerm && (!preview || !confirmed || Boolean(preview.no_data)));
+
   return (
     <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label={`编辑业务数据字典：${term.term_code}`} data-testid="v2-dict-modal">
+      <div ref={modalRef} className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label={`编辑业务数据字典：${term.term_code}`} data-testid="v2-dict-modal">
         <div className="v2-modal-head">
           <div>
-            <span className="v2-eyebrow">业务数据字典 · 可配公式</span>
+            <span className="v2-eyebrow">{isPlainTerm ? '业务数据字典 · 纯术语白话释义' : '业务数据字典 · 可配公式'}</span>
             <h2>{term.term_code} · {term.display_name_zh}</h2>
           </div>
           <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={busy}>×</button>
@@ -250,24 +347,32 @@ function DictionaryModal({
             <span>业务白话说明（主界面悬停提示读取此字段）</span>
             <input className="v2-input" value={explanation} onChange={(e) => setExplanation(e.target.value)} data-testid="v2-dict-explanation" />
           </label>
-          <label className="v2-field">
-            <span>公式表达式</span>
-            <textarea className="v2-textarea" rows={3} value={formula} onChange={(e) => setFormula(e.target.value)} placeholder="例如 SUM(on_time_qty) / SUM(shipped_qty)" data-testid="v2-dict-formula" />
-          </label>
-          <div className="v2-field-row">
-            <label className="v2-field">
-              <span>历史窗口截止日</span>
-              <input className="v2-input" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-            </label>
-            <div className="v2-field v2-field-btn-align">
-              <span>30 天历史影响</span>
-              <button type="button" className="v2-btn" onClick={() => void runPreview()} disabled={busy} data-testid="v2-dict-preview-btn">
-                {busy ? '试算中…' : '试算 30 天历史影响'}
-              </button>
-            </div>
-          </div>
+          {!isPlainTerm && (
+            <>
+              <label className="v2-field">
+                <span>公式表达式</span>
+                <textarea className="v2-textarea" rows={3} value={formula} onChange={(e) => setFormula(e.target.value)} placeholder="例如 SUM(on_time_qty) / SUM(shipped_qty)" data-testid="v2-dict-formula" />
+              </label>
+              <div className="v2-field-row">
+                <label className="v2-field">
+                  <span>历史窗口截止日</span>
+                  <input className="v2-input" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+                </label>
+                <div className="v2-field v2-field-btn-align">
+                  <span>30 天历史影响</span>
+                  <button type="button" className="v2-btn" onClick={() => void runPreview()} disabled={busy} data-testid="v2-dict-preview-btn">
+                    {busy ? '试算中…' : '试算 30 天历史影响'}
+                  </button>
+                </div>
+              </div>
+              <div className="v2-field-note">当前支持 30 天历史回测的指标：otif_rate（OTIF 准时足量交付率）；其他指标将返回明确的不支持提示。</div>
+            </>
+          )}
+          {isPlainTerm && (
+            <div className="v2-field-note" data-testid="v2-dict-plain-term-note">该词条为纯术语（TERM），仅维护白话释义；公式编辑与 30 天历史影响预览已隐藏，保存后直接生成新版本。</div>
+          )}
 
-          {preview && (
+          {!isPlainTerm && preview && (
             <div className="v2-preview-box" data-testid="v2-dict-preview">
               <div className="v2-preview-head">
                 <strong>30 天历史影响预览</strong>
@@ -284,9 +389,9 @@ function DictionaryModal({
                     <div><span>候选公式值</span><strong>{fmtNum(preview.new_value, 4)}</strong></div>
                     <div><span>变化</span><strong className={Number(preview.delta) < 0 ? 'v2-delta-down' : 'v2-delta-up'}>{fmtNum(preview.delta, 4)} / {fmtNum(preview.delta_pp, 2)} pp</strong></div>
                   </div>
-                  {preview.by_item && Object.keys(preview.by_item as Record<string, number>).length > 0 && (
+                  {preview.by_item && Object.keys(preview.by_item).length > 0 && (
                     <div className="v2-preview-items">
-                      {Object.entries(preview.by_item as Record<string, number>).map(([sku, val]) => (
+                      {Object.entries(preview.by_item).map(([sku, val]) => (
                         <span key={sku} className="v2-chip">{sku} · {fmtNum(val, 2)}</span>
                       ))}
                     </div>
@@ -302,9 +407,9 @@ function DictionaryModal({
           {error && <div className="v2-form-error">{error}</div>}
           <div className="v2-modal-actions">
             <button type="button" className="v2-btn v2-btn-ghost" onClick={onClose} disabled={busy}>取消</button>
-            <button type="button" className="v2-btn" onClick={() => void persist(false)} disabled={busy} data-testid="v2-dict-save-draft">仅保存草稿</button>
-            <button type="button" className="v2-btn v2-btn-primary" onClick={() => void persist(true)} disabled={busy || !preview || !confirmed || Boolean(preview.no_data)} data-testid="v2-dict-activate-btn" title={!preview ? '请先试算 30 天历史影响' : preview.no_data ? '暂无历史数据，无法确认生效' : !confirmed ? '请勾选确认' : ''}>
-              确认生效
+            {!isPlainTerm && <button type="button" className="v2-btn" onClick={() => void persist(false)} disabled={busy} data-testid="v2-dict-save-draft">仅保存草稿</button>}
+            <button type="button" className="v2-btn v2-btn-primary" onClick={() => void persist(true)} disabled={activateDisabled} data-testid="v2-dict-activate-btn" title={!isPlainTerm && !preview ? '请先试算 30 天历史影响' : !isPlainTerm && preview?.no_data ? '暂无历史数据，无法确认生效' : !isPlainTerm && !confirmed ? '请勾选确认' : ''}>
+              {isPlainTerm ? '保存白话释义并生效' : '确认生效'}
             </button>
           </div>
         </div>
@@ -322,11 +427,13 @@ function AiRuleDialog({
   onClose: () => void;
   onDone: (message: string) => void;
 }) {
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [compiled, setCompiled] = useState<V2AiRuleCompileResult | null>(null);
   const [ruleCode, setRuleCode] = useState('');
   const [error, setError] = useState('');
+  useModalEscape(true, busy, onClose, modalRef);
 
   const runCompile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -393,7 +500,7 @@ function AiRuleDialog({
 
   return (
     <div className="v2-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话沉淀经验" data-testid="v2-ai-rule-modal">
+      <div ref={modalRef} className="v2-modal v2-modal-lg" role="dialog" aria-modal="true" aria-label="一句话沉淀经验" data-testid="v2-ai-rule-modal">
         <div className="v2-modal-head">
           <div><span className="v2-eyebrow">神经符号 AI 入口</span><h2>一句话沉淀经验</h2></div>
           <button type="button" className="v2-icon-btn" aria-label="关闭" onClick={onClose} disabled={busy}>×</button>
@@ -463,14 +570,15 @@ function AiRuleDialog({
 export default function V2ConfigCenterPage() {
   const { pushToast } = useAppContext();
   const [scope, setScope] = useState<V2Scope | null>(null);
+  const [scopeOptions, setScopeOptions] = useState<V2ScopeOption[]>([]);
   const [scopeLoading, setScopeLoading] = useState(true);
   const [ctx, setCtx] = useState<V2ContextData | null>(null);
-  const [versions, setVersions] = useState<Record<string, any>[]>([]);
+  const [versions, setVersions] = useState<V2ControlPlaneVersion[]>([]);
   const [terms, setTerms] = useState<V2DictionaryTerm[]>([]);
   const [rules, setRules] = useState<V2ExperienceRule[]>([]);
   const [activeLines, setActiveLines] = useState<LineSummary[]>([]);
-  const [activeConstraints, setActiveConstraints] = useState<Record<string, any>>({});
-  const [activeShifts, setActiveShifts] = useState<Record<string, any>>({});
+  const [activeConstraints, setActiveConstraints] = useState<Constraints5M1E>({});
+  const [activeShifts, setActiveShifts] = useState<ShiftsCalendar>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cpModalOpen, setCpModalOpen] = useState(false);
@@ -478,11 +586,13 @@ export default function V2ConfigCenterPage() {
   const [aiRuleOpen, setAiRuleOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
 
-  const initScope = useCallback(async () => {
+  const initScope = useCallback(async (signal?: AbortSignal) => {
     setScopeLoading(true);
     setError('');
     try {
-      const options = await fetchV2Scopes();
+      const options = await fetchV2Scopes(signal);
+      if (signal?.aborted) return;
+      setScopeOptions(options);
       const picked = pickV2Scope(options, getExplicitV2Scope());
       if (picked) {
         rememberV2Scope(picked);
@@ -493,19 +603,22 @@ export default function V2ConfigCenterPage() {
         setLoading(false);
       }
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setScope(null);
       setLoading(false);
       setError(e instanceof Error ? e.message : '可用账套/工厂范围加载失败');
     } finally {
-      setScopeLoading(false);
+      if (!signal?.aborted) setScopeLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void initScope();
+    const controller = new AbortController();
+    void initScope(controller.signal);
+    return () => controller.abort();
   }, [initScope]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
     if (!scope) {
       setLoading(false);
       return;
@@ -516,17 +629,19 @@ export default function V2ConfigCenterPage() {
       const context = await apiGet<V2ContextData>('/v2/planning/context', {
         tenant_id: scope.tenantId,
         factory_code: scope.factoryCode,
-      });
+      }, { signal, noCache: true });
+      if (signal?.aborted) return;
       setCtx(context);
       const eff = context.window.plan_start;
       const [v, t, r, lines, cons, shifts] = await Promise.all([
-        apiGet<Record<string, any>[]>('/v2/control-plane/versions', { tenant_id: scope.tenantId }),
-        apiGet<V2DictionaryTerm[]>('/v2/dictionary/terms', { tenant_id: scope.tenantId }),
-        apiGet<V2ExperienceRule[]>('/v2/experience-rules', { tenant_id: scope.tenantId }),
-        apiGet<LineSummary[]>('/v2/control-plane/lines', { tenant_id: scope.tenantId, effective_on: eff }),
-        apiGet<Record<string, any>>('/v2/control-plane/constraints', { tenant_id: scope.tenantId, effective_on: eff }),
-        apiGet<Record<string, any>>('/v2/control-plane/shifts', { tenant_id: scope.tenantId, effective_on: eff }),
+        apiGet<V2ControlPlaneVersion[]>('/v2/control-plane/versions', { tenant_id: scope.tenantId }, { signal, noCache: true }),
+        apiGet<V2DictionaryTerm[]>('/v2/dictionary/terms', { tenant_id: scope.tenantId }, { signal, noCache: true }),
+        apiGet<V2ExperienceRule[]>('/v2/experience-rules', { tenant_id: scope.tenantId }, { signal, noCache: true }),
+        apiGet<LineSummary[]>('/v2/control-plane/lines', { tenant_id: scope.tenantId, effective_on: eff }, { signal, noCache: true }),
+        apiGet<Constraints5M1E>('/v2/control-plane/constraints', { tenant_id: scope.tenantId, effective_on: eff }, { signal, noCache: true }),
+        apiGet<ShiftsCalendar>('/v2/control-plane/shifts', { tenant_id: scope.tenantId, effective_on: eff }, { signal, noCache: true }),
       ]);
+      if (signal?.aborted) return;
       setVersions(Array.isArray(v) ? v : []);
       setTerms(Array.isArray(t) ? t : []);
       setRules(Array.isArray(r) ? r : []);
@@ -534,14 +649,21 @@ export default function V2ConfigCenterPage() {
       setActiveConstraints(cons && typeof cons === 'object' ? cons : {});
       setActiveShifts(shifts && typeof shifts === 'object' ? shifts : {});
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setError(e instanceof Error ? e.message : '配置中心数据加载失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [scope]);
 
   useEffect(() => {
-    if (scope) void loadAll();
+    if (!scope) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, [scope, loadAll]);
 
   const activateVersion = async (domain: string, versionNo: number) => {
@@ -586,6 +708,20 @@ export default function V2ConfigCenterPage() {
     }
   };
 
+  const disableRule = async (ruleCode: string) => {
+    if (!ctx) return;
+    setActionBusy(`disable-${ruleCode}`);
+    try {
+      await apiPost<RuleActionRes>(`/v2/experience-rules/${encodeURIComponent(ruleCode)}/disable?tenant_id=${encodeURIComponent(ctx.tenant_id)}`, {});
+      pushToast('ok', `规则 ${ruleCode} 已停用，不再参与排程软评分`);
+      await loadAll();
+    } catch (e) {
+      pushToast('err', e instanceof Error ? e.message : '规则停用失败');
+    } finally {
+      setActionBusy('');
+    }
+  };
+
   const groupedTerms = useMemo(() => {
     return [...terms].sort((a, b) => `${a.term_code}-${String(a.version_no).padStart(3, '0')}`.localeCompare(`${b.term_code}-${String(b.version_no).padStart(3, '0')}`));
   }, [terms]);
@@ -595,12 +731,19 @@ export default function V2ConfigCenterPage() {
     const v = activeVersionOf(domain);
     return v?.version_no != null ? `v${v.version_no}` : '未配置';
   };
+  const linesPayload = (activeVersionOf('LINES')?.payload_json || {}) as LinesPayload;
+  const planningPayload = (activeVersionOf('PLANNING_MODE')?.payload_json || {}) as PlanningModePayload;
   const lineSummaries: LineSummary[] = activeLines.length
     ? activeLines
-    : ((activeVersionOf('LINES')?.payload_json?.lines || []) as LineSummary[]);
-  const maintenanceWindows: MaintenanceWindow[] = Array.isArray(activeShifts?.maintenance_windows)
-    ? (activeShifts.maintenance_windows as MaintenanceWindow[])
+    : (Array.isArray(linesPayload.lines) ? linesPayload.lines : []);
+  const weekPattern = Array.isArray(activeShifts.week_pattern) ? activeShifts.week_pattern : [];
+  const maintenanceWindows: MaintenanceWindow[] = Array.isArray(activeShifts.maintenance_windows)
+    ? activeShifts.maintenance_windows
     : [];
+  const shutdownDays = Array.isArray(activeShifts.shutdown_days) ? activeShifts.shutdown_days : [];
+  const oeeFactor = activeConstraints.oee_factor && typeof activeConstraints.oee_factor === 'object'
+    ? activeConstraints.oee_factor
+    : {};
 
   return (
     <div className="v2-page" data-testid="v2-config-center">
@@ -613,6 +756,27 @@ export default function V2ConfigCenterPage() {
           </div>
         </div>
         <div className="v2-topbar-right">
+          {scopeOptions.length > 1 && scope && (
+            <select
+              className="v2-select v2-scope-select"
+              aria-label="切换账套与工厂"
+              value={String(Math.max(0, scopeOptions.findIndex((o) => o.tenant_id === scope.tenantId && o.factory_code === scope.factoryCode)))}
+              onChange={(e) => {
+                const picked = scopeOptions[Number(e.target.value)];
+                if (!picked) return;
+                const next = { tenantId: picked.tenant_id, factoryCode: picked.factory_code };
+                rememberV2Scope(next);
+                setScope(next);
+              }}
+              data-testid="v2-config-scope-select"
+            >
+              {scopeOptions.map((o, idx) => (
+                <option key={`${idx}-${o.tenant_id}-${o.factory_code}`} value={String(idx)}>
+                  {o.label || `${o.tenant_id} / ${o.factory_code}`}
+                </option>
+              ))}
+            </select>
+          )}
           <Link to="/v2" className="v2-link-btn" data-testid="v2-back-workbench">← 返回计划执行台</Link>
         </div>
       </div>
@@ -672,33 +836,33 @@ export default function V2ConfigCenterPage() {
               <div className="v2-cp-card">
                 <div className="v2-cp-card-head"><span>班次日历</span><span className="v2-chip">{versionLabel('SHIFTS_CALENDAR')}</span></div>
                 <div className="v2-cp-list">
-                  {Array.isArray(activeShifts?.week_pattern) ? (
-                    <div className="v2-cp-row"><strong>周班次</strong><span>{activeShifts.week_pattern.length} 个工作日模板 · 标准 {fmtNum(activeShifts.week_pattern[0]?.shift_hours, 1)}h / 加班上限 {fmtNum(activeShifts.week_pattern[0]?.overtime_cap_hours, 1)}h</span></div>
+                  {weekPattern.length > 0 ? (
+                    <div className="v2-cp-row"><strong>周班次</strong><span>{weekPattern.length} 个工作日模板 · 标准 {fmtNum(weekPattern[0]?.shift_hours, 1)}h / 加班上限 {fmtNum(weekPattern[0]?.overtime_cap_hours, 1)}h</span></div>
                   ) : (
                     <div className="v2-cp-row"><strong>周班次</strong><span>按生效版本执行</span></div>
                   )}
                   {maintenanceWindows.slice(0, 2).map((w, i) => (
                     <div key={i} className="v2-cp-row"><strong>维护窗口</strong><span>{w.line_code} · {String(w.start || w.date || w.calendar_date || '').slice(0, 10)} · 扣减 {w.deduct_hours ?? w.hours ?? w.downtime_deduct_hours ?? 0}h</span></div>
                   ))}
-                  {Array.isArray(activeShifts?.shutdown_days) && activeShifts.shutdown_days.length > 0 && (
-                    <div className="v2-cp-row"><strong>停产日</strong><span>{activeShifts.shutdown_days.join('、')}</span></div>
+                  {shutdownDays.length > 0 && (
+                    <div className="v2-cp-row"><strong>停产日</strong><span>{shutdownDays.join('、')}</span></div>
                   )}
                 </div>
               </div>
               <div className="v2-cp-card">
                 <div className="v2-cp-card-head"><span>5M1E 约束</span><span className="v2-chip">{versionLabel('CONSTRAINTS_5M1E')}</span></div>
                 <div className="v2-cp-list">
-                  {Object.entries(activeConstraints?.oee_factor || {}).map(([line, val]) => (
+                  {Object.entries(oeeFactor).map(([line, val]) => (
                     <div key={line} className="v2-cp-row"><strong>{line}</strong><span>OEE 系数 {fmtNum(val, 2)}</span></div>
                   ))}
-                  <div className="v2-cp-row"><strong>批次与库存</strong><span>FEFO {activeConstraints?.fefo ? '开启' : '关闭'} · 安全库存模式 {activeConstraints?.safety_stock_mode || 'MTS_ONLY'}</span></div>
+                  <div className="v2-cp-row"><strong>批次与库存</strong><span>FEFO {activeConstraints.fefo ? '开启' : '关闭'} · 安全库存模式 {activeConstraints.safety_stock_mode || 'MTS_ONLY'}</span></div>
                 </div>
               </div>
               <div className="v2-cp-card">
                 <div className="v2-cp-card-head"><span>计划模式</span><span className="v2-chip">{versionLabel('PLANNING_MODE')}</span></div>
                 <div className="v2-cp-list">
-                  <div className="v2-cp-row"><strong>默认模式</strong><span>{activeVersionOf('PLANNING_MODE')?.payload_json?.default_plan_mode || 'MTS'}</span></div>
-                  {Object.entries(activeVersionOf('PLANNING_MODE')?.payload_json?.sku_overrides || {}).map(([sku, mode]) => (
+                  <div className="v2-cp-row"><strong>默认模式</strong><span>{planningPayload.default_plan_mode || 'MTS'}</span></div>
+                  {Object.entries(planningPayload.sku_overrides || {}).map(([sku, mode]) => (
                     <div key={sku} className="v2-cp-row"><strong>{sku}</strong><span className="v2-chip">{String(mode)}</span></div>
                   ))}
                 </div>
@@ -750,7 +914,9 @@ export default function V2ConfigCenterPage() {
               <table className="v2-table">
                 <thead><tr><th>术语 / 指标</th><th>版本</th><th>状态</th><th>生效日期</th><th>业务白话说明</th><th>公式</th><th>操作</th></tr></thead>
                 <tbody>
-                  {groupedTerms.map((t) => (
+                  {groupedTerms.map((t) => {
+                    const plainTerm = String(t.term_category || '').toUpperCase() === 'TERM' && !String(t.formula_expression || '').trim();
+                    return (
                     <tr key={`${t.term_code}-${t.version_no}`} className={t.status === 'ACTIVE' ? 'is-active-row' : undefined}>
                       <td><strong>{t.display_name_zh}</strong><div className="v2-sub-code">{t.term_code}</div></td>
                       <td>v{t.version_no ?? 1}</td>
@@ -760,11 +926,12 @@ export default function V2ConfigCenterPage() {
                       <td className="v2-td-formula">{t.formula_expression || '—'}</td>
                       <td>
                         <button type="button" className="v2-btn v2-btn-sm" onClick={() => setDictModalTerm(t)} data-testid={`v2-dict-edit-${t.term_code}`}>
-                          编辑公式
+                          {plainTerm ? '编辑白话释义' : '编辑公式'}
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -829,6 +996,17 @@ export default function V2ConfigCenterPage() {
                         data-testid={`v2-rule-activate-${r.rule_code}`}
                       >
                         {actionBusy === `activate-${r.rule_code}` ? '生效中…' : '一键确认生效'}
+                      </button>
+                    )}
+                    {r.status !== 'DISABLED' && (
+                      <button
+                        type="button"
+                        className="v2-btn v2-btn-sm"
+                        disabled={actionBusy === `disable-${r.rule_code}`}
+                        onClick={() => void disableRule(r.rule_code)}
+                        data-testid={`v2-rule-disable-${r.rule_code}`}
+                      >
+                        {actionBusy === `disable-${r.rule_code}` ? '停用中…' : '停用'}
                       </button>
                     )}
                   </div>

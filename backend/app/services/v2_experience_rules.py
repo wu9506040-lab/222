@@ -11,6 +11,13 @@ from backend.app.services.v2_schema import (
     parse_json_value,
 )
 
+_RULE_COLUMNS = (
+    "id, tenant_id, rule_code, title_zh, raw_nl_text, constraint_strength, priority_weight, "
+    "scope_json, compiled_dsl_json, conflict_check_status, conflict_detail_json, status, "
+    "source_exception_id, hit_count, created_by, approved_by, created_at, updated_at"
+)
+_DEFAULT_PAGE_LIMIT = 500
+
 
 class ExperienceRuleError(ValueError):
     pass
@@ -30,9 +37,13 @@ def list_experience_rules(
     *,
     status: str | None = None,
     constraint_strength: str | None = None,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
     ensure_v2_control_plane_schema(conn)
-    sql = "SELECT * FROM ai_experience_rules WHERE tenant_id = ?"
+    page_limit = _DEFAULT_PAGE_LIMIT if limit is None else int(limit)
+    if page_limit <= 0 or page_limit > 2000:
+        raise ExperienceRuleError("limit 必须在 1..2000 之间")
+    sql = f"SELECT {_RULE_COLUMNS} FROM ai_experience_rules WHERE tenant_id = ?"
     params: list[Any] = [str(tenant_id)]
     if status:
         sql += " AND status = ?"
@@ -40,14 +51,18 @@ def list_experience_rules(
     if constraint_strength:
         sql += " AND constraint_strength = ?"
         params.append(constraint_strength)
-    sql += " ORDER BY CASE constraint_strength WHEN 'HARD' THEN 0 ELSE 1 END, priority_weight DESC, rule_code ASC"
+    sql += (
+        " ORDER BY CASE constraint_strength WHEN 'HARD' THEN 0 ELSE 1 END, "
+        "priority_weight DESC, rule_code ASC LIMIT ?"
+    )
+    params.append(page_limit)
     return [_row_to_dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
 
 
 def get_experience_rule(conn: Any, tenant_id: str, rule_code: str) -> dict[str, Any] | None:
     ensure_v2_control_plane_schema(conn)
     row = conn.execute(
-        "SELECT * FROM ai_experience_rules WHERE tenant_id = ? AND rule_code = ?",
+        f"SELECT {_RULE_COLUMNS} FROM ai_experience_rules WHERE tenant_id = ? AND rule_code = ? LIMIT 1",
         (str(tenant_id), str(rule_code)),
     ).fetchone()
     return _row_to_dict(row) if row else None

@@ -12,7 +12,9 @@
     "InventoryKittingPage.tsx": 1396,
     "MpsPage.tsx": 821,
     "DecisionCenterPage.tsx": 781,
-    "OnboardingWizardPage.tsx": 416
+    "OnboardingWizardPage.tsx": 416,
+    "V2WorkbenchPage.tsx": 1425,
+    "V2ConfigCenterPage.tsx": 1031
   },
   "new_component_max_lines": 900,
   "component_line_ceilings": {

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -28,6 +29,7 @@ from backend.app.db.repositories import (
 from backend.app.services import v2_business_dictionary as dict_svc
 from backend.app.services import v2_control_plane as cp_svc
 from backend.app.services import v2_experience_rules as rule_svc
+from backend.app.services.v2_time import validate_iso_date
 
 EPS = 1e-6
 RULE_NOTE_FALLBACK = "人工显式升格 HARD 特例"
@@ -54,6 +56,9 @@ class PlanningContext:
     lines: list[dict[str, Any]] = field(default_factory=list)
     planning_modes: dict[str, dict[str, Any]] = field(default_factory=dict)
     baseline_work_orders: list[dict[str, Any]] = field(default_factory=list)
+    constraints_5m1e: dict[str, Any] = field(default_factory=dict)
+    shifts_calendar: dict[str, Any] = field(default_factory=dict)
+    bom_warnings: list[str] = field(default_factory=list)
 
 
 def _f(value: Any, default: float = 0.0) -> float:
@@ -139,15 +144,25 @@ def build_planning_context(
 
     趋势窗口默认由调用方传入的 snapshot_date 动态推导（含快照日共 30 天），不写死任何夹具日期。
     """
-    snap = date.fromisoformat(str(snapshot_date)[:10])
-    resolved_history_end = date.fromisoformat(str(history_end)[:10]) if history_end else snap
+    plan_start_iso = validate_iso_date(plan_start, "plan_start", allow_none=False) or plan_start
+    plan_end_iso = validate_iso_date(plan_end, "plan_end", allow_none=False) or plan_end
+    snapshot_iso = validate_iso_date(snapshot_date, "snapshot_date", allow_none=False) or snapshot_date
+    snap = date.fromisoformat(snapshot_iso)
+    resolved_history_end = (
+        date.fromisoformat(validate_iso_date(history_end, "history_end", allow_none=False) or history_end)
+        if history_end
+        else snap
+    )
     resolved_history_start = (
-        date.fromisoformat(str(history_start)[:10])
+        date.fromisoformat(validate_iso_date(history_start, "history_start", allow_none=False) or history_start)
         if history_start
         else resolved_history_end - timedelta(days=29)
     )
     if resolved_history_start > resolved_history_end:
         raise ValueError("history_start 不能晚于 history_end")
+    plan_start = plan_start_iso
+    plan_end = plan_end_iso
+    snapshot_date = snapshot_iso
     client = warehouse or warehouse_client.get_warehouse_client()
     items_list = sku_repo.list_warehouse_items(tenant_id, factory_code=factory_code, status=None)
     items = {str(r["item_code"]): dict(r) for r in items_list}
@@ -176,8 +191,30 @@ def build_planning_context(
             comps = item_components.setdefault(parent, [])
             if all(str(c.get("child_item_code")) != child for c in comps):
                 comps.append(dict(row))
+    bom_warnings: list[str] = []
+    safe_components: dict[str, list[dict[str, Any]]] = {}
     for parent, comps in item_components.items():
-        comps.sort(key=lambda c: str(c.get("child_item_code") or ""))
+        clean: list[dict[str, Any]] = []
+        for comp in comps:
+            row = dict(comp)
+            qpf = _f(row.get("qty_per_parent"))
+            scrap = _f(row.get("scrap_rate"))
+            child_code = str(row.get("child_item_code") or "")
+            if qpf <= EPS:
+                bom_warnings.append(f"BOM 单耗非法已忽略：{parent}->{child_code} qty_per_parent={row.get('qty_per_parent')!r}")
+                continue
+            if scrap < 0:
+                bom_warnings.append(f"BOM 损耗率 <0 已收敛为 0：{parent}->{child_code} scrap_rate={row.get('scrap_rate')!r}")
+                scrap = 0.0
+            elif scrap >= 1:
+                bom_warnings.append(f"BOM 损耗率 >=1 已收敛为 0.9999：{parent}->{child_code} scrap_rate={row.get('scrap_rate')!r}")
+                scrap = 0.9999
+            row["qty_per_parent"] = qpf
+            row["scrap_rate"] = scrap
+            clean.append(row)
+        clean.sort(key=lambda c: str(c.get("child_item_code") or ""))
+        safe_components[parent] = clean
+    item_components = safe_components
 
     sales_orders = [
         _normalize_order(r)
@@ -224,8 +261,12 @@ def build_planning_context(
     ]
 
     lines: list[dict[str, Any]] = []
+    constraints_5m1e: dict[str, Any] = {}
+    shifts_calendar: dict[str, Any] = {}
     if conn is not None:
         lines = cp_svc.get_lines(conn, tenant_id, effective_on=plan_start)
+        constraints_5m1e = cp_svc.get_constraints_5m1e(conn, tenant_id, effective_on=plan_start)
+        shifts_calendar = cp_svc.get_shifts_calendar(conn, tenant_id, effective_on=plan_start)
 
     planning_modes: dict[str, dict[str, Any]] = {}
     for item_code, item in items.items():
@@ -272,6 +313,9 @@ def build_planning_context(
         lines=lines,
         planning_modes=planning_modes,
         baseline_work_orders=baseline,
+        constraints_5m1e=constraints_5m1e,
+        shifts_calendar=shifts_calendar,
+        bom_warnings=bom_warnings,
     )
 
 
@@ -303,6 +347,73 @@ def _capacity_patch_map(overrides: Any) -> dict[tuple[str, str], dict[str, Any]]
     return out
 
 
+def _derating_factor_for_line(ctx: PlanningContext, line_code: str) -> float:
+    """读取 5M1E「机」维度的设备降额系数 derating_factor（缺省 1.0）。"""
+    payload = ctx.constraints_5m1e or {}
+    candidates: list[Any] = []
+    for key in ("machine", "equipment", "machines"):
+        block = payload.get(key)
+        if isinstance(block, dict):
+            candidates.append(block)
+            for sub_key in ("derating_factor", "by_line", "line_derating"):
+                sub = block.get(sub_key)
+                if isinstance(sub, dict):
+                    value = sub.get(line_code, sub.get("default"))
+                    if value is not None:
+                        try:
+                            factor = float(value)
+                        except (TypeError, ValueError):
+                            factor = 1.0
+                        return max(0.0, min(1.0, factor))
+    top = payload.get("derating_factor")
+    if isinstance(top, dict):
+        value = top.get(line_code, top.get("default"))
+        if value is not None:
+            try:
+                return max(0.0, min(1.0, float(value)))
+            except (TypeError, ValueError):
+                return 1.0
+    elif top is not None:
+        try:
+            return max(0.0, min(1.0, float(top)))
+        except (TypeError, ValueError):
+            return 1.0
+    for block in candidates:
+        value = block.get("derating_factor")
+        if isinstance(value, (int, float)):
+            return max(0.0, min(1.0, float(value)))
+        if isinstance(value, dict):
+            raw = value.get(line_code, value.get("default"))
+            if raw is not None:
+                try:
+                    return max(0.0, min(1.0, float(raw)))
+                except (TypeError, ValueError):
+                    return 1.0
+    return 1.0
+
+
+def _env_window_deduction(ctx: PlanningContext, line_code: str, dt: str) -> float:
+    """读取 5M1E「环」维度预留槽位 env_windows/限电时段，返回该产线当日应扣减工时。"""
+    payload = ctx.constraints_5m1e or {}
+    env_block = payload.get("environment") if isinstance(payload.get("environment"), dict) else {}
+    windows = payload.get("env_windows") or env_block.get("env_windows") or env_block.get("windows") or []
+    if not isinstance(windows, list):
+        return 0.0
+    deduction = 0.0
+    for win in windows:
+        if not isinstance(win, dict):
+            continue
+        wline = str(win.get("line_code") or win.get("line") or "ALL").strip()
+        if wline.upper() not in ("ALL", "*", "全部") and wline != line_code:
+            continue
+        start = str(win.get("start_date") or win.get("date") or win.get("start") or "")[:10]
+        end = str(win.get("end_date") or win.get("date") or win.get("end") or start)[:10]
+        if not start or not end or not (start <= dt <= end):
+            continue
+        deduction += max(0.0, _f(win.get("deduct_hours", win.get("deduct"))))
+    return round(deduction, 6)
+
+
 def _capacity_map(ctx: PlanningContext, overrides: Any = None) -> dict[tuple[str, str], dict[str, Any]]:
     cap: dict[tuple[str, str], dict[str, Any]] = {}
     for row in ctx.capacity:
@@ -313,6 +424,17 @@ def _capacity_map(ctx: PlanningContext, overrides: Any = None) -> dict[tuple[str
         current = dict(cap.get(key) or {"line_code": key[0], "calendar_date": key[1]})
         current.update(patch)
         cap[key] = current
+    if ctx.constraints_5m1e:
+        for (line, dt), row in cap.items():
+            factor = _derating_factor_for_line(ctx, line)
+            if abs(factor - 1.0) > 1e-9:
+                for col in ("net_available_hours", "overtime_cap_hours", "planned_shift_hours"):
+                    row[col] = round(max(0.0, _f(row.get(col)) * factor), 6)
+                row["derating_factor"] = factor
+            env_deduct = _env_window_deduction(ctx, line, dt)
+            if env_deduct > EPS:
+                row["env_deduct_hours"] = env_deduct
+                row["net_available_hours"] = round(max(0.0, _f(row.get("net_available_hours")) - env_deduct), 6)
     return cap
 
 
@@ -634,40 +756,162 @@ def compute_raw_material(
     })
     inventory_effect: dict[str, dict[str, float]] = {}
     usable_by_item: dict[str, float] = {}
+    expired_pre_plan_total = 0.0
+    pre_expired_details: list[dict[str, Any]] = []
+    pre_expired_batch_ids: set[str] = set()
     for item in items_rm:
         item_batches = [b for b in batches if str(b.get("item_code")) == item]
         total = sum(_f(b.get("on_hand_qty")) for b in item_batches)
-        usable = sum(_f(b.get("on_hand_qty")) for b in item_batches if str(b.get("qc_status")) == "AVAILABLE")
-        inventory_effect[item] = {
+        usable = 0.0
+        expired_blocked = 0.0
+        for b in item_batches:
+            if str(b.get("qc_status")) != "AVAILABLE":
+                continue
+            exp_raw = str(b.get("expiry_date") or "").strip()
+            exp_ok = True
+            if exp_raw:
+                try:
+                    exp_ok = date.fromisoformat(exp_raw[:10]).isoformat() >= ctx.plan_start
+                except ValueError:
+                    exp_ok = False
+            if exp_ok:
+                usable += _f(b.get("on_hand_qty"))
+            else:
+                qty_exp = _f(b.get("on_hand_qty"))
+                expired_blocked += qty_exp
+                batch_no = str(b.get("batch_no") or "")
+                pre_expired_batch_ids.add(batch_no)
+                pre_expired_details.append({
+                    "wo_no": "",
+                    "item_code": item,
+                    "batch_no": batch_no,
+                    "expiry_date": exp_raw,
+                    "work_order_date": ctx.plan_start,
+                    "expired_blocked_qty": round(qty_exp, 6),
+                    "reason": "EXPIRED_BEFORE_PLAN_START",
+                })
+        expired_pre_plan_total += expired_blocked
+        effect_row = {
             "usable_available_qty": round(usable, 4),
-            "qc_blocked_qty": round(max(0.0, total - usable), 4),
+            "qc_blocked_qty": round(max(0.0, total - usable - expired_blocked), 4),
             "total_on_hand_qty": round(total, 4),
         }
+        if expired_blocked > EPS:
+            effect_row["expired_blocked_qty"] = round(expired_blocked, 4)
+        inventory_effect[item] = effect_row
         usable_by_item[item] = usable
 
     entries: list[dict[str, Any]] = []
+    bom_level_rows: dict[tuple[int, str, str], dict[str, Any]] = {}
+    bom_warnings: list[str] = list(ctx.bom_warnings)
+
+    def _explode(
+        root_item: str,
+        parent_item: str,
+        base_qty: float,
+        *,
+        calendar_date: str,
+        line_code: str,
+        wo_no: str,
+        wo_qty: float,
+        idx: int,
+        level: int,
+        path: tuple[str, ...],
+    ) -> None:
+        for raw_comp in ctx.item_components.get(parent_item, []) or []:
+            if not isinstance(raw_comp, dict):
+                continue
+            child = str(raw_comp.get("child_item_code") or "").strip()
+            if not child:
+                continue
+            qpf = _f(raw_comp.get("qty_per_parent"))
+            scrap = _f(raw_comp.get("scrap_rate"))
+            if qpf <= EPS:
+                bom_warnings.append(
+                    f"BOM 单耗非法已忽略：{parent_item}->{child} qty_per_parent={raw_comp.get('qty_per_parent')!r}"
+                )
+                continue
+            if scrap < 0:
+                bom_warnings.append(
+                    f"BOM 损耗率 <0 已收敛为 0：{parent_item}->{child} scrap_rate={raw_comp.get('scrap_rate')!r}"
+                )
+                scrap = 0.0
+            elif scrap >= 1:
+                bom_warnings.append(
+                    f"BOM 损耗率 >=1 已收敛为 0.9999：{parent_item}->{child} scrap_rate={raw_comp.get('scrap_rate')!r}"
+                )
+                scrap = 0.9999
+            req_qty = round(base_qty * qpf * (1.0 + scrap), 6)
+            child_item = ctx.items.get(child) or {}
+            child_type = str(child_item.get("item_type") or "").upper()
+            child_path = "→".join((*path, child))
+            if child in path or child == root_item:
+                bom_warnings.append(f"BOM 环路已阻断：{child_path}")
+                continue
+            level_row = bom_level_rows.setdefault(
+                (level, parent_item, child),
+                {
+                    "level": level,
+                    "parent_item": parent_item,
+                    "child_item": child,
+                    "item_type": child_type or "RM",
+                    "bom_path": child_path,
+                    "gross_requirement": 0.0,
+                    "source_wo_count": 0,
+                },
+            )
+            level_row["gross_requirement"] = round(_f(level_row["gross_requirement"]) + req_qty, 6)
+            level_row["source_wo_count"] = int(level_row["source_wo_count"]) + 1
+            has_children = bool(ctx.item_components.get(child))
+            if child_type in ("SFG", "FG") or (has_children and child_type != "RM"):
+                _explode(
+                    root_item,
+                    child,
+                    req_qty,
+                    calendar_date=calendar_date,
+                    line_code=line_code,
+                    wo_no=wo_no,
+                    wo_qty=wo_qty,
+                    idx=idx,
+                    level=level + 1,
+                    path=(*path, child),
+                )
+                continue
+            if child_type == "RM" or not has_children:
+                entries.append({
+                    "wo_no": wo_no,
+                    "parent_item": root_item,
+                    "bom_parent_item": parent_item,
+                    "wo_qty": wo_qty,
+                    "line_code": line_code,
+                    "calendar_date": calendar_date,
+                    "item_code": child,
+                    "qty": req_qty,
+                    "missing_qty": 0.0,
+                    "idx": idx,
+                    "bom_level": level,
+                    "bom_path": child_path,
+                })
+                continue
+            bom_warnings.append(f"BOM 中间件 {child} 未配置子件且非原料，已跳过：{child_path}")
+
     for idx, wo in enumerate(work_orders):
         qty = _f(wo.get("qty"))
         if qty <= EPS:
             continue
-        parent = str(wo.get("item_code") or "")
-        for comp in ctx.item_components.get(parent, []):
-            child = str(comp.get("child_item_code") or "")
-            child_item = ctx.items.get(child) or {}
-            if str(child_item.get("item_type") or "RM") != "RM":
-                continue
-            req_qty = qty * _f(comp.get("qty_per_parent")) * (1.0 + _f(comp.get("scrap_rate")))
-            entries.append({
-                "wo_no": str(wo.get("wo_no") or ""),
-                "parent_item": parent,
-                "wo_qty": qty,
-                "line_code": str(wo.get("line_code") or ""),
-                "calendar_date": str(wo.get("calendar_date") or "")[:10],
-                "item_code": child,
-                "qty": round(req_qty, 6),
-                "missing_qty": 0.0,
-                "idx": idx,
-            })
+        root_item = str(wo.get("item_code") or "")
+        _explode(
+            root_item,
+            root_item,
+            qty,
+            calendar_date=str(wo.get("calendar_date") or "")[:10],
+            line_code=str(wo.get("line_code") or ""),
+            wo_no=str(wo.get("wo_no") or ""),
+            wo_qty=qty,
+            idx=idx,
+            level=1,
+            path=(root_item,),
+        )
 
     by_day_item: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for e in entries:
@@ -720,7 +964,7 @@ def compute_raw_material(
 
     blocked.sort(key=lambda b: (b["calendar_date"], b["line_code"], b["item_code"], b["wo_no"]))
 
-    # FEFO 领料分配（排除 REJECTED/非 AVAILABLE 批次；绝不分配拒收批次）
+    # FEFO 领料分配（排除 REJECTED/非 AVAILABLE 批次；绝不分配拒收批次；过期批次与未到货在途不得提前分配）
     item_sources: dict[str, list[dict[str, Any]]] = {item: [] for item in items_rm}
     for b in batches:
         code = str(b.get("item_code") or "")
@@ -728,12 +972,15 @@ def compute_raw_material(
             continue
         if str(b.get("qc_status") or "") != "AVAILABLE":
             continue
+        if str(b.get("batch_no") or "") in pre_expired_batch_ids:
+            continue
         item_sources[code].append({
             "source_type": "BATCH",
             "source_id": str(b.get("batch_no") or ""),
             "qty": _f(b.get("on_hand_qty")),
             "order_key": (str(b.get("expiry_date") or "9999-12-31"), str(b.get("batch_no") or "")),
             "qc_status": str(b.get("qc_status") or ""),
+            "expiry_date": str(b.get("expiry_date") or "").strip(),
         })
     for tr in ctx.raw_in_transit:
         code = str(tr.get("item_code") or "")
@@ -745,6 +992,7 @@ def compute_raw_material(
             "qty": _f(tr.get("in_transit_qty")),
             "order_key": (str(tr.get("eta_date") or "9999-12-31"), str(tr.get("supply_doc_no") or "")),
             "qc_status": "IN_TRANSIT",
+            "eta_date": str(tr.get("eta_date") or "")[:10],
         })
     for sources in item_sources.values():
         sources.sort(key=lambda s: s["order_key"])
@@ -752,13 +1000,55 @@ def compute_raw_material(
     allocations: list[dict[str, Any]] = []
     rejected_batch_allocs = 0
     rejected_batch_allocated_qty = 0.0
+    expired_skipped_allocations: list[dict[str, Any]] = list(pre_expired_details)
+    expired_seen_sources: set[str] = set()
+    expired_skipped_qty_total = 0.0
+    future_transit_skipped: list[dict[str, Any]] = []
+    allocation_shortage_total = 0.0
+    allocation_shortage_by_item: dict[str, float] = {}
     for e in sorted(entries, key=lambda x: (x["calendar_date"], x["line_code"], x["parent_item"], x["idx"])):
         need = e["qty"]
+        entry_dt = e["calendar_date"]
         for source in item_sources.get(e["item_code"], []):
             if need <= EPS:
                 break
             if source["qty"] <= EPS:
                 continue
+            if source["source_type"] == "BATCH":
+                expiry = str(source.get("expiry_date") or "")
+                if expiry:
+                    try:
+                        expiry_ok = date.fromisoformat(expiry[:10]).isoformat() >= max(entry_dt, ctx.plan_start)
+                    except ValueError:
+                        expiry_ok = False
+                    if not expiry_ok:
+                        source_key = f"BATCH:{e['item_code']}:{source['source_id']}"
+                        if source_key not in expired_seen_sources:
+                            expired_seen_sources.add(source_key)
+                            skipped_qty = round(float(source["qty"]), 6)
+                            expired_skipped_qty_total += skipped_qty
+                            expired_skipped_allocations.append({
+                                "wo_no": e["wo_no"],
+                                "item_code": e["item_code"],
+                                "batch_no": source["source_id"],
+                                "expiry_date": expiry,
+                                "work_order_date": entry_dt,
+                                "expired_blocked_qty": skipped_qty,
+                            })
+                        continue
+            elif source["source_type"] == "TRANSIT":
+                eta = str(source.get("eta_date") or "")[:10]
+                if eta and eta > entry_dt:
+                    if len(future_transit_skipped) < 200:
+                        future_transit_skipped.append({
+                            "wo_no": e["wo_no"],
+                            "item_code": e["item_code"],
+                            "supply_doc_no": source["source_id"],
+                            "eta_date": eta,
+                            "work_order_date": entry_dt,
+                            "available_qty": round(float(source["qty"]), 6),
+                        })
+                    continue
             take = min(need, source["qty"])
             source["qty"] -= take
             need -= take
@@ -774,9 +1064,28 @@ def compute_raw_material(
                 if status != "AVAILABLE":
                     rejected_batch_allocs += 1
                     rejected_batch_allocated_qty += take
+        if need > EPS:
+            allocation_shortage_total += need
+            allocation_shortage_by_item[e["item_code"]] = allocation_shortage_by_item.get(e["item_code"], 0.0) + need
+
+    raw_required_by_item: dict[str, float] = {}
+    for e in entries:
+        raw_required_by_item[e["item_code"]] = raw_required_by_item.get(e["item_code"], 0.0) + _f(e["qty"])
+    transit_by_item: dict[str, float] = {}
+    for tr in ctx.raw_in_transit:
+        code = str(tr.get("item_code") or "")
+        transit_by_item[code] = transit_by_item.get(code, 0.0) + _f(tr.get("in_transit_qty"))
+    kitting_shortage_by_item: dict[str, float] = {}
+    for item, required in sorted(raw_required_by_item.items()):
+        supply_total = usable_by_item.get(item, 0.0) + transit_by_item.get(item, 0.0)
+        shortage = max(0.0, required - supply_total)
+        if shortage > EPS:
+            kitting_shortage_by_item[item] = round(shortage, 4)
+    levels = sorted(bom_level_rows.values(), key=lambda r: (int(r["level"]), str(r["parent_item"]), str(r["child_item"])))
 
     rounded_shortage = round(total_shortage, 2)
     blocked_by_line = sorted({b["line_code"] for b in blocked})
+    expired_blocked_qty_total = round(expired_pre_plan_total + expired_skipped_qty_total, 4)
     return {
         "batches": batches,
         "inventory_effect": inventory_effect,
@@ -787,7 +1096,27 @@ def compute_raw_material(
         "allocations": allocations,
         "rejected_batch_allocs": rejected_batch_allocs,
         "rejected_batch_allocated_qty": round(rejected_batch_allocated_qty, 6),
-        "kitting_shortage": round(sum(1 for a in allocations if False), 6),
+        "kitting_shortage": round(allocation_shortage_total, 6),
+        "kitting_shortage_by_item": kitting_shortage_by_item,
+        "expired_blocked_qty": expired_blocked_qty_total,
+        "expired_blocked_by_item": {
+            item: round(_f((info or {}).get("expired_blocked_qty")), 4)
+            for item, info in inventory_effect.items()
+            if _f((info or {}).get("expired_blocked_qty")) > EPS
+        },
+        "expired_skipped_allocations": expired_skipped_allocations,
+        "future_transit_skipped": future_transit_skipped,
+        "allocation_shortage_by_item": {
+            k: round(v, 4) for k, v in sorted(allocation_shortage_by_item.items())
+        },
+        "bom_explosion": {
+            "levels": levels,
+            "raw_net_requirements": {k: round(v, 6) for k, v in sorted(raw_required_by_item.items())},
+            "kitting_shortage_by_item": kitting_shortage_by_item,
+            "kitting_shortage_total": round(sum(kitting_shortage_by_item.values()), 4),
+            "warnings": list(dict.fromkeys(bom_warnings)),
+        },
+        "bom_warnings": list(dict.fromkeys(bom_warnings)),
     }
 
 
@@ -863,6 +1192,343 @@ def _get_order(orders: list[dict[str, Any]], order_no: str) -> dict[str, Any] | 
     return None
 
 
+def _parse_json_obj(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _rule_is_active(rule: dict[str, Any]) -> bool:
+    return str(rule.get("status") or "ACTIVE").strip().upper() == "ACTIVE"
+
+
+def _item_category(ctx: PlanningContext, item_code: str) -> str:
+    row = ctx.items.get(item_code) or {}
+    return str(row.get("category_code") or row.get("item_category") or "UNSPECIFIED")
+
+
+def _apply_soft_sequencing(
+    ctx: PlanningContext,
+    wos: list[dict[str, Any]],
+    active_rules: Any,
+) -> list[dict[str, Any]]:
+    """PREFER_CONSECUTIVE_SAME_CATEGORY 软规则：同日同线同品类优先连产排序。"""
+    has_rule = False
+    for rule in _rule_list(active_rules):
+        if not _rule_is_active(rule):
+            continue
+        if str(rule.get("constraint_strength") or "").strip().upper() != "SOFT":
+            continue
+        dsl = _parse_json_obj(rule.get("compiled_dsl_json"))
+        if str(dsl.get("type") or "") == "PREFER_CONSECUTIVE_SAME_CATEGORY":
+            has_rule = True
+            break
+    if not has_rule or not wos:
+        return wos
+    indexed = list(enumerate(wos))
+    indexed.sort(
+        key=lambda pair: (
+            str(pair[1].get("calendar_date") or ""),
+            str(pair[1].get("line_code") or ""),
+            _item_category(ctx, str(pair[1].get("item_code") or "")),
+            pair[0],
+        )
+    )
+    return [w for _, w in indexed]
+
+
+def _compute_soft_rule_effects(
+    ctx: PlanningContext,
+    metrics_wos: list[dict[str, Any]],
+    orders: list[dict[str, Any]],
+    deferred_map: dict[str, float],
+    active_rules: Any,
+) -> tuple[list[dict[str, Any]], float, list[str]]:
+    """把 ACTIVE 规则转成可审计的 applied_rules 命中记录与软惩罚评分。"""
+    applied: list[dict[str, Any]] = []
+    soft_hits: list[str] = []
+    soft_penalty = 0.0
+    category_switch_cache: dict[str, int] = {}
+    for rule in _rule_list(active_rules):
+        if not _rule_is_active(rule):
+            continue
+        strength = str(rule.get("constraint_strength") or "SOFT").strip().upper()
+        weight = int(_f(rule.get("priority_weight"), 50))
+        dsl = _parse_json_obj(rule.get("compiled_dsl_json"))
+        dsl_type = str(dsl.get("type") or "")
+        code = str(rule.get("rule_code") or "RULE")
+        entry: dict[str, Any] = {
+            "rule_code": code,
+            "constraint_strength": strength,
+            "priority_weight": weight,
+            "dsl_type": dsl_type,
+            "hit": False,
+            "penalty": 0.0,
+            "effect": "",
+        }
+        if dsl_type == "PREFER_CONSECUTIVE_SAME_CATEGORY" and strength == "SOFT":
+            cat_switches = 0
+            by_line: dict[str, list[dict[str, Any]]] = {}
+            for wo in metrics_wos:
+                if _f(wo.get("qty")) > EPS:
+                    by_line.setdefault(str(wo.get("line_code") or ""), []).append(wo)
+            for line_code, line_wos in by_line.items():
+                ordered = sorted(
+                    enumerate(line_wos),
+                    key=lambda pair: (
+                        str(pair[1].get("calendar_date") or ""),
+                        _item_category(ctx, str(pair[1].get("item_code") or "")),
+                        pair[0],
+                    ),
+                )
+                prev_cat: str | None = None
+                for _, wo in ordered:
+                    cat = _item_category(ctx, str(wo.get("item_code") or ""))
+                    if prev_cat is not None and cat != prev_cat:
+                        cat_switches += 1
+                    prev_cat = cat
+                category_switch_cache[line_code] = cat_switches
+            rule_weight = int(_f(dsl.get("soft_penalty_weight"), weight) or weight)
+            penalty = round(cat_switches * max(1, rule_weight), 4)
+            soft_penalty += penalty
+            hit = bool(metrics_wos)
+            entry.update({
+                "hit": hit,
+                "penalty": penalty,
+                "category_switch_count": cat_switches,
+                "effect": f"同品类优先连产：跨品类切换 {cat_switches} 次 × 权重 {rule_weight} = 软惩罚 {penalty}",
+            })
+            if hit:
+                soft_hits.append(code)
+        elif dsl_type == "NO_DEFER_BY_CUSTOMER":
+            deferred_qty = 0.0
+            hit_orders: list[str] = []
+            for order in orders:
+                dq = _f(deferred_map.get(order["order_no"], 0.0))
+                if dq <= EPS:
+                    continue
+                if _rule_matches_customer(rule, order, ctx.factory_code):
+                    deferred_qty += dq
+                    hit_orders.append(order["order_no"])
+            if strength == "SOFT":
+                penalty = round(deferred_qty * max(1, weight), 4)
+                soft_penalty += penalty
+                entry.update({
+                    "hit": bool(hit_orders),
+                    "penalty": penalty,
+                    "deferred_qty": round(deferred_qty, 4),
+                    "affected_orders": hit_orders,
+                    "effect": (
+                        f"客户订单不顺延软约束：命中顺延 {round(deferred_qty, 4)} 件 × 权重 {weight}"
+                        f" = 软惩罚 {penalty}"
+                    ),
+                })
+                if hit_orders:
+                    soft_hits.append(code)
+            else:
+                entry.update({
+                    "hit": bool(hit_orders),
+                    "penalty": 0.0,
+                    "deferred_qty": round(deferred_qty, 4),
+                    "affected_orders": hit_orders,
+                    "effect": "人工显式升格 HARD：客户订单禁止顺延（硬约束拦截）",
+                })
+        else:
+            entry.update({"hit": bool(metrics_wos), "effect": f"偏好说明：{dsl.get('text') or code}"})
+        applied.append(entry)
+    return applied, round(soft_penalty, 4), soft_hits
+
+
+def _five_m_one_e_summary(
+    ctx: PlanningContext,
+    *,
+    total_overtime: float,
+    capacity_violation_days: int,
+    raw_material: dict[str, Any],
+    moq_violations: int,
+) -> tuple[dict[str, Any], list[str]]:
+    """汇总 5M1E（人机料法环）关键输入与预警；环境槽位与设备降额会真实作用于求解器。"""
+    payload = ctx.constraints_5m1e or {}
+    warnings: list[str] = []
+    labor = payload.get("labor") or payload.get("workforce") or payload.get("people") or {}
+    if not isinstance(labor, dict):
+        labor = {}
+    max_ot_raw = labor.get("max_overtime_hours", payload.get("max_overtime_hours"))
+    max_ot: float | None = None
+    if max_ot_raw is not None and str(max_ot_raw).strip() != "":
+        try:
+            max_ot = float(max_ot_raw)
+        except (TypeError, ValueError):
+            max_ot = None
+    if max_ot is not None and total_overtime > max_ot + 1e-4:
+        warnings.append(
+            f"人工加班超限预警：排程加班 {round(total_overtime, 2)} 小时超过班组加班上限 {max_ot} 小时"
+        )
+    line_factors: dict[str, float] = {}
+    for ln in {str(v.get("line_code") or "") for v in ctx.capacity if v.get("line_code")}:
+        line_factors[ln] = _derating_factor_for_line(ctx, ln)
+    derated_lines = {k: v for k, v in line_factors.items() if abs(v - 1.0) > 1e-9}
+    material_warnings = list(raw_material.get("bom_warnings") or [])
+    if _f(raw_material.get("total_shortage_kg")) > EPS:
+        warnings.append(f"原料齐套缺口：{raw_material.get('total_shortage_kg')}（公斤/主单位）")
+    if int(raw_material.get("rejected_batch_allocs") or 0) > 0:
+        warnings.append("存在拒收批次被错误分配，必须拦截")
+    if moq_violations > 0:
+        warnings.append(f"法维度 MOQ 预警：{moq_violations} 张工单低于最小起订量")
+    if capacity_violation_days > 0:
+        warnings.append(f"机维度产能超限预警：{capacity_violation_days} 个产线日超可用产能+加班上限")
+    warnings.extend(material_warnings)
+    env_windows = payload.get("env_windows") or (
+        payload.get("environment", {}).get("env_windows")
+        if isinstance(payload.get("environment"), dict)
+        else []
+    )
+    summary = {
+        "人_labor": {
+            "available_hours": labor.get("available_hours"),
+            "on_duty_headcount": labor.get("on_duty_headcount"),
+            "max_overtime_hours": max_ot,
+            "planned_overtime_hours": round(total_overtime, 2),
+            "overtime_exceeded": bool(max_ot is not None and total_overtime > max_ot + 1e-4),
+        },
+        "机_machine": {
+            "derating_factor_default": 1.0,
+            "derating_factor_by_line": line_factors,
+            "derated_lines": derated_lines,
+            "capacity_violation_days": capacity_violation_days,
+        },
+        "料_material": {
+            "bom_levels": len((raw_material.get("bom_explosion") or {}).get("levels") or []),
+            "expired_blocked_qty": raw_material.get("expired_blocked_qty", 0.0),
+            "shortage_kg": raw_material.get("total_shortage_kg", 0.0),
+            "fefo_enabled": bool(payload.get("fefo", True)),
+        },
+        "法_method": {
+            "moq_violations": moq_violations,
+            "changeover_standard_source": "control_plane_routing",
+        },
+        "环_environment": {
+            "env_windows": env_windows if isinstance(env_windows, list) else [],
+            "reserved_slot": True,
+        },
+        "warnings": list(dict.fromkeys(warnings)),
+    }
+    return summary, list(dict.fromkeys(warnings))
+
+
+def _financial_param_number(payload: dict[str, Any], key: str) -> float | None:
+    blocks: list[dict[str, Any]] = [payload]
+    for sub in ("financial", "financials", "cost_params", "profit_params", "costing"):
+        block = payload.get(sub)
+        if isinstance(block, dict):
+            blocks.append(block)
+    for block in blocks:
+        if key in block and block.get(key) is not None and str(block.get(key)).strip() != "":
+            try:
+                return float(block.get(key))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _unit_margin_for_item(ctx: PlanningContext, item_code: str, payload: dict[str, Any]) -> float | None:
+    item = ctx.items.get(item_code) or {}
+    for key in ("unit_margin", "gross_margin_per_unit", "unit_gross_margin", "margin_per_unit"):
+        raw = item.get(key)
+        if raw is not None and str(raw).strip() != "":
+            try:
+                return float(raw)
+            except (TypeError, ValueError):
+                break
+    blocks: list[dict[str, Any]] = [payload]
+    for sub in ("financial", "financials", "cost_params", "profit_params", "costing"):
+        block = payload.get(sub)
+        if isinstance(block, dict):
+            blocks.append(block)
+    category = _item_category(ctx, item_code)
+    for block in blocks:
+        for key in ("unit_margin_by_item", "unit_margins", "unit_margin", "gross_margin_per_unit"):
+            raw = block.get(key)
+            if isinstance(raw, dict):
+                for lookup in (item_code, category, "default"):
+                    val = raw.get(lookup)
+                    if val is not None and str(val).strip() != "":
+                        try:
+                            return float(val)
+                        except (TypeError, ValueError):
+                            continue
+            elif raw is not None and key in ("unit_margin", "gross_margin_per_unit"):
+                try:
+                    return float(raw)
+                except (TypeError, ValueError):
+                    continue
+    return None
+
+
+def _compute_financials(
+    ctx: PlanningContext,
+    *,
+    fg_items: list[str],
+    gross_by_item: dict[str, dict[str, float]],
+    total_overtime: float,
+    total_co_count: float,
+    shortage_qty: float,
+) -> dict[str, Any]:
+    payload = ctx.constraints_5m1e or {}
+    ot_rate = _financial_param_number(payload, "overtime_cost_per_hour") or 0.0
+    co_cost = _financial_param_number(payload, "changeover_cost_per_event") or 0.0
+    shortage_pen = _financial_param_number(payload, "shortage_penalty_per_unit") or 0.0
+    overtime_cost = round(total_overtime * ot_rate, 2)
+    changeover_cost = round(total_co_count * co_cost, 2)
+    shortage_cost = round(shortage_qty * shortage_pen, 2)
+    operational_cost = round(overtime_cost + changeover_cost + shortage_cost, 2)
+    margin_map: dict[str, float | None] = {item: _unit_margin_for_item(ctx, item, payload) for item in fg_items}
+    missing_margin_items = sorted(
+        item for item in fg_items
+        if sum(_f(v) for v in (gross_by_item.get(item) or {}).values()) > EPS and margin_map.get(item) is None
+    )
+    gross_margin_total: float | None = None
+    if not missing_margin_items and any(v is not None for v in margin_map.values()):
+        gross_margin_total = round(
+            sum(
+                sum(_f(v) for v in (gross_by_item.get(item) or {}).values()) * _f(margin_map.get(item))
+                for item in fg_items
+            ),
+            2,
+        )
+    elif not missing_margin_items and fg_items and all(v is not None for v in margin_map.values()):
+        gross_margin_total = 0.0
+    if gross_margin_total is not None:
+        estimated_net_profit: float | None = round(gross_margin_total - operational_cost, 2)
+        profit_mode = "NET_PROFIT"
+    else:
+        estimated_net_profit = None
+        profit_mode = "COST_PROXY_MISSING_PRICE"
+    return {
+        "profit_mode": profit_mode,
+        "estimated_net_profit": estimated_net_profit,
+        "profit_delta": None,
+        "operational_cost_delta": operational_cost,
+        "operational_cost": operational_cost,
+        "overtime_cost": overtime_cost,
+        "changeover_cost": changeover_cost,
+        "shortage_penalty_cost": shortage_cost,
+        "gross_margin_total": gross_margin_total,
+        "missing_margin_items": missing_margin_items,
+        "params": {
+            "overtime_cost_per_hour": ot_rate,
+            "changeover_cost_per_event": co_cost,
+            "shortage_penalty_per_unit": shortage_pen,
+        },
+    }
+
+
 def evaluate_plan(
     ctx: PlanningContext,
     work_orders: list[dict[str, Any]],
@@ -874,11 +1540,13 @@ def evaluate_plan(
     planning_mode_overrides: dict[str, str] | None = None,
     active_rules: Any = None,
     baseline_work_orders: list[dict[str, Any]] | None = None,
+    _compute_baseline_delta: bool = True,
 ) -> dict[str, Any]:
-    """对给定工单做全量确定性评估（库存/产能/换型/OTIF/原料/硬约束）。"""
+    """对给定工单做全量确定性评估（库存/产能/换型/OTIF/原料/硬约束/软规则/财务成本）。"""
     wos = sorted([_normalize_wo(w, i) for i, w in enumerate(work_orders)], key=lambda w: (w["calendar_date"], w["line_code"], w["wo_no"]))
     ctx_baseline = baseline_work_orders if baseline_work_orders is not None else ctx.baseline_work_orders
     baseline_norm = [_normalize_wo(w, i) for i, w in enumerate(ctx_baseline)]
+    metrics_wos = _apply_soft_sequencing(ctx, wos, active_rules)
 
     orders = _all_orders(ctx, extra_orders)
     deferred_map = _deferred_order_map(orders, deferred_orders)
@@ -893,7 +1561,7 @@ def evaluate_plan(
     for line in all_lines:
         if not line:
             continue
-        metrics = _line_schedule_metrics(ctx, wos, line)
+        metrics = _line_schedule_metrics(ctx, metrics_wos, line)
         line_metrics_cache[line] = metrics
         total_co_count += metrics["changeover_count"]
         total_co_min += metrics["changeover_minutes"]
@@ -957,36 +1625,55 @@ def evaluate_plan(
         series = _gross_series(ctx, item, active_orders, planning_mode_overrides)
         gross_by_item[item] = series
         total_gross += sum(series.values())
-        opening = _f(ctx.initial_available.get(item))
+        rolling = _f(ctx.initial_available.get(item))
+        initial_opening = rolling
         inv_rows: dict[str, dict[str, float]] = {}
         for dt in ctx.plan_dates:
             p_qty = _f((prod_by_item_day.get(item) or {}).get(dt))
             g_qty = _f(series.get(dt))
-            ending = opening + p_qty - g_qty
-            err = abs(opening + p_qty - g_qty - ending)
-            conservation_max_error = max(conservation_max_error, err)
-            if ending < eff_ss - 1e-5:
-                ss_violations.append(f"{item}@{dt}")
+            day_opening = rolling
+            rolling = day_opening + p_qty - g_qty
             inv_rows[dt] = {
-                "opening": round(opening, 4),
+                "opening": round(day_opening, 4),
                 "production": round(p_qty, 4),
                 "gross": round(g_qty, 4),
-                "ending": round(ending, 4),
+                "ending": round(rolling, 4),
                 "safety_stock": round(eff_ss, 4),
             }
-            opening = ending
+            err_day = abs(day_opening + p_qty - g_qty - rolling)
+            conservation_max_error = max(conservation_max_error, err_day)
+            if rolling < eff_ss - 1e-5:
+                ss_violations.append(f"{item}@{dt}")
+        independent_ending = (
+            initial_opening
+            + sum(_f(v) for v in (prod_by_item_day.get(item) or {}).values())
+            - sum(_f(v) for v in series.values())
+        )
+        conservation_max_error = max(conservation_max_error, abs(independent_ending - rolling))
         inventory_by_item[item] = inv_rows
-        ending_by_item[item] = round(opening, 4)
-        total_ending += opening
+        ending_by_item[item] = round(rolling, 4)
+        total_ending += rolling
 
     days_n = max(1, len(ctx.plan_dates))
     avg_daily_gross = total_gross / days_n
-    dos_days = round(total_ending / avg_daily_gross, 2) if avg_daily_gross > EPS else 0.0
+    dos_days = round(max(0.0, total_ending) / avg_daily_gross, 2) if avg_daily_gross > EPS else 0.0
 
-    total_due = sum(_f(o["open_qty"]) for o in orders)
+    plan_date_set = set(ctx.plan_dates)
+    in_window_orders = [o for o in orders if str(o.get("due_date") or "")[:10] in plan_date_set]
+    out_of_window_orders = [
+        {
+            "order_no": o["order_no"],
+            "due_date": o.get("due_date"),
+            "open_qty": round(_f(o.get("open_qty")), 4),
+            "reason": "DUE_DATE_OUTSIDE_PLAN_WINDOW",
+        }
+        for o in orders
+        if str(o.get("due_date") or "")[:10] not in plan_date_set
+    ]
+    total_due = sum(_f(o["open_qty"]) for o in in_window_orders)
     order_on_time_qty: dict[str, float] = {}
     on_time_total = 0.0
-    for o in orders:
+    for o in in_window_orders:
         open_qty = _f(o["open_qty"])
         dq = deferred_map.get(o["order_no"], 0.0)
         on_time = 0.0
@@ -995,11 +1682,20 @@ def evaluate_plan(
             dt = str(o["due_date"])[:10]
             inv_day = (inventory_by_item.get(item) or {}).get(dt)
             if inv_day is not None:
-                eff_ss = effective_ss_map.get(item, _effective_ss(ctx, item, planning_mode_overrides))
-                if inv_day["ending"] >= eff_ss - 1e-4:
-                    on_time = open_qty - dq
-            elif item in inventory_by_item:
-                on_time = open_qty - dq
+                ending_physical = _f(inv_day.get("ending"))
+                gross_today = _f(inv_day.get("gross"))
+                remain = open_qty - dq
+                if ending_physical >= -1e-4:
+                    # 以物理可发库存为准：安全库存违约只记入 ss_violations，不再触发整日 OTIF 悬崖归零
+                    on_time = remain
+                elif gross_today > EPS:
+                    available_physical = max(0.0, ending_physical + gross_today)
+                    coverage = max(0.0, min(1.0, available_physical / gross_today))
+                    on_time = remain * coverage
+                else:
+                    on_time = 0.0
+            else:
+                on_time = 0.0
         order_on_time_qty[o["order_no"]] = round(on_time, 4)
         on_time_total += on_time
     otif_rate = round(on_time_total / total_due, 4) if total_due > EPS else 1.0
@@ -1062,6 +1758,63 @@ def evaluate_plan(
         if abs(baseline_map.get(key, 0.0) - current_map.get(key, 0.0)) > 1e-4:
             changed_count += 1
 
+    applied_rules, soft_penalty_score, soft_rule_hits = _compute_soft_rule_effects(
+        ctx, metrics_wos, orders, deferred_map, active_rules
+    )
+    five_summary, five_warnings = _five_m_one_e_summary(
+        ctx,
+        total_overtime=total_overtime,
+        capacity_violation_days=capacity_violation_days,
+        raw_material=raw,
+        moq_violations=moq_violations,
+    )
+    financials = _compute_financials(
+        ctx,
+        fg_items=fg_items,
+        gross_by_item=gross_by_item,
+        total_overtime=total_overtime,
+        total_co_count=total_co_count,
+        shortage_qty=shortage_qty,
+    )
+    baseline_sig = tuple(sorted(
+        (str(w["line_code"]), str(w["calendar_date"]), str(w["item_code"]), round(_f(w["qty"]), 4))
+        for w in baseline_norm
+    ))
+    current_sig = tuple(sorted(
+        (str(w["line_code"]), str(w["calendar_date"]), str(w["item_code"]), round(_f(w["qty"]), 4))
+        for w in wos
+    ))
+    is_baseline_plan = (
+        current_sig == baseline_sig
+        and not extra_orders
+        and not deferred_orders
+        and capacity_overrides is None
+        and batch_overrides is None
+        and not planning_mode_overrides
+    )
+    profit_delta: float | None = None
+    if financials.get("profit_mode") == "NET_PROFIT":
+        if is_baseline_plan:
+            profit_delta = 0.0
+        elif _compute_baseline_delta:
+            base_eval = evaluate_plan(ctx, ctx.baseline_work_orders, _compute_baseline_delta=False)
+            base_fin = base_eval.get("financials") or {}
+            if (
+                base_fin.get("profit_mode") == "NET_PROFIT"
+                and base_fin.get("estimated_net_profit") is not None
+                and financials.get("estimated_net_profit") is not None
+            ):
+                profit_delta = round(
+                    _f(financials["estimated_net_profit"]) - _f(base_fin["estimated_net_profit"]), 2
+                )
+            else:
+                profit_delta = 0.0
+        else:
+            profit_delta = 0.0
+    if financials.get("profit_mode") != "NET_PROFIT":
+        profit_delta = None
+    financials["profit_delta"] = profit_delta
+
     kpis = {
         "otif_rate": otif_rate,
         "inventory_dos_total": dos_days,
@@ -1099,6 +1852,17 @@ def evaluate_plan(
         "hard_violations": hard_violations,
         "rule_hits": rule_hits,
         "ss_violations": ss_violations,
+        "applied_rules": applied_rules,
+        "soft_penalty_score": soft_penalty_score,
+        "soft_rule_hits": sorted(set(soft_rule_hits)),
+        "five_m_one_e": five_summary,
+        "five_m_one_e_warnings": five_warnings,
+        "financials": financials,
+        "estimated_net_profit": financials.get("estimated_net_profit"),
+        "profit_delta": financials.get("profit_delta"),
+        "operational_cost_delta": financials.get("operational_cost_delta"),
+        "profit_mode": financials.get("profit_mode"),
+        "out_of_window_orders": out_of_window_orders,
     }
 
 
@@ -1152,6 +1916,9 @@ def build_work_order_package(
         "work_order_count": len(wos_out),
         "work_orders": wos_out,
         "kpis": evaluation.get("kpis"),
+        "financials": evaluation.get("financials"),
+        "applied_rules": evaluation.get("applied_rules") or [],
+        "five_m_one_e_warnings": evaluation.get("five_m_one_e_warnings") or [],
     }
 
 
@@ -1180,7 +1947,7 @@ def build_decision_brief(
             f"加班 {b.get('overtime_hours', 0.0)}→{a.get('overtime_hours', 0.0)} 小时"
         ),
         "impact": (
-            f"缺口 {_fmt_qty(_f(a.get('shortage_qty')))} 箱；"
+            f"缺口 {_fmt_qty(_f(a.get('shortage_qty')))} 件（按物料主单位）；"
             f"顺延订单：{', '.join(a.get('deferred_orders') or []) or '无'}"
         ),
         "why": why_text,

@@ -6,6 +6,7 @@ GS-02 MTS/MTO 快切、GS-07 字典公式试算、GS-06 经验规则闭环重跑
 """
 from __future__ import annotations
 
+import copy
 import json
 import math
 from typing import Any
@@ -22,6 +23,7 @@ from backend.app.services.v2_planning_engine import (
     _cap_row,
     _capacity_map,
     _capacity_patch_map,
+    _date_list,
     _deferred_order_map,
     _effective_ss,
     _f,
@@ -152,7 +154,14 @@ def _plan_rush_a(
                 if remaining <= 0:
                     break
     if remaining > 0:
-        raise ValueError(f"紧急插单无法在计划期内排入剩余数量 {remaining}")
+        partial_eval = evaluate_plan(
+            ctx,
+            _replace_line_wos(ctx, base_wos, line, wos_line),
+            extra_orders=[extra_order],
+            capacity_overrides=capacity_overrides,
+        )
+        partial_eval["capacity_constrained_qty"] = round(float(remaining), 4)
+        return partial_eval
     return evaluate_plan(
         ctx,
         _replace_line_wos(ctx, base_wos, line, wos_line),
@@ -178,7 +187,8 @@ def _build_rush_rebalanced(
     line_items = _routing_order_items(ctx, line)
     other_items = [it for it in line_items if it != rush_item]
     if not other_items:
-        raise ValueError("紧急插单产线缺少可重排的对照 SKU")
+        # 单 SKU 边界：没有可重排的对照 SKU，退回基线工单（由确定性评估给出缺口与顺延建议）
+        return [dict(w) for w in base_wos], []
     other_item = other_items[0]
     deferred: list[dict[str, Any]] = []
     if defer_other_orders:
@@ -195,8 +205,8 @@ def _build_rush_rebalanced(
         dt for (ln, dt), row in cap_map.items()
         if ln == line and _f(row.get("net_available_hours")) > EPS
     })
-    if len(working) < 3:
-        raise ValueError("紧急插单重排产线可用工作日不足")
+    if not working:
+        return [dict(w) for w in base_wos], []
     rate_r = _rate(ctx, rush_item, line)
     setup_r = _setup_minutes(ctx, rush_item, line)
     rate_o = _rate(ctx, other_item, line)
@@ -263,8 +273,36 @@ def _build_rush_rebalanced(
             prev_sku = other_item
         idx += 1
     if rem_r > 0 or rem_o > 0:
-        raise ValueError(f"紧急插单重排未完成：rush_rem={rem_r}, other_rem={rem_o}")
+        # 产能不足时返回部分满足计划，不抛错；缺口由上层 unscheduled_qty/capacity_shortage 标明
+        return _replace_line_wos(ctx, base_wos, line, new_line), deferred
     return _replace_line_wos(ctx, base_wos, line, new_line), deferred
+
+
+def _attach_rush_meta(
+    ctx: PlanningContext,
+    evaluation: dict[str, Any],
+    rush_qty: float,
+    extra_order: dict[str, Any],
+) -> dict[str, Any]:
+    order_no = str(extra_order.get("order_no") or "")
+    on_time = _f((evaluation.get("order_on_time_qty") or {}).get(order_no))
+    constrained = _f(evaluation.get("capacity_constrained_qty"), 0.0)
+    unscheduled = round(max(0.0, rush_qty - on_time, constrained), 4)
+    line = _line_of_item(ctx, str(extra_order.get("item_code") or "")) if extra_order.get("item_code") else ""
+    rate = _rate(ctx, str(extra_order.get("item_code") or ""), line) if line else 1.0
+    suggestions: list[str] = []
+    if unscheduled > EPS:
+        suggestions = [
+            "启用受控加班或增开可用班次补足剩余产能",
+            "评估跨产线转移或外协可排产能",
+            "与客户协商分批交付，并顺延低优先级非紧急订单",
+        ]
+    evaluation["unscheduled_qty"] = unscheduled
+    evaluation["capacity_shortage"] = unscheduled
+    evaluation["capacity_shortage_hours"] = round(unscheduled / max(rate, EPS), 4) if unscheduled > EPS else 0.0
+    evaluation["scheduling_suggestions"] = suggestions
+    evaluation["partial_fulfillment"] = bool(unscheduled > EPS)
+    return evaluation
 
 
 def plan_rush_event(
@@ -289,31 +327,56 @@ def plan_rush_event(
         "priority_level": int(_f(extra_order.get("priority_level"), 1)),
     }
 
-    eval_a = _plan_rush_a(ctx, ctx.baseline_work_orders, event, extra_order, capacity_overrides=capacity_overrides)
+    def _fallback() -> dict[str, Any]:
+        ev = evaluate_plan(
+            ctx, ctx.baseline_work_orders, extra_orders=[extra_order],
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+        return _attach_rush_meta(ctx, ev, rush_qty, extra_order)
+
+    try:
+        eval_a = _plan_rush_a(ctx, ctx.baseline_work_orders, event, extra_order, capacity_overrides=capacity_overrides)
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("rush plan A degraded to partial baseline: %s", exc)
+        eval_a = _fallback()
+    eval_a = _attach_rush_meta(ctx, eval_a, rush_qty, extra_order)
     eval_a["brief"] = build_decision_brief(
-        "A", f"在 {due} 原工单通过加班吸收插单 {_fmt_qty(rush_qty)} 箱，缺口由后续可用净产能补足",
+        "A", f"在 {due} 原工单通过加班吸收插单 {_fmt_qty(rush_qty)} 件（按物料主单位），缺口由后续可用净产能补足",
         baseline_eval, eval_a, "保交期优先：优先保证紧急插单按期足量交付，仅使用受控加班吸收峰值负荷",
     )
 
-    wos_b, deferred_b = _build_rush_rebalanced(
-        ctx, ctx.baseline_work_orders, event, extra_order, defer_other_orders=True, capacity_overrides=capacity_overrides
-    )
-    eval_b = evaluate_plan(
-        ctx, wos_b, deferred_orders=deferred_b, extra_orders=[extra_order],
-        capacity_overrides=capacity_overrides, active_rules=active_rules,
-    )
+    try:
+        wos_b, deferred_b = _build_rush_rebalanced(
+            ctx, ctx.baseline_work_orders, event, extra_order, defer_other_orders=True, capacity_overrides=capacity_overrides
+        )
+        eval_b = evaluate_plan(
+            ctx, wos_b, deferred_orders=deferred_b, extra_orders=[extra_order],
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("rush plan B degraded to partial baseline: %s", exc)
+        eval_b = _fallback()
+    eval_b = _attach_rush_meta(ctx, eval_b, rush_qty, extra_order)
     eval_b["brief"] = build_decision_brief(
         "B", "不加班，重排同产线工单并顺延低优先/预测外订单以释放产能",
         baseline_eval, eval_b, "控成本换型优先：不增加加班与换型，用顺延非紧急订单换取产能",
     )
 
-    wos_c, deferred_c = _build_rush_rebalanced(
-        ctx, ctx.baseline_work_orders, event, extra_order, defer_other_orders=False, capacity_overrides=capacity_overrides
-    )
-    eval_c = evaluate_plan(
-        ctx, wos_c, deferred_orders=deferred_c, extra_orders=[extra_order],
-        capacity_overrides=capacity_overrides, active_rules=active_rules,
-    )
+    try:
+        wos_c, deferred_c = _build_rush_rebalanced(
+            ctx, ctx.baseline_work_orders, event, extra_order, defer_other_orders=False, capacity_overrides=capacity_overrides
+        )
+        eval_c = evaluate_plan(
+            ctx, wos_c, deferred_orders=deferred_c, extra_orders=[extra_order],
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("rush plan C degraded to partial baseline: %s", exc)
+        eval_c = _fallback()
+    eval_c = _attach_rush_meta(ctx, eval_c, rush_qty, extra_order)
     eval_c["brief"] = build_decision_brief(
         "C", "不加班、不顺延，重排同产线工单并把插单集中前移后按净产能补齐",
         baseline_eval, eval_c, "平衡推荐：同时保住全部交期与零加班，换型次数不增加",
@@ -327,6 +390,8 @@ def _outage_dates_from_overrides(line: str, capacity_overrides: Any) -> list[str
         if ln != line:
             continue
         if "net_available_hours" in patch and _f(patch.get("net_available_hours")) <= EPS:
+            out.append(dt)
+        elif str(patch.get("disruption_mode") or "").upper() == "DERATING" or "capacity_ratio" in patch:
             out.append(dt)
     return sorted(set(out))
 
@@ -385,7 +450,29 @@ def _plan_outage_a(
                 placed = True
                 break
         if not placed:
-            raise ValueError(f"停机异常：无法在停机前找到可前移工单 {wo['wo_no']} 的产能")
+            # 停机前产能不足：尝试顺延到停机后的可用工作日；仍无产能则保留为未排缺口（不抛错）
+            post_candidates = [
+                dt for dt in working
+                if dt not in outage_dates and dt >= earliest_outage
+            ]
+            for dt in post_candidates:
+                new_wo = _new_wo(
+                    ctx, line, dt, wo["item_code"], _f(wo["qty"]),
+                    existing=base_wos + [wo],
+                    linked_orders=list(wo.get("linked_orders") or []),
+                    linked_qty=dict(wo.get("linked_qty") or {}),
+                )
+                trial_line = _insert_new_after_same_day(remaining_line, new_wo)
+                metrics = _line_schedule_metrics(ctx, _replace_line_wos(ctx, base_wos, line, trial_line), line)
+                cap = _cap_row(cap_map, line, dt, ctx.plan_dates)
+                allowed_max = max(_f(cap.get("net_available_hours")), 0.0) + max(_f(cap.get("overtime_cap_hours")), 0.0)
+                load = _f((metrics["by_day"].get(dt) or {}).get("load_hours"))
+                if load <= allowed_max + 1e-5:
+                    remaining_line = trial_line
+                    placed = True
+                    break
+        if not placed:
+            continue
     return _replace_line_wos(ctx, base_wos, line, remaining_line), []
 
 
@@ -408,12 +495,14 @@ def _plan_outage_pack(
         w for w in base_wos
         if str(w.get("line_code")) == line and str(w.get("calendar_date"))[:10] in outage_dates
     ]
-    affected_items = sorted({str(w["item_code"]) for w in outage_wos}) or [line_items[0]]
+    affected_items = sorted({str(w["item_code"]) for w in outage_wos})
+    if not affected_items:
+        affected_items = list(line_items[:1])
+    if not affected_items:
+        return [dict(w) for w in base_wos], list(deferred_orders)
     affected = affected_items[0]
     other_items = [it for it in line_items if it != affected]
-    if not other_items:
-        raise ValueError("停机重排产线缺少对照 SKU")
-    other = other_items[0]
+    other = other_items[0] if other_items else None
 
     cap_map = _capacity_map(ctx, capacity_overrides)
     working = sorted({
@@ -421,19 +510,18 @@ def _plan_outage_pack(
         if ln == line and _f(row.get("net_available_hours")) > EPS and dt not in outage_dates
     })
     if not working:
-        raise ValueError("停机后无可用工作日")
+        # 全周期均停机/无可用工作日：返回部分满足（基线工单保留，由评估给出缺口），不抛错
+        return [dict(w) for w in base_wos], list(deferred_orders)
     outage_start = min(outage_dates) if outage_dates else working[0]
     pre_split = [dt for dt in working if dt < outage_start]
-    if not pre_split:
-        raise ValueError("停机前无可用工作日")
-    split_day = max(pre_split)
+    split_day = max(pre_split) if pre_split else working[0]
     pre_days = [dt for dt in working if dt < split_day]
     from_idx = working.index(split_day)
 
-    target_other = int(round(_target_production(ctx, other, active)))
+    target_other = int(round(_target_production(ctx, other, active))) if other else 0
     target_aff = int(round(_target_production(ctx, affected, active)))
-    rate_o = _rate(ctx, other, line)
-    setup_o = _setup_minutes(ctx, other, line)
+    rate_o = _rate(ctx, other, line) if other else 1.0
+    setup_o = _setup_minutes(ctx, other, line) if other else 0.0
     rate_a = _rate(ctx, affected, line)
     setup_a = _setup_minutes(ctx, affected, line)
 
@@ -452,7 +540,7 @@ def _plan_outage_pack(
         new_line.append(_new_wo(ctx, line, dt, item, qty, existing=base_wos, wo_no=f"WO-O-{seq:03d}"))
 
     for dt in pre_days:
-        if rem_o <= 0:
+        if rem_o <= 0 or other is None:
             break
         need_setup = prev_sku != other
         q = min(rem_o, _max_qty(net_of(dt), setup_o, need_setup, rate_o))
@@ -473,7 +561,7 @@ def _plan_outage_pack(
                 rem_a -= q
                 day_load += co_h + q / rate_a
                 prev_sku = affected
-        if rem_a == 0 and rem_o > 0:
+        if rem_a == 0 and rem_o > 0 and other is not None:
             need_setup = prev_sku != other
             co_h = setup_o / 60.0 if need_setup else 0.0
             avail_h = day_net - day_load - co_h
@@ -484,8 +572,7 @@ def _plan_outage_pack(
                     rem_o -= q
                     day_load += co_h + q / rate_o
                     prev_sku = other
-    if rem_a > 0 or rem_o > 0:
-        raise ValueError(f"停机重排未完成：affected_rem={rem_a}, other_rem={rem_o}")
+    # 产能不足时返回部分满足计划，不抛错；剩余缺口由评估与上层字段体现
     return _replace_line_wos(ctx, base_wos, line, new_line), deferred_orders
 
 
@@ -508,12 +595,331 @@ def _choose_outage_deferral(
         o for o in all_orders
         if o["item_code"] in other_items and o["due_date"] >= ctx.plan_start
     ]
+    if not candidates:
+        candidates = [
+            o for o in all_orders
+            if o["due_date"] >= ctx.plan_start and (not other_items or o["item_code"] in outage_items)
+        ]
+    if not candidates:
+        candidates = [o for o in all_orders if o["due_date"] >= ctx.plan_start]
     candidates.sort(key=lambda o: (o["due_date"], o["order_no"]), reverse=True)
     for o in candidates:
         if rule_forbids_defer(active_rules, o, ctx.factory_code):
             continue
         return o
     return None
+
+
+def _resolve_disruption_mode(event: dict[str, Any], capacity_overrides: Any) -> tuple[str, float]:
+    mode = str(event.get("disruption_mode") or "").strip().upper()
+    ratio: Any = event.get("capacity_ratio")
+    for patch in _capacity_patch_map(capacity_overrides).values():
+        patch_mode = str(patch.get("disruption_mode") or "").strip().upper()
+        if not mode and patch_mode:
+            mode = patch_mode
+        if ratio is None and patch.get("capacity_ratio") is not None:
+            ratio = patch.get("capacity_ratio")
+    if mode not in ("FULL_OUTAGE", "DERATING"):
+        if ratio is not None and str(ratio).strip() != "":
+            mode = "DERATING"
+        else:
+            mode = "FULL_OUTAGE"
+    if mode == "FULL_OUTAGE":
+        return mode, 0.0
+    try:
+        ratio_f = float(ratio) if ratio is not None and str(ratio).strip() != "" else 0.5
+    except (TypeError, ValueError):
+        ratio_f = 0.5
+    return mode, round(max(0.0, min(1.0, ratio_f)), 4)
+
+
+def _attach_outage_meta(
+    ctx: PlanningContext,
+    evaluation: dict[str, Any],
+    *,
+    mode: str,
+    ratio: float,
+    line: str,
+    outage_dates: set[str],
+    no_affected: bool = False,
+) -> dict[str, Any]:
+    shortage = max(0.0, _f((evaluation.get("kpis") or {}).get("shortage_qty")))
+    deferred = max(0.0, _f(evaluation.get("deferred_qty_total")))
+    unscheduled = round(max(0.0, shortage - deferred), 4)
+    suggestions: list[str] = []
+    if no_affected:
+        suggestions = ["停机时段内没有受影响工单，无需重排"]
+    elif unscheduled > EPS:
+        suggestions = [
+            "将受影响工单跨产线转移到有剩余产能的可用产线，或安排外协",
+            "在受控范围内启用加班或增开可用班次",
+            "与客户协商分批交付并顺延低优先级非紧急订单",
+        ]
+    evaluation["disruption_mode"] = mode
+    evaluation["capacity_ratio"] = ratio
+    evaluation["unscheduled_qty"] = unscheduled
+    evaluation["capacity_shortage"] = unscheduled
+    evaluation["scheduling_suggestions"] = suggestions
+    evaluation["no_affected_work_orders"] = bool(no_affected)
+    evaluation["outage_line_code"] = line
+    evaluation["outage_dates"] = sorted(outage_dates)
+    return evaluation
+
+
+def _line_cap_hours(cap: dict[str, Any], use_overtime: bool) -> float:
+    net = max(0.0, _f(cap.get("net_available_hours")))
+    if not use_overtime:
+        return net
+    return net + max(0.0, _f(cap.get("overtime_cap_hours")))
+
+
+def _rebalance_wos_under_capacity(
+    ctx: PlanningContext,
+    base_wos: list[dict[str, Any]],
+    cap_map: dict[tuple[str, str], dict[str, Any]],
+    *,
+    use_overtime: bool,
+) -> list[dict[str, Any]]:
+    """降载模式：按折减后可用产能（可选加班）把工单重排到可容纳的日期，无解则保留部分满足。"""
+    lines = sorted({str(w.get("line_code") or "") for w in base_wos if w.get("line_code")})
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        line_wos = sorted(
+            [dict(w) for w in base_wos if str(w.get("line_code")) == line and _f(w.get("qty")) > EPS],
+            key=lambda w: (str(w.get("calendar_date") or ""), str(w.get("wo_no") or "")),
+        )
+        if not line_wos:
+            continue
+        metrics = _line_schedule_metrics(ctx, line_wos, line)
+        fits = True
+        for dt in ctx.plan_dates:
+            cap = _cap_row(cap_map, line, dt, ctx.plan_dates)
+            day = metrics["by_day"].get(dt) or {"load_hours": 0.0}
+            if _f(day.get("load_hours")) > _line_cap_hours(cap, use_overtime) + 1e-5:
+                fits = False
+                break
+        if fits:
+            out.extend(line_wos)
+            continue
+        # 降载重排：先锚定未超载日期的原有工单，避免拆东墙补西墙挤占正常日期导致安全库存断档
+        orig_metrics = _line_schedule_metrics(ctx, line_wos, line)
+        by_day_wos: dict[str, list[dict[str, Any]]] = {}
+        for wo in line_wos:
+            by_day_wos.setdefault(str(wo.get("calendar_date") or "")[:10], []).append(wo)
+        used: dict[str, float] = {dt: 0.0 for dt in ctx.plan_dates}
+        last_item: dict[str, str | None] = {dt: None for dt in ctx.plan_dates}
+        remaining: list[dict[str, Any]] = []
+        for dt in ctx.plan_dates:
+            day_wos = by_day_wos.get(dt) or []
+            if not day_wos:
+                continue
+            cap = _cap_row(cap_map, line, dt, ctx.plan_dates)
+            day = orig_metrics["by_day"].get(dt) or {"load_hours": 0.0}
+            if _f(day.get("load_hours")) <= _line_cap_hours(cap, use_overtime) + 1e-5:
+                out.extend(dict(w) for w in day_wos)
+                used[dt] = _f(day.get("load_hours"))
+                last_item[dt] = str(day_wos[-1].get("item_code") or "")
+            else:
+                remaining.extend(day_wos)
+        for wo in sorted(remaining, key=lambda w: (str(w.get("calendar_date") or ""), str(w.get("wo_no") or ""))):
+            item = str(wo.get("item_code") or "")
+            qty_left = _f(wo.get("qty"))
+            rate = _rate(ctx, item, line)
+            setup_h = _setup_minutes(ctx, item, line) / 60.0
+            candidate_dates = list(ctx.plan_dates)
+            # 优先整单迁移到能容纳的日期，避免拆单产生低于 MOQ 的小工单
+            placed_whole = False
+            for dt in candidate_dates:
+                if dt not in used or qty_left <= EPS:
+                    continue
+                cap = _cap_row(cap_map, line, dt, ctx.plan_dates)
+                allowed = _line_cap_hours(cap, use_overtime)
+                co_h = 0.0 if last_item[dt] == item else setup_h
+                avail_h = allowed - used[dt] - co_h
+                if avail_h + 1e-6 < setup_h + qty_left / max(rate, EPS):
+                    continue
+                piece = dict(wo)
+                piece["calendar_date"] = dt
+                piece["qty"] = float(qty_left)
+                out.append(piece)
+                used[dt] += co_h + qty_left / max(rate, EPS)
+                last_item[dt] = item
+                placed_whole = True
+                break
+            if placed_whole:
+                continue
+            # 整单放不下时才拆单，但每段都必须满足最小起订量 MOQ，禁止产出碎单
+            moq = max(0.0, _f((ctx.items.get(item) or {}).get("min_order_qty")))
+            piece_idx = 0
+            for dt in candidate_dates:
+                if qty_left <= EPS:
+                    break
+                if dt not in used:
+                    continue
+                cap = _cap_row(cap_map, line, dt, ctx.plan_dates)
+                allowed = _line_cap_hours(cap, use_overtime)
+                co_h = 0.0 if last_item[dt] == item else setup_h
+                avail_h = allowed - used[dt] - co_h
+                if avail_h <= 1e-6:
+                    continue
+                max_take = math.floor(avail_h * rate + 1e-7)
+                if max_take <= 0:
+                    continue
+                remain = qty_left - max_take
+                if remain > EPS and remain < moq - 1e-9:
+                    alt = qty_left - moq
+                    max_take = math.floor(alt + 1e-7) if alt >= moq - 1e-9 else 0
+                if max_take <= 0:
+                    continue
+                if max_take < qty_left - 1e-9 and max_take < moq - 1e-9:
+                    continue
+                take = min(qty_left, max_take)
+                piece = dict(wo)
+                piece["calendar_date"] = dt
+                piece["qty"] = float(take)
+                piece["wo_no"] = str(wo.get("wo_no") or "WO") if piece_idx == 0 else f"{wo.get('wo_no') or 'WO'}-D{piece_idx + 1}"
+                piece_idx += 1
+                out.append(piece)
+                used[dt] += co_h + take / max(rate, EPS)
+                last_item[dt] = item
+                qty_left -= take
+            if qty_left > EPS and piece_idx == 0:
+                # 完全无容量可放时保留零产出，缺口由后续评估/建议体现
+                continue
+    return sorted(out, key=lambda w: (str(w.get("calendar_date") or ""), str(w.get("line_code") or ""), str(w.get("wo_no") or "")))
+
+
+def _plan_derating_event(
+    ctx: PlanningContext,
+    event: dict[str, Any],
+    capacity_overrides: Any,
+    *,
+    active_rules: Any,
+    extra_orders: list[dict[str, Any]] | None,
+    line: str,
+    ratio: float,
+) -> dict[str, Any]:
+    mode = "DERATING"
+    derate_dates = sorted({
+        dt for (ln, dt), patch in _capacity_patch_map(capacity_overrides).items()
+        if ln == line and (
+            str(patch.get("disruption_mode") or "").upper() == "DERATING"
+            or "capacity_ratio" in patch
+        )
+    })
+    if not derate_dates and event.get("outage_start_time"):
+        start = str(event["outage_start_time"])[:10]
+        end = str(event.get("outage_end_time") or start)[:10]
+        derate_dates = _date_list(start, end)
+    base_cap_map = _capacity_map(ctx, capacity_overrides)
+    effective_overrides: list[dict[str, Any]] = []
+    for dt in derate_dates:
+        row = dict(base_cap_map.get((line, dt)) or _cap_row(base_cap_map, line, dt, ctx.plan_dates))
+        row["line_code"] = line
+        row["calendar_date"] = dt
+        row["net_available_hours"] = round(max(0.0, _f(row.get("net_available_hours")) * ratio), 6)
+        row["overtime_cap_hours"] = round(max(0.0, _f(row.get("overtime_cap_hours")) * ratio), 6)
+        row["planned_shift_hours"] = round(max(0.0, _f(row.get("planned_shift_hours")) * ratio), 6)
+        row["disruption_mode"] = mode
+        row["capacity_ratio"] = ratio
+        effective_overrides.append(row)
+    cap_map = _capacity_map(ctx, effective_overrides)
+    # 降载只在受影响日期折减可用工时/加班上限（已写入 effective_overrides），
+    # 不得把整条产线全周期的标准节拍都乘 ratio，否则非降载日也被误伤。
+    ctx_eff = copy.deepcopy(ctx)
+    baseline_eval = evaluate_plan(
+        ctx_eff, ctx_eff.baseline_work_orders, capacity_overrides=effective_overrides,
+        extra_orders=extra_orders, active_rules=active_rules,
+    )
+    all_orders = _all_orders(ctx_eff, extra_orders)
+    deferral_candidates = [o for o in all_orders if o.get("due_date", "") >= ctx_eff.plan_start]
+    deferral_candidates.sort(key=lambda o: (o.get("due_date", ""), o.get("order_no", "")), reverse=True)
+    deferred_b: list[dict[str, Any]] = []
+    for o in deferral_candidates:
+        if not rule_forbids_defer(active_rules, o, ctx_eff.factory_code):
+            deferred_b = [o]
+            break
+    wos_a = _rebalance_wos_under_capacity(ctx_eff, ctx_eff.baseline_work_orders, cap_map, use_overtime=True)
+    wos_b = _rebalance_wos_under_capacity(ctx_eff, ctx_eff.baseline_work_orders, cap_map, use_overtime=False)
+    wos_c = _rebalance_wos_under_capacity(ctx_eff, ctx_eff.baseline_work_orders, cap_map, use_overtime=False)
+    eval_a = evaluate_plan(
+        ctx_eff, wos_a, capacity_overrides=effective_overrides, extra_orders=extra_orders,
+        active_rules=active_rules,
+    )
+    eval_b = evaluate_plan(
+        ctx_eff, wos_b, deferred_orders=deferred_b, capacity_overrides=effective_overrides,
+        extra_orders=extra_orders, active_rules=active_rules,
+    )
+    eval_c = evaluate_plan(
+        ctx_eff, wos_c, capacity_overrides=effective_overrides, extra_orders=extra_orders,
+        active_rules=active_rules,
+    )
+    rule_codes = [str(r.get("rule_code")) for r in _rule_list(active_rules) if str(r.get("constraint_strength")) == "HARD"]
+    eval_a = _attach_outage_meta(ctx_eff, eval_a, mode=mode, ratio=ratio, line=line, outage_dates=set(derate_dates))
+    eval_b = _attach_outage_meta(ctx_eff, eval_b, mode=mode, ratio=ratio, line=line, outage_dates=set(derate_dates))
+    eval_c = _attach_outage_meta(ctx_eff, eval_c, mode=mode, ratio=ratio, line=line, outage_dates=set(derate_dates))
+    eval_a["brief"] = build_decision_brief(
+        "A", f"{line} 降载（产能系数 {ratio}）期间使用可用产能与受控加班优先保住交期",
+        baseline_eval, eval_a, "保交期优先：按降载后的可用工时与加班上限重排，尽量全部按期交付",
+        rule_codes=rule_codes,
+    )
+    eval_b["brief"] = build_decision_brief(
+        "B", f"{line} 降载期间不加班，顺延最晚交期订单并压缩产出",
+        baseline_eval, eval_b, "控成本换型优先：不增加加班，用少量非关键订单顺延适配降载后的产能",
+        rule_codes=rule_codes,
+    )
+    eval_c["brief"] = build_decision_brief(
+        "C", f"{line} 降载期间不加班、不顺延，按折减后净产能重排并给出缺口/降载影响",
+        baseline_eval, eval_c, "平衡推荐：在降载产能内尽量平衡交期与负荷，超出部分明确列出缺口",
+        rule_codes=rule_codes,
+    )
+    outage_output = 0.0
+    outage_load = 0.0
+    for idx, ev in enumerate((eval_a, eval_b, eval_c)):
+        out_qty = sum(
+            _f(w.get("qty")) for w in ev.get("work_orders", [])
+            if str(w.get("line_code")) == line and str(w.get("calendar_date"))[:10] in derate_dates
+        )
+        load = sum(
+            _f(v.get("load_hours")) for v in (ev.get("line_days") or {}).values()
+            if str(v.get("line_code")) == line and str(v.get("calendar_date"))[:10] in derate_dates
+        )
+        ev["outage_output_qty"] = round(out_qty, 4)
+        ev["outage_window_load"] = round(load, 6)
+        ev["derating_impact"] = {
+            "capacity_ratio": ratio,
+            "derated_dates": derate_dates,
+            "available_hours_by_date": {
+                dt: round(_line_cap_hours(_cap_row(cap_map, line, dt, ctx_eff.plan_dates), True), 4)
+                for dt in derate_dates
+            },
+            "net_available_hours_by_date": {
+                dt: round(max(0.0, _f(_cap_row(cap_map, line, dt, ctx_eff.plan_dates).get("net_available_hours"))), 4)
+                for dt in derate_dates
+            },
+            "deferred_orders": list((ev.get("kpis") or {}).get("deferred_orders") or []),
+        }
+        if idx == 0:
+            outage_output = out_qty
+            outage_load = load
+    win_net = round(sum(max(0.0, _f(_cap_row(cap_map, line, dt, ctx_eff.plan_dates).get("net_available_hours"))) for dt in derate_dates), 6)
+    win_ot = round(sum(max(0.0, _f(_cap_row(cap_map, line, dt, ctx_eff.plan_dates).get("overtime_cap_hours"))) for dt in derate_dates), 6)
+    return {
+        "disruption_mode": mode,
+        "capacity_ratio": ratio,
+        "no_affected_work_orders": False,
+        "derating_impact": eval_a.get("derating_impact"),
+        "outage_window": {
+            "line_code": line,
+            "dates": derate_dates,
+            "net_available_hours": win_net,
+            "overtime_cap_hours": win_ot,
+            "disruption_mode": mode,
+            "capacity_ratio": ratio,
+        },
+        "outage_window_output_and_load": round(outage_output + outage_load, 6),
+        "plans": {"A": eval_a, "B": eval_b, "C": eval_c},
+    }
 
 
 def plan_outage_event(
@@ -524,34 +930,104 @@ def plan_outage_event(
     active_rules: Any = None,
     extra_orders: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """GS-04 产线停机：A 保交期（前移+受控加班）/ B 控成本（顺延+压缩换型）/ C 平衡。"""
+    """GS-04 产线停机：A 保交期（前移+受控加班）/ B 控成本（顺延+压缩换型）/ C 平衡。
+
+    支持 FULL_OUTAGE（停机日零产能）与 DERATING（按 capacity_ratio 降载）双模式；
+    单 SKU、窗口首末/窗外停机与产能不足场景均返回部分满足方案与松弛建议，不抛错崩溃。
+    """
     line = str(event.get("line_code") or "")
+    mode, ratio = _resolve_disruption_mode(event, capacity_overrides)
+    if mode == "DERATING":
+        return _plan_derating_event(
+            ctx, event, capacity_overrides, active_rules=active_rules,
+            extra_orders=extra_orders, line=line, ratio=ratio,
+        )
     outage_dates = set(_outage_dates_from_overrides(line, capacity_overrides))
     if not outage_dates and event.get("outage_start_time"):
         start = str(event["outage_start_time"])[:10]
         end = str(event.get("outage_end_time") or start)[:10]
         outage_dates = set(_date_list(start, end))
-    baseline_eval = evaluate_plan(ctx, ctx.baseline_work_orders, capacity_overrides=capacity_overrides)
+    baseline_eval = evaluate_plan(
+        ctx, ctx.baseline_work_orders, capacity_overrides=capacity_overrides,
+        active_rules=active_rules,
+    )
+    outage_wos = [
+        w for w in ctx.baseline_work_orders
+        if str(w.get("line_code")) == line and str(w.get("calendar_date"))[:10] in outage_dates
+    ]
+    if not outage_wos:
+        plans = {}
+        for label, why in (
+            ("A", "停机窗口内无受影响工单，保持基线排程"),
+            ("B", "停机窗口内无受影响工单，保持基线排程"),
+            ("C", "停机窗口内无受影响工单，保持基线排程"),
+        ):
+            ev = copy.deepcopy(baseline_eval)
+            _attach_outage_meta(
+                ctx, ev, mode=mode, ratio=ratio, line=line,
+                outage_dates=outage_dates, no_affected=True,
+            )
+            ev["outage_output_qty"] = 0.0
+            ev["outage_window_load"] = 0.0
+            ev["brief"] = build_decision_brief(label, why, baseline_eval, ev, "停机时段未命中任何基线工单，无需重排")
+            plans[label] = ev
+        cap_map = _capacity_map(ctx, capacity_overrides)
+        win_net = round(sum(_f(_cap_row(cap_map, line, dt, ctx.plan_dates).get("net_available_hours")) for dt in sorted(outage_dates)), 6)
+        win_ot = round(sum(_f(_cap_row(cap_map, line, dt, ctx.plan_dates).get("overtime_cap_hours")) for dt in sorted(outage_dates)), 6)
+        return {
+            "disruption_mode": mode,
+            "capacity_ratio": ratio,
+            "no_affected_work_orders": True,
+            "outage_window": {
+                "line_code": line,
+                "dates": sorted(outage_dates),
+                "net_available_hours": 0.0 if mode == "FULL_OUTAGE" else win_net,
+                "overtime_cap_hours": 0.0 if mode == "FULL_OUTAGE" else win_ot,
+                "disruption_mode": mode,
+                "capacity_ratio": ratio,
+            },
+            "outage_window_output_and_load": 0.0,
+            "plans": plans,
+        }
 
-    wos_a, deferred_a = _plan_outage_a(ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides)
-    eval_a = evaluate_plan(
-        ctx, wos_a, deferred_orders=deferred_a, extra_orders=extra_orders,
-        capacity_overrides=capacity_overrides, active_rules=active_rules,
+    def _fallback() -> dict[str, Any]:
+        return copy.deepcopy(baseline_eval)
+
+    try:
+        wos_a, deferred_a = _plan_outage_a(ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides)
+        eval_a = evaluate_plan(
+            ctx, wos_a, deferred_orders=deferred_a, extra_orders=extra_orders,
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("outage plan A degraded to partial baseline: %s", exc)
+        eval_a = _fallback()
+    eval_a = _attach_outage_meta(
+        ctx, eval_a, mode=mode, ratio=ratio, line=line, outage_dates=outage_dates
     )
     eval_a["brief"] = build_decision_brief(
         "A", f"将 {line} 停机日工单前移到停机前可用工作日并受控加班吸收峰值",
         baseline_eval, eval_a, "保交期优先：把停机损失前移吸收，确保全部订单按期",
     )
 
-    deferred_order_b = _choose_outage_deferral(ctx, line, outage_dates, active_rules, extra_orders=extra_orders)
-    deferred_list_b = [deferred_order_b] if deferred_order_b else []
-    wos_b, deferred_b = _plan_outage_pack(
-        ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides,
-        deferred_orders=deferred_list_b, extra_orders=extra_orders, active_rules=active_rules,
-    )
-    eval_b = evaluate_plan(
-        ctx, wos_b, deferred_orders=deferred_b, extra_orders=extra_orders,
-        capacity_overrides=capacity_overrides, active_rules=active_rules,
+    try:
+        deferred_order_b = _choose_outage_deferral(ctx, line, outage_dates, active_rules, extra_orders=extra_orders)
+        deferred_list_b = [deferred_order_b] if deferred_order_b else []
+        wos_b, deferred_b = _plan_outage_pack(
+            ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides,
+            deferred_orders=deferred_list_b, extra_orders=extra_orders, active_rules=active_rules,
+        )
+        eval_b = evaluate_plan(
+            ctx, wos_b, deferred_orders=deferred_b, extra_orders=extra_orders,
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("outage plan B degraded to partial baseline: %s", exc)
+        eval_b = _fallback()
+    eval_b = _attach_outage_meta(
+        ctx, eval_b, mode=mode, ratio=ratio, line=line, outage_dates=outage_dates
     )
     rule_codes = [str(r.get("rule_code")) for r in _rule_list(active_rules) if str(r.get("constraint_strength")) == "HARD"]
     eval_b["brief"] = build_decision_brief(
@@ -560,13 +1036,21 @@ def plan_outage_event(
         rule_codes=rule_codes,
     )
 
-    wos_c, deferred_c = _plan_outage_pack(
-        ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides,
-        deferred_orders=[], extra_orders=extra_orders, active_rules=active_rules,
-    )
-    eval_c = evaluate_plan(
-        ctx, wos_c, deferred_orders=deferred_c, extra_orders=extra_orders,
-        capacity_overrides=capacity_overrides, active_rules=active_rules,
+    try:
+        wos_c, deferred_c = _plan_outage_pack(
+            ctx, ctx.baseline_work_orders, line, outage_dates, capacity_overrides,
+            deferred_orders=[], extra_orders=extra_orders, active_rules=active_rules,
+        )
+        eval_c = evaluate_plan(
+            ctx, wos_c, deferred_orders=deferred_c, extra_orders=extra_orders,
+            capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("outage plan C degraded to partial baseline: %s", exc)
+        eval_c = _fallback()
+    eval_c = _attach_outage_meta(
+        ctx, eval_c, mode=mode, ratio=ratio, line=line, outage_dates=outage_dates
     )
     eval_c["brief"] = build_decision_brief(
         "C", f"不加班、不顺延，重排 {line} 工单并按净产能补齐停机缺口",
@@ -589,12 +1073,20 @@ def plan_outage_event(
         if ev_name == "A":
             outage_output = out_qty
             outage_load = load
+    cap_map = _capacity_map(ctx, capacity_overrides)
+    win_net = round(sum(_f(_cap_row(cap_map, line, dt, ctx.plan_dates).get("net_available_hours")) for dt in sorted(outage_dates)), 6)
+    win_ot = round(sum(_f(_cap_row(cap_map, line, dt, ctx.plan_dates).get("overtime_cap_hours")) for dt in sorted(outage_dates)), 6)
     return {
+        "disruption_mode": mode,
+        "capacity_ratio": ratio,
+        "no_affected_work_orders": False,
         "outage_window": {
             "line_code": line,
             "dates": sorted(outage_dates),
-            "net_available_hours": 0.0,
-            "overtime_cap_hours": 0.0,
+            "net_available_hours": 0.0 if mode == "FULL_OUTAGE" else win_net,
+            "overtime_cap_hours": 0.0 if mode == "FULL_OUTAGE" else win_ot,
+            "disruption_mode": mode,
+            "capacity_ratio": ratio,
         },
         "outage_window_output_and_load": round(outage_output + outage_load, 6),
         "plans": {"A": eval_a, "B": eval_b, "C": eval_c},
@@ -743,11 +1235,60 @@ def plan_rm_qc_reject_event(
         "allocation_assumption": raw_base.get("allocation_assumption") or "",
     }
     blocked = raw_base.get("blocked_work_orders") or []
-    if not blocked:
-        raise ValueError("来料质检异常未发现重排前阻塞工单，检查原料供给与 BOM 齐套计算")
+    total_shortage = _f(raw_base.get("total_shortage_kg"))
+    rejected_batch_no = ""
+    if isinstance(event.get("batch_or_order_no"), str):
+        rejected_batch_no = event["batch_or_order_no"]
+    batch_status = "REJECTED"
+    for b in raw_base.get("batches") or []:
+        if str(b.get("batch_no")) == rejected_batch_no:
+            batch_status = str(b.get("qc_status") or "REJECTED")
+    inv_effect = raw_base.get("inventory_effect") or {}
+    if not blocked or total_shortage <= EPS:
+        raw_required = (raw_base.get("bom_explosion") or {}).get("raw_net_requirements") or {}
+        transit_by_item: dict[str, float] = {}
+        for tr in ctx.raw_in_transit:
+            code = str(tr.get("item_code") or "")
+            transit_by_item[code] = transit_by_item.get(code, 0.0) + _f(tr.get("in_transit_qty"))
+        surplus_report = []
+        for item, info in sorted(inv_effect.items()):
+            usable = _f((info or {}).get("usable_available_qty"))
+            required = _f(raw_required.get(item))
+            available_total = usable + transit_by_item.get(item, 0.0)
+            surplus_report.append({
+                "item_code": item,
+                "required_qty": round(required, 4),
+                "usable_available_qty": round(usable, 4),
+                "in_transit_qty": round(transit_by_item.get(item, 0.0), 4),
+                "remaining_surplus_qty": round(max(0.0, available_total - required), 4),
+            })
+        plans_absorbed: dict[str, Any] = {}
+        for label, why in (
+            ("A", "拒收批次已被可用库存/合规在途完全吸收，无需调整工单"),
+            ("B", "拒收批次已被可用库存/合规在途完全吸收，无需顺延或换型"),
+            ("C", "拒收批次已被可用库存/合规在途完全吸收，保持基线排程"),
+        ):
+            ev = copy.deepcopy(baseline_eval)
+            ev["status"] = "ABSORBED"
+            ev["scheduling_suggestions"] = []
+            ev["brief"] = build_decision_brief(label, why, baseline_eval, ev, "来料拒收后可用库存与在途仍满足需求，无需重排")
+            plans_absorbed[label] = ev
+        return {
+            "status": "ABSORBED",
+            "message": "拒收批次后仍无原料缺口，排程已被现有可用库存/合规在途吸收，不需要重排工单",
+            "rejected_batch": {
+                rejected_batch_no: {
+                    "qc_status": batch_status,
+                    "allocated_qty": round(_f(raw_base.get("rejected_batch_allocated_qty")), 4),
+                }
+            },
+            "inventory_effect": inv_effect,
+            "inventory_surplus_report": surplus_report,
+            "pre_replan_blocked": pre_blocked,
+            "plans": plans_absorbed,
+        }
     first_blocked = blocked[0]
     raw_item = str(first_blocked.get("missing_item") or "")
-    total_shortage = _f(raw_base.get("total_shortage_kg"))
 
     # 方案 A：保交期 —— 优先顺延被阻塞 SKU 的最低优先级订单，仅做最小产量扣减
     candidate_a = [
@@ -759,12 +1300,42 @@ def plan_rm_qc_reject_event(
     if not candidate_a:
         candidate_a = [o for o in all_orders if o["item_code"] == first_blocked["item_code"]]
     candidate_a.sort(key=lambda o: (-o["priority_level"], o["due_date"], o["order_no"]))
+    if not candidate_a:
+        plans_no_order: dict[str, Any] = {}
+        for label in ("A", "B", "C"):
+            ev = copy.deepcopy(baseline_eval)
+            ev["status"] = "NO_DEFERRABLE_ORDER"
+            ev["scheduling_suggestions"] = ["当前缺口对应物料没有可顺延客户订单，请评估跨线补产或调整原料到货"]
+            ev["brief"] = build_decision_brief(
+                label, "来料拒收造成缺口但未找到可顺延订单，保留基线并提示补产/调货",
+                baseline_eval, ev, "缺少可顺延订单，需由人工确认补产或跨线方案",
+            )
+            plans_no_order[label] = ev
+        return {
+            "status": "NO_DEFERRABLE_ORDER",
+            "message": "来料拒收导致原料缺口，但没有可顺延的客户订单，请评估跨线补产或紧急调货",
+            "rejected_batch": {
+                rejected_batch_no: {
+                    "qc_status": batch_status,
+                    "allocated_qty": round(_f(raw_base.get("rejected_batch_allocated_qty")), 4),
+                }
+            },
+            "inventory_effect": inv_effect,
+            "pre_replan_blocked": pre_blocked,
+            "plans": plans_no_order,
+        }
     order_a = candidate_a[0]
     deferred_a = [order_a]
-    wos_a, eval_a, _ = _build_deferred_plan(
-        ctx, ctx.baseline_work_orders, all_orders, deferred_a,
-        batch_overrides=batch_overrides, capacity_overrides=capacity_overrides, active_rules=active_rules,
-    )
+    try:
+        wos_a, eval_a, _ = _build_deferred_plan(
+            ctx, ctx.baseline_work_orders, all_orders, deferred_a,
+            batch_overrides=batch_overrides, capacity_overrides=capacity_overrides, active_rules=active_rules,
+        )
+    except ValueError as exc:
+        import logging
+        logging.getLogger(__name__).warning("rm qc plan A degraded to baseline: %s", exc)
+        eval_a = copy.deepcopy(baseline_eval)
+        eval_a["scheduling_suggestions"] = ["方案 A 无法在现有约束内完成扣减，请评估人工调整订单或跨线补产"]
     eval_a["brief"] = build_decision_brief(
         "A", f"剔除拒收批次后，顺延最低优先级订单 {order_a['order_no']} 并同步扣减对应工单",
         baseline_eval, eval_a, "保交期优先：只动最低等级订单释放被拒收批次占用的原料缺口，保住高优与其余订单",
@@ -789,6 +1360,7 @@ def plan_rm_qc_reject_event(
         score = (
             eval_b_try["kpis"]["changeover_count"],
             eval_b_try["kpis"]["changeover_minutes"],
+            eval_b_try.get("soft_penalty_score", 0.0),
             eval_b_try["kpis"]["overtime_hours"],
             -eval_b_try["kpis"]["otif_rate"],
             cand["due_date"],
@@ -842,6 +1414,7 @@ def plan_rm_qc_reject_event(
                 total_open,
                 len(combo),
                 eval_c_try["kpis"]["changeover_count"],
+                eval_c_try.get("soft_penalty_score", 0.0),
                 -eval_c_try["kpis"]["otif_rate"],
                 cust,
                 tuple(o["order_no"] for o in combo),
@@ -857,15 +1430,9 @@ def plan_rm_qc_reject_event(
         baseline_eval, eval_c, "平衡推荐：不增换型、不加班，仅让少量预测外增量小单延期，保住高优与 C 类订单",
     )
 
-    rejected_batch_no = ""
-    if isinstance(event.get("batch_or_order_no"), str):
-        rejected_batch_no = event["batch_or_order_no"]
-    batch_status = "REJECTED"
-    for b in raw_base.get("batches") or []:
-        if str(b.get("batch_no")) == rejected_batch_no:
-            batch_status = str(b.get("qc_status") or "REJECTED")
-    inv_effect = raw_base.get("inventory_effect") or {}
     return {
+        "status": "REPLAN_REQUIRED",
+        "message": "来料拒收批次导致原料缺口，已生成 A/B/C 重排方案",
         "rejected_batch": {
             rejected_batch_no: {
                 "qc_status": batch_status,

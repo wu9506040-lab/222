@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from backend.app.api.auth_guard import (
     ROLE_APS_WRITE,
     ROLE_DATA_OR_DEMAND,
+    assert_tenant_access,
     require_roles,
     trusted_actor_name,
 )
@@ -44,6 +45,7 @@ def parse_exception(
     _user: dict[str, Any] = Depends(require_roles(*ROLE_APS_WRITE)),
 ) -> Any:
     try:
+        assert_tenant_access(_user, body.tenant_id)
         actor = trusted_actor_name(_user)
         with db_session() as conn:
             data = copilot.parse_exception_with_ai(
@@ -65,6 +67,7 @@ def compile_rule(
     _user: dict[str, Any] = Depends(require_roles(*ROLE_DATA_OR_DEMAND)),
 ) -> Any:
     try:
+        assert_tenant_access(_user, body.tenant_id)
         actor = trusted_actor_name(_user)
         with db_session() as conn:
             data = copilot.compile_rule_with_ai(
