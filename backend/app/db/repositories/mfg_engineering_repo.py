@@ -825,7 +825,7 @@ def list_bom_routing_warehouse(
     where = None
     params: tuple[Any, ...] | None = None
     if effective_on:
-        where = "effective_from <= ? AND (effective_to IS NULL OR effective_to >= ? OR effective_to = '')"
+        where = "effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)"
         params = (effective_on, effective_on)
     return get_warehouse_client().table(
         "dwd_scm_bom_routing",

@@ -1,0 +1,2 @@
+scm-doris-fe	805MiB / 7.757GiB	21.02%
+scm-doris-be	1.785GiB / 7.757GiB	6.48%

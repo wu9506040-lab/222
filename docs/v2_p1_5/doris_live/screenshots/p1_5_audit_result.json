@@ -1,0 +1,598 @@
+{
+  "started_at": "2027-01-02T07:34:18.434Z",
+  "base": "http://127.0.0.1:8021",
+  "checks": {
+    "admin/123456 登录成功": true,
+    "normal-1440x900-workbench: 无横向溢出 (1440 <= 1440)": true,
+    "基线 KPI 条展示订单满足率/换型": true,
+    "主屏指标悬停展示字典白话提示": true,
+    "四阶段 Tab net 有实际明细内容": true,
+    "四阶段 Tab mps 有实际明细内容": true,
+    "四阶段 Tab aps 有实际明细内容": true,
+    "四阶段 Tab demand 有实际明细内容": true,
+    "FG-MTS-02 初始 MTS 预测权重 1": true,
+    "MTS→MTO 切换请求 200": true,
+    "切换后 MTO 预测权重 0": true,
+    "MTO→MTS 切回请求 200": true,
+    "切回 MTS 状态生效": true,
+    "基线确认锁定 200": true,
+    "界面展示基线锁定快照号": true,
+    "锁定后导出按钮启用": true,
+    "基线工单包下载非空且含工单": true,
+    "工单包 profit_amount_nullable=null": true,
+    "工单包 external_write_performed=false": true,
+    "工单包不做利润计算": true,
+    "工单包快照号与确认返回一致": true,
+    "normal-1440x900-baseline-locked: 无横向溢出 (1440 <= 1440)": true,
+    "紧急插单触发 200 (200)": true,
+    "紧急插单展示方案 A 对比卡": true,
+    "方案 A 展示利润/成本量化": true,
+    "紧急插单展示方案 B 对比卡": true,
+    "方案 B 展示利润/成本量化": true,
+    "紧急插单展示方案 C 对比卡": true,
+    "方案 C 展示利润/成本量化": true,
+    "normal-1440x900-rush-result: 无横向溢出 (1440 <= 1440)": true,
+    "事件摘要显示 FG-MTS-01 · 120 实际单位": true,
+    "方案 A 四段式简报-改动了什么可见": true,
+    "方案 A 四段式简报-为什么可见": true,
+    "方案 B 四段式简报-改动了什么可见": true,
+    "方案 B 四段式简报-为什么可见": true,
+    "方案 C 四段式简报-改动了什么可见": true,
+    "方案 C 四段式简报-为什么可见": true,
+    "异常方案确认锁定快照 200": true,
+    "异常方案导出使用锁定快照": true,
+    "异常方案导出外写/利润槽位合规": true,
+    "产线停机降载 50% 触发 200": true,
+    "降载请求参数进入确定性引擎": true,
+    "降载事件摘要显示降载 50% 与产线": true,
+    "降载方案展示运营/成本量化": true,
+    "normal-1440x900-derating-result: 无横向溢出 (1440 <= 1440)": true,
+    "来料质检不合格触发 200": true,
+    "来料质检摘要使用真实单位 kg": true,
+    "来料质检摘要不混用成品单位“箱”": true,
+    "无 LLM Key 解析异常返回 200 优雅降级": true,
+    "无 Key 降级提示可见": true,
+    "非法/空表单前端原生拦截不发请求": true,
+    "非法表单后弹窗保留提示": true,
+    "配置中心字典包含默认补录 changeover_standard": true,
+    "配置中心规则库含默认 SOFT + HARD 特例": true,
+    "HARD 特例人工升格说明可见": true,
+    "normal-1440x900-config-center: 无横向溢出 (1440 <= 1440)": true,
+    "纯术语编辑弹窗显示白话释义提示": true,
+    "纯术语弹窗不渲染公式输入框": true,
+    "纯术语弹窗不渲染 30 天预览按钮": true,
+    "normal-1440x900-dict-plain-term: 无横向溢出 (1440 <= 1440)": true,
+    "normal-1440x900-dict-plain-term: 弹窗完整位于视口内": true,
+    "otif_rate 30 天历史影响试算 200": true,
+    "未勾选确认时“确认生效”禁用": true,
+    "勾选确认后“确认生效”启用": true,
+    "otif_rate 草稿保存 + 确认生效均 200": true,
+    "默认 SOFT 规则冲突预检 200": true,
+    "默认 SOFT 规则停用 200": true,
+    "默认 SOFT 规则一键确认生效 200": true,
+    "无 Key 规则编译返回 200 优雅降级": true,
+    "规则编译降级提示可见": true,
+    "normal-1440x900: 无非预期 4xx/5xx ([])": true,
+    "normal-1280x800-workbench: 无横向溢出 (1280 <= 1280)": true,
+    "normal-1280x800-rush-result: 无横向溢出 (1280 <= 1280)": true,
+    "1280 展示方案 A": true,
+    "1280 展示方案 B": true,
+    "1280 展示方案 C": true,
+    "normal-1280x800-config-center: 无横向溢出 (1280 <= 1280)": true,
+    "normal-1280x800: 无非预期 4xx/5xx ([])": true,
+    "非法日期上下文返回 422 (422)": true,
+    "非法日期控制面返回 422 (422)": true,
+    "全流程零 console error ([])": true,
+    "全流程零 page error ([])": true,
+    "全流程零非预期 4xx/5xx ([])": true,
+    "工单包下载次数 >=2 (2)": true,
+    "零白盒/沙盘/利润计算违禁词": true
+  },
+  "assertions": 93,
+  "screenshots": [
+    "01_workbench_1440x900.png",
+    "02_dict_tooltip_1440x900.png",
+    "03_stages_panel_1440x900.png",
+    "04_baseline_locked_1440x900.png",
+    "05_rush_result_1440x900.png",
+    "06_exception_locked_1440x900.png",
+    "07_derating_result_1440x900.png",
+    "08_rm_qc_result_1440x900.png",
+    "09_ai_exception_degraded_1440x900.png",
+    "10_config_center_1440x900.png",
+    "11_dict_plain_term_1440x900.png",
+    "12_dict_preview_gate_1440x900.png",
+    "13_ai_rule_degraded_1440x900.png",
+    "01_workbench_1280x800.png",
+    "05_rush_result_1280x800.png",
+    "10_config_center_1280x800.png"
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "unexpected_http_errors": [],
+  "network": [
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/scopes",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/stages",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/mode-switch",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/stages",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/mode-switch",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/stages",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/confirm",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/snapshots/SNP-4489367B14334C28B5DD/export",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/exception",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/confirm",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/snapshots/SNP-1F45F096DB8940AEB98E/export",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/exception",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/exception",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/ai/parse-exception",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/scopes",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms/otif_rate/preview",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/dictionary/terms/otif_rate/drafts",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/dictionary/terms/otif_rate/versions/3/activate",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/experience-rules/EXP-DEFAULT-SOFT-01/conflict-check",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/experience-rules/EXP-DEFAULT-SOFT-01/disable",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/experience-rules/EXP-DEFAULT-SOFT-01/activate",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/ai/compile-rule",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/scopes",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/stages",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/scopes",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/stages",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/v2/planning/exception",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/scopes",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/planning/context",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/versions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/experience-rules",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/lines",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/constraints",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/dictionary/terms",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/v2/control-plane/shifts",
+      "status": 200
+    }
+  ],
+  "downloads": [
+    {
+      "suggested": "SCM_v2_标准工单包_基线_SNP-4489367B14334C28B5DD.json",
+      "bytes": 31793,
+      "snapshot_id": "SNP-4489367B14334C28B5DD",
+      "plan_type": "BASELINE",
+      "work_order_count": 28
+    },
+    {
+      "suggested": "SCM_v2_标准工单包_方案C.json",
+      "bytes": 31013,
+      "snapshot_id": "SNP-1F45F096DB8940AEB98E",
+      "plan_type": "EXCEPTION",
+      "work_order_count": 27
+    }
+  ],
+  "layout": [
+    {
+      "label": "normal-1440x900-workbench",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": null,
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1440x900-baseline-locked",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": null,
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1440x900-rush-result",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": null,
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1440x900-derating-result",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": null,
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1440x900-config-center",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": null,
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1440x900-dict-plain-term",
+      "innerWidth": 1440,
+      "scrollWidth": 1440,
+      "modal": {
+        "left": 340,
+        "right": 1100,
+        "top": 298.625,
+        "bottom": 601.359375
+      },
+      "innerHeight": 900,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1280x800-workbench",
+      "innerWidth": 1280,
+      "scrollWidth": 1280,
+      "modal": null,
+      "innerHeight": 800,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1280x800-rush-result",
+      "innerWidth": 1280,
+      "scrollWidth": 1280,
+      "modal": null,
+      "innerHeight": 800,
+      "ok": true,
+      "modalOk": true
+    },
+    {
+      "label": "normal-1280x800-config-center",
+      "innerWidth": 1280,
+      "scrollWidth": 1280,
+      "modal": null,
+      "innerHeight": 800,
+      "ok": true,
+      "modalOk": true
+    }
+  ],
+  "forbidden_hits": [],
+  "notes": [],
+  "passed": true,
+  "finished_at": "2027-01-02T07:35:29.519Z"
+}

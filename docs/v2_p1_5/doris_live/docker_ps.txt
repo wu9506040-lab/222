@@ -1,0 +1,2 @@
+scm-doris-be	apache/doris:2.1.7-be	Up 5 minutes	0.0.0.0:8040->8040/tcp, [::]:8040->8040/tcp
+scm-doris-fe	apache/doris:2.1.7-fe	Up 14 minutes	0.0.0.0:8030->8030/tcp, [::]:8030->8030/tcp, 0.0.0.0:9030->9030/tcp, [::]:9030->9030/tcp

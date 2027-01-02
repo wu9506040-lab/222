@@ -1,0 +1,11 @@
+{
+  "HeartbeatPort": "9050",
+  "BePort": "9060",
+  "HttpPort": "8040",
+  "Alive": "true",
+  "SystemDecommissioned": "false",
+  "TabletNum": "58",
+  "TotalCapacity": "1006.854 GB",
+  "Version": "doris-2.1.7-rc03-443e87e203",
+  "ErrMsg": ""
+}

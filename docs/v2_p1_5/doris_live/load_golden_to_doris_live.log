@@ -1,0 +1,16 @@
+[OK] DDL executed: statements=13 tables=9 views=2
+[OK] table dwd_scm_item_master: rows=10 (file=dwd_scm_item_master.csv)
+[OK] table dwd_scm_bom_routing: rows=33 (file=dwd_scm_bom_routing.csv)
+[OK] table dwd_scm_sales_order: rows=10 (file=dwd_scm_sales_order.csv)
+[OK] table dwd_scm_shipment_daily: rows=120 (file=dwd_scm_shipment_daily.csv)
+[OK] table dwd_scm_inventory_batch: rows=16 (file=dwd_scm_inventory_batch.csv)
+[OK] table dwd_scm_supply_in_transit: rows=7 (file=dwd_scm_supply_in_transit.csv)
+[OK] table dwd_scm_exception_event: rows=0 (file=dwd_scm_exception_event.csv)
+[OK] table dws_scm_inventory_available: rows=9 (file=dws_scm_inventory_available.csv)
+[OK] table dws_scm_line_capacity_daily: rows=42 (file=dws_scm_line_capacity_daily.csv)
+[OK] view v_sem_net_requirement_input: tenant=T_GD01 rows=14
+[OK] view v_sem_kpi_comparison_base: tenant=T_GD01 rows=10
+[OK] v_sem_kpi_comparison_base.profit_amount_nullable all NULL
+[OK] SCM_DATA_SOURCE=doris GS-01..07 reconciliation PASS
+GS_RECONCILIATION: PASS scenarios=7 checks=57 passed=57 failed=0
+DORIS_LOADER: PASS tables=9 rows=247 views=2 e2e=PASS
