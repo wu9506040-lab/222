@@ -12,6 +12,7 @@ import './styles/ui-baseline-v5a.css';
 import './styles/ui-interaction-v5b.css';
 import './styles/v2.css';
 import './styles/v2-unified.css';
+import './styles/v2-pages.css';
 
 document.title = `${BRAND.name} · ${BRAND.tagline}`;
 

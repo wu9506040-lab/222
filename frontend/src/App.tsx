@@ -3,32 +3,25 @@ import { createPortal } from 'react-dom';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { apiGet, apiPost, subscribeNetActivity } from './api/client';
 import { BRAND } from './brand';
-import AiSidebar from './components/AiSidebar';
-import { CommandPalette } from './components/common/CommandPalette';
 import { QuickStartRail, ShortcutHelpModal } from './components/common/QuickStartAndShortcuts';
 import { hasActiveOverlay } from './utils/overlayStack';
 import ErrorBoundary from './components/ErrorBoundary';
-import GlobalSimBar from './components/GlobalSimBar';
-import IntelRadarDrawer, { type IntelFeedResponse, type IntelSummary } from './components/IntelRadarDrawer';
-import NotificationCenter from './components/NotificationCenter';
-import WeatherCenterDrawer from './components/WeatherCenterDrawer';
 import TraceDrawer from './components/TraceDrawer';
 import { TraceProvider } from './components/TraceContext';
 import { ModalShell } from './components/Phase9Panels';
 import { SlideDrawer } from './components/SlideDrawer';
 import { LoginGate } from './components/common/PageStateBanner';
-import { SparklesIcon } from './components/Icons';
 import { AppProvider, useAppContext, useAsOfDate } from './store/AppContext';
 import { useV2Scope } from './hooks/useV2Scope';
 
-const ApsPage = lazy(() => import('./pages/ApsPage'));
-const CockpitPage = lazy(() => import('./pages/CockpitPage'));
-const DemandPage = lazy(() => import('./pages/DemandPage'));
 const ConfigCenterPage = lazy(() => import('./pages/ConfigCenterPage'));
-const SopPage = lazy(() => import('./pages/SopPage'));
-const MpsPage = lazy(() => import('./pages/MpsPage'));
-const InventoryKittingPage = lazy(() => import('./pages/InventoryKittingPage'));
-const DecisionCenterPage = lazy(() => import('./pages/DecisionCenterPage'));
+const UnifiedCockpitPage = lazy(() => import('./pages/v2/UnifiedCockpitPage'));
+const UnifiedDemandPage = lazy(() => import('./pages/v2/UnifiedDemandPage'));
+const UnifiedSopPage = lazy(() => import('./pages/v2/UnifiedSopPage'));
+const UnifiedMpsPage = lazy(() => import('./pages/v2/UnifiedMpsPage'));
+const UnifiedApsPage = lazy(() => import('./pages/v2/UnifiedApsPage'));
+const UnifiedInventoryPage = lazy(() => import('./pages/v2/UnifiedInventoryPage'));
+const UnifiedDecisionsPage = lazy(() => import('./pages/v2/UnifiedDecisionsPage'));
 const OnboardingWizardPage = lazy(() => import('./pages/OnboardingWizardPage'));
 const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
 const WorkspaceHubPage = lazy(() => import('./pages/WorkspaceHubPage'));
@@ -48,7 +41,9 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { path: '/', label: '经营总览', permPath: '/' },
-  { path: '/mps', label: '需求与主计划', permPath: '/aps' },
+  { path: '/demand', label: '需求预测', permPath: '/demand' },
+  { path: '/sop', label: '产销平衡', permPath: '/sop' },
+  { path: '/mps', label: '主生产计划', permPath: '/aps' },
   { path: '/aps', label: '高级排程', permPath: '/aps' },
   { path: '/inventory', label: '库存齐套', permPath: '/sop' },
   { path: '/decisions', label: '异常决策中心', permPath: '/' },
@@ -104,12 +99,6 @@ function ShellLayout() {
   const navigate = useNavigate();
   const {
     meta,
-    factory,
-    setFactory,
-    aiOpen,
-    setAiOpen,
-    askAiWith,
-    setActiveEntity,
     toasts,
     dismissToast,
     currentUser,
@@ -121,11 +110,7 @@ function ShellLayout() {
     logout,
     pushToast,
     sandbox,
-    startSandbox,
-    setSandboxComposerOpen,
-    refreshTick,
     refreshAll,
-    platformCaps,
   } = useAppContext();
 
   const asOfDate = useAsOfDate();
@@ -151,39 +136,14 @@ function ShellLayout() {
   const [loginPwd, setLoginPwd] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
-  const [pendingBranchCount, setPendingBranchCount] = useState(0);
   const isLocalHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '127.0.0.2', '::1'].includes(window.location.hostname);
   const [isOnline, setIsOnline] = useState(() => (isLocalHost ? true : typeof navigator !== 'undefined' ? navigator.onLine : true));
-  const [weatherOpen, setWeatherOpen] = useState(false);
-  const [intelOpen, setIntelOpen] = useState(false);
-  const [cmdkOpen, setCmdkOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [userMenuPos, setUserMenuPos] = useState<{ top: number; right: number }>({ top: 48, right: 16 });
   const userMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const userMenuPortalRef = useRef<HTMLDivElement | null>(null);
-  const [showroomMode, setShowroomMode] = useState(() => {
-    try { return sessionStorage.getItem('platform_showroom_mode') === '1'; } catch { return false; }
-  });
-  useEffect(() => {
-    document.body.classList.toggle('is-showroom-mode', showroomMode);
-    try { sessionStorage.setItem('platform_showroom_mode', showroomMode ? '1' : '0'); } catch { /* ignore */ }
-  }, [showroomMode]);
-  const [intelSummary, setIntelSummary] = useState<IntelSummary | null>(null);
   const [netBusy, setNetBusy] = useState(false);
   useEffect(() => subscribeNetActivity((n) => setNetBusy(n > 0)), []);
-  useEffect(() => {
-    let alive = true;
-    const roleFilter = currentUser.role === '管理层' ? 'all' : currentUser.role;
-    apiGet<{ pending_count: number }>('/plan-branches/badge', { owner_role: roleFilter }, { retries: 0 })
-      .then((res) => {
-        if (alive) setPendingBranchCount(Number(res.pending_count || 0));
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [currentUser.role, isAuthenticated, pathname]);
-  const [activeJob, setActiveJob] = useState<{ job_id: string; title: string; progress_pct: number; stage_label: string; status: string } | null>(null);
   const allowedRoutes = currentUser.allowed_routes || ['/'];
   const inGovernance = pathname === '/config' || pathname === '/governance';
   const showBlankBanner = isBlankTenant && !hasV2RealScope && pathname !== '/onboarding';
@@ -211,52 +171,6 @@ function ShellLayout() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setActiveJob(null);
-      return;
-    }
-    let alive = true;
-    let timer: number | undefined;
-    const poll = () => {
-      if (document.hidden || !navigator.onLine) return;
-      apiGet<{ items: { job_id: string; title: string; progress_pct: number; stage_label: string; status: string }[] }>('/jobs', { limit: 3 }, { retries: 0 })
-        .then((res) => {
-          if (!alive) return;
-          const running = (res.items || []).find((j) => j.status === 'running' || j.status === 'pending') || null;
-          setActiveJob((prev) => {
-            if (prev && !running) {
-              pushToast('ok', `后台任务「${prev.title}」已计算完成`);
-            }
-            return running;
-          });
-        })
-        .catch(() => {});
-    };
-    const startTimer = () => {
-      if (timer !== undefined) window.clearInterval(timer);
-      timer = window.setInterval(poll, 8000);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (timer !== undefined) {
-          window.clearInterval(timer);
-          timer = undefined;
-        }
-      } else {
-        poll();
-        startTimer();
-      }
-    };
-    poll();
-    startTimer();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      alive = false;
-      if (timer !== undefined) window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [isAuthenticated, pushToast]);
 
   useEffect(() => {
     const onEscapeClose = (e: KeyboardEvent) => {
@@ -312,41 +226,7 @@ function ShellLayout() {
     };
   }, [userMenuOpen]);
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setIntelSummary(null);
-      return;
-    }
-    let alive = true;
-    const loadBadge = () => {
-      apiGet<IntelFeedResponse>('/intel/feed', { limit: 1 })
-        .then((res) => {
-          if (alive && res?.summary) setIntelSummary(res.summary);
-        })
-        .catch(() => {});
-    };
-    const first = window.setTimeout(loadBadge, 2200);
-    const timer = window.setInterval(loadBadge, 10 * 60 * 1000);
-    return () => {
-      alive = false;
-      window.clearTimeout(first);
-      window.clearInterval(timer);
-    };
-  }, [isAuthenticated, refreshTick, platformCaps?.active_pack_id]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setCmdkOpen((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        setAiOpen(!aiOpen);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aiOpen, setAiOpen]);
 
   return (
     <div className="app-shell v136-top-shell">
@@ -370,130 +250,19 @@ function ShellLayout() {
         <header className="v136-hdr-wrap" data-v125-topbar="1" data-v136-topbar="1">
           <div className="v136-hdr-top">
             <div className="v125-hdr-left">
-              <button
-                type="button"
-                className="v136-brand-btn"
-                onClick={() => navigate('/')}
-                title={BRAND.name}
-              >
+              <button type="button" className="v136-brand-btn" onClick={() => navigate('/')} title={BRAND.name}>
                 <span className="brand-mark">{BRAND.logoChar}</span>
                 <span className="v125-crumb-org">{meta?.enterprise.enterprise_name || BRAND.workspaceFallback}</span>
               </button>
-
-              <span className="v125-hdr-div" aria-hidden="true" />
-
-              <div className="hdr-meta">
-                <select className="ctx-select ctx-select-sm" aria-label="工厂范围选择" value={factory} onChange={(e) => setFactory(e.target.value)} title="工厂范围">
-                  <option value="all">全部工厂</option>
-                  {(meta?.factories || []).map((f) => (
-                    <option key={f.factory_code} value={f.factory_code}>
-                      {f.factory_code} · {f.factory_name}
-                    </option>
-                  ))}
-                </select>
-                <span className="hdr-asof tnum" title="计划基准日">基准日 {meta?.enterprise.as_of_date || '—'}</span>
-              </div>
             </div>
 
             <div className="v125-hdr-right">
-              {activeJob && (
-                <span className="pill pill-brand tnum" title={activeJob.stage_label}>
-                  后台计算 {activeJob.progress_pct}%
-                </span>
-              )}
-
-              <button
-                type="button"
-                className="env-entry-btn"
-                data-open-weather-btn="1"
-                onClick={() => setWeatherOpen(true)}
-                title="天气中心：查看实时天气与预测因子"
-              >
-                <span aria-hidden="true">☀</span><span className="hdr-compact-txt"> 天气</span>
-              </button>
-
-              <button
-                type="button"
-                className={`env-entry-btn ${intelSummary && intelSummary.attention_count > 0 ? 'has-alert' : ''}`}
-                data-open-intel-btn="1"
-                onClick={() => setIntelOpen(true)}
-                title={
-                  intelSummary?.radar_title || platformCaps?.radar_title
-                    ? `${intelSummary?.radar_title || platformCaps?.radar_title}：${intelSummary?.radar_subtitle || platformCaps?.radar_subtitle || '原料、供应、政策与市场异动'}`
-                    : '行业情报雷达：原料、供应、政策与市场异动'
-                }
-              >
-                <span aria-hidden="true">◉</span><span className="hdr-compact-txt"> 雷达</span>
-                {intelSummary && intelSummary.attention_count > 0 && (
-                  <span
-                    className={`env-badge ${intelSummary.red_count > 0 ? 'is-red' : 'is-orange'}`}
-                    data-intel-badge="1"
-                    title={`红色预警 ${intelSummary.red_count} 条 · 橙色关注 ${intelSummary.orange_count} 条`}
-                  >
-                    {intelSummary.attention_count}
-                  </span>
-                )}
-              </button>
-
-
-
-              <span className="v125-hdr-div" aria-hidden="true" />
-
-              <button
-                type="button"
-                className={`btn btn-sim-entry ${sandbox.active ? 'is-active' : ''}`}
-                data-open-sandbox-btn="1"
-                data-sandbox-entry-btn="1"
-                onClick={() => {
-                  const autoJump = meta?.policy_ui?.sandbox_auto_navigate_aps ?? true;
-                  if (sandbox.active) {
-                    if (autoJump && pathname !== '/aps') {
-                      navigate('/aps');
-                      setSandboxComposerOpen(true);
-                    } else {
-                      setSandboxComposerOpen(!sandbox.composerOpen);
-                    }
-                  } else {
-                    void startSandbox(true);
-                    if (autoJump && pathname !== '/aps') {
-                      navigate('/aps');
-                    }
-                  }
-                }}
-                title="多因子推演沙箱：组合推演并对比正式基线，确认后才落地"
-              >
-                {sandbox.active ? `沙箱中 (${(sandbox.data?.basket?.length ?? 0) > 0 ? sandbox.data?.basket?.length : (sandbox.data?.ops_count ?? 0)})` : '多因子沙箱'}
-              </button>
-
-              <button
-                type="button"
-                className={`btn-ai-pill ${aiOpen ? 'on' : ''}`}
-                onClick={() => setAiOpen(!aiOpen)}
-                title="快捷键 Ctrl+J 呼出 AI 决策助手"
-              >
-                <SparklesIcon size={13} />
-                AI 助手
-              </button>
-
-              <button
-                type="button"
-                className="v125-hdr-link"
-                onClick={() => navigate('/decisions')}
-                title={`待确认自动方案分支 ${pendingBranchCount} 条；点击前往异常决策中心`}
-                data-testid="v15-pending-branch-badge"
-                style={pendingBranchCount > 0 ? { color: '#b45309', fontWeight: 700 } : undefined}
-              >
-                待确认 {pendingBranchCount}
-              </button>
-
-              <NotificationCenter />
-
               {v2ScopeOptions.length > 0 && (
                 <span className="v2u-scope-switcher" data-testid="global-v2-scope-switcher">
                   <select
                     className="v2u-scope-select"
                     aria-label="全局账套与工厂切换"
-                    title="全局账套/工厂范围：同步经营总览、需求与主计划、高级排程、异常决策中心与配置中心"
+                    title="全局账套/工厂范围：同步经营总览、需求预测、产销平衡、主生产计划、高级排程、库存齐套、异常决策中心与配置中心"
                     value={selectedV2ScopeIdx >= 0 ? String(selectedV2ScopeIdx) : ''}
                     onChange={(e) => {
                       const idx = Number(e.target.value);
@@ -504,7 +273,7 @@ function ShellLayout() {
                   >
                     {v2ScopeOptions.map((o, idx) => (
                       <option key={`${o.tenant_id}-${o.factory_code}-${idx}`} value={String(idx)}>
-                        {o.label ? `${o.label}（${o.tenant_id} · ${o.factory_code}）` : `${o.tenant_id} · ${o.factory_code}`}
+                        {o.label || `${o.tenant_id} · ${o.factory_code}`}
                       </option>
                     ))}
                   </select>
@@ -522,16 +291,6 @@ function ShellLayout() {
                   ⚙ 配置中心
                 </button>
               )}
-
-              <button
-                type="button"
-                className="v125-hdr-link"
-                data-cmdk-trigger="1"
-                onClick={() => setCmdkOpen(true)}
-                title="全局对象与页面速查（快捷键 Cmd/Ctrl + K）"
-              >
-                ⌘K 速查
-              </button>
 
               <div className="w65-more-wrap">
                 <button
@@ -562,9 +321,6 @@ function ShellLayout() {
                     <button type="button" className="btn btn-xs btn-ghost" onClick={() => { setUserMenuOpen(false); openFreshness(); }}>
                       数据同步状态
                     </button>
-                    <button type="button" className="btn btn-xs btn-ghost" onClick={() => { setUserMenuOpen(false); setIntelOpen(true); }}>
-                      行业情报雷达{intelSummary && intelSummary.attention_count > 0 ? ` (${intelSummary.attention_count})` : ''}
-                    </button>
                     <button
                       type="button"
                       className={`btn btn-xs btn-ghost ${inGovernance ? 'active' : ''}`}
@@ -578,9 +334,6 @@ function ShellLayout() {
                       }}
                     >
                       ⚙ 系统设置与主数据
-                    </button>
-                    <button type="button" className="btn btn-xs btn-ghost" data-showroom-toggle="1" onClick={() => { setShowroomMode((v) => !v); setUserMenuOpen(false); }}>
-                      📺 展厅大屏模式：{showroomMode ? '已开启' : '关闭'}
                     </button>
                     <button type="button" className="btn btn-xs btn-ghost" onClick={() => { setUserMenuOpen(false); setLoginOpen(true); }}>
                       {isAuthenticated ? '切换账号' : '账号登录'}
@@ -722,7 +475,6 @@ function ShellLayout() {
           </button>
         )}
 
-        {(sandbox.active || Boolean(sandbox.lastCommitReceipt)) && <GlobalSimBar />}
         {isAuthenticated && <QuickStartRail />}
 
         <div className="shell-body">
@@ -761,14 +513,14 @@ function ShellLayout() {
               <ErrorBoundary key={pathname} scope={pathname}>
                 <Suspense fallback={<div className="empty-state">页面模块加载中…</div>}>
                   <Routes>
-                    <Route path="/" element={<CockpitPage />} />
+                    <Route path="/" element={<UnifiedCockpitPage />} />
                     <Route path="/v2" element={<Navigate to="/" replace />} />
                     <Route path="/v2/config" element={<Navigate to="/config" replace />} />
                     <Route
                       path="/demand"
                       element={
                         <RequireRole path="/demand" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <DemandPage />
+                          <UnifiedDemandPage />
                         </RequireRole>
                       }
                     />
@@ -776,7 +528,7 @@ function ShellLayout() {
                       path="/sop"
                       element={
                         <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <SopPage />
+                          <UnifiedSopPage />
                         </RequireRole>
                       }
                     />
@@ -784,7 +536,7 @@ function ShellLayout() {
                       path="/aps"
                       element={
                         <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <ApsPage />
+                          <UnifiedApsPage />
                         </RequireRole>
                       }
                     />
@@ -792,7 +544,7 @@ function ShellLayout() {
                       path="/mps"
                       element={
                         <RequireRole path="/aps" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <MpsPage />
+                          <UnifiedMpsPage />
                         </RequireRole>
                       }
                     />
@@ -800,11 +552,11 @@ function ShellLayout() {
                       path="/inventory"
                       element={
                         <RequireRole path="/sop" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <InventoryKittingPage />
+                          <UnifiedInventoryPage />
                         </RequireRole>
                       }
                     />
-                    <Route path="/decisions" element={<DecisionCenterPage />} />
+                    <Route path="/decisions" element={<UnifiedDecisionsPage />} />
                     <Route path="/onboarding" element={<OnboardingWizardPage />} />
                     <Route
                       path="/execution"
@@ -856,16 +608,6 @@ function ShellLayout() {
             </main>
           </div>
 
-          <AiSidebar />
-      <CommandPalette
-        open={cmdkOpen}
-        onClose={() => setCmdkOpen(false)}
-        onOpenAi={(seed) => {
-          if (seed) askAiWith(seed);
-          else setAiOpen(true);
-        }}
-        onSelectEntity={(ent) => setActiveEntity(ent)}
-      />
         </div>
       </div>
 
@@ -987,14 +729,8 @@ function ShellLayout() {
         </form>
       </ModalShell>
 
-      <WeatherCenterDrawer open={weatherOpen} onClose={() => setWeatherOpen(false)} />
       <TraceDrawer />
       <ShortcutHelpModal />
-      <IntelRadarDrawer
-        open={intelOpen}
-        onClose={() => setIntelOpen(false)}
-        onSummary={(s) => setIntelSummary(s)}
-      />
 
       {toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">

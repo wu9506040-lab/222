@@ -1,0 +1,416 @@
+
+> smart-mfg-plan-agent-ui@14.2.0 test
+> node scripts/run-tests.mjs --run
+
+TAP version 13
+# Subtest: safeJsonParse returns parsed value or fallback without throwing
+ok 1 - safeJsonParse returns parsed value or fallback without throwing
+  ---
+  duration_ms: 3.568
+  type: 'test'
+  ...
+# Subtest: validateDateRange catches inverted ranges and accepts valid ranges
+ok 2 - validateDateRange catches inverted ranges and accepts valid ranges
+  ---
+  duration_ms: 2.2245
+  type: 'test'
+  ...
+# Subtest: resolveGranularity switches smoothly across week/month/quarter
+ok 3 - resolveGranularity switches smoothly across week/month/quarter
+  ---
+  duration_ms: 0.2496
+  type: 'test'
+  ...
+# Subtest: formatWeekAxis and formatMonthAxis format natural calendar dates without W-code noise
+ok 4 - formatWeekAxis and formatMonthAxis format natural calendar dates without W-code noise
+  ---
+  duration_ms: 1.4384
+  type: 'test'
+  ...
+# Subtest: is_mo_frozen unlocks planned MOs when freeze_days = 0
+ok 5 - is_mo_frozen unlocks planned MOs when freeze_days = 0
+  ---
+  duration_ms: 1.5138
+  type: 'test'
+  ...
+# Subtest: is_mo_frozen in hybrid mode locks MOs inside freeze window or in execution status
+ok 6 - is_mo_frozen in hybrid mode locks MOs inside freeze window or in execution status
+  ---
+  duration_ms: 1.0331
+  type: 'test'
+  ...
+# Subtest: is_mo_frozen respects supervisor_unfrozen override even inside freeze window
+ok 7 - is_mo_frozen respects supervisor_unfrozen override even inside freeze window
+  ---
+  duration_ms: 0.2488
+  type: 'test'
+  ...
+# Subtest: MO deduplication regex ^(?:del|kit|con|late|short)- collapses duplicate risk alerts
+ok 8 - MO deduplication regex ^(?:del|kit|con|late|short)- collapses duplicate risk alerts
+  ---
+  duration_ms: 1.2636
+  type: 'test'
+  ...
+# Subtest: cumulative picking sheet never oversells available warehouse stock
+ok 9 - cumulative picking sheet never oversells available warehouse stock
+  ---
+  duration_ms: 0.362
+  type: 'test'
+  ...
+# Subtest: short-order duration enforces max(0.25, qty / rate) minimum Gantt bar floor
+ok 10 - short-order duration enforces max(0.25, qty / rate) minimum Gantt bar floor
+  ---
+  duration_ms: 0.1223
+  type: 'test'
+  ...
+# Subtest: factory map resolves DG/FS/SZ and enforces strict factory isolation
+ok 11 - factory map resolves DG/FS/SZ and enforces strict factory isolation
+  ---
+  duration_ms: 0.2168
+  type: 'test'
+  ...
+# Subtest: CIP changeover adds full cleaning window only when allergen/flavor group switches
+ok 12 - CIP changeover adds full cleaning window only when allergen/flavor group switches
+  ---
+  duration_ms: 0.1093
+  type: 'test'
+  ...
+# Subtest: overtime cost reads policy rate instead of hardcoded 240/h
+ok 13 - overtime cost reads policy rate instead of hardcoded 240/h
+  ---
+  duration_ms: 0.323
+  type: 'test'
+  ...
+# Subtest: safeJsonParse protects APS state restoration from corrupted localStorage
+ok 14 - safeJsonParse protects APS state restoration from corrupted localStorage
+  ---
+  duration_ms: 2.8898
+  type: 'test'
+  ...
+# Subtest: computeVisualSegments splits bar across Sunday rest and PM downtime blocks
+ok 15 - computeVisualSegments splits bar across Sunday rest and PM downtime blocks
+  ---
+  duration_ms: 7.7642
+  type: 'test'
+  ...
+# Subtest: estimateElasticChangeover scores same SKU, same category, and cross-allergen
+ok 16 - estimateElasticChangeover scores same SKU, same category, and cross-allergen
+  ---
+  duration_ms: 0.8478
+  type: 'test'
+  ...
+# Subtest: computeLiveRipple pushes colliding jobs right and blocks freeze-zone drops
+ok 17 - computeLiveRipple pushes colliding jobs right and blocks freeze-zone drops
+  ---
+  duration_ms: 1.6246
+  type: 'test'
+  ...
+# Subtest: layoutLaneItems keeps sequential back-to-back jobs on subLane 0 without false drop-to-row-2
+ok 18 - layoutLaneItems keeps sequential back-to-back jobs on subLane 0 without false drop-to-row-2
+  ---
+  duration_ms: 1.4418
+  type: 'test'
+  ...
+# Subtest: cockpit SSOT revenue achievement rate equals forecast / target * 100
+ok 19 - cockpit SSOT revenue achievement rate equals forecast / target * 100
+  ---
+  duration_ms: 1.6662
+  type: 'test'
+  ...
+# Subtest: cockpit horizon window labels cover 6/8/12/24/52 weeks and never produce undefined趋势
+ok 20 - cockpit horizon window labels cover 6/8/12/24/52 weeks and never produce undefined趋势
+  ---
+  duration_ms: 1.2097
+  type: 'test'
+  ...
+# Subtest: cockpit bottleneck sorting orders by (risk_jobs DESC, load_pct DESC) matching APS
+ok 21 - cockpit bottleneck sorting orders by (risk_jobs DESC, load_pct DESC) matching APS
+  ---
+  duration_ms: 1.1367
+  type: 'test'
+  ...
+# Subtest: cockpit financial separation never relabels contribution margin as sales revenue
+ok 22 - cockpit financial separation never relabels contribution margin as sales revenue
+  ---
+  duration_ms: 0.3091
+  type: 'test'
+  ...
+# Subtest: cockpit DOS trend series validator enforces non-negative finite DOS and ordered bands
+ok 23 - cockpit DOS trend series validator enforces non-negative finite DOS and ordered bands
+  ---
+  duration_ms: 0.2543
+  type: 'test'
+  ...
+# Subtest: zeroSafe normalizes negative zero and NaN to positive 0
+ok 24 - zeroSafe normalizes negative zero and NaN to positive 0
+  ---
+  duration_ms: 2.3344
+  type: 'test'
+  ...
+# Subtest: computeDualLayerAxisLayout marks first tick and cross-year boundary accurately
+ok 25 - computeDualLayerAxisLayout marks first tick and cross-year boundary accurately
+  ---
+  duration_ms: 0.6183
+  type: 'test'
+  ...
+# Subtest: shouldAutoHideBars and shouldShowBrush activate at expected point densities
+ok 26 - shouldAutoHideBars and shouldShowBrush activate at expected point densities
+  ---
+  duration_ms: 0.2569
+  type: 'test'
+  ...
+# Subtest: pickVisibleHolidayIndices deduplicates adjacent identical holiday labels
+ok 27 - pickVisibleHolidayIndices deduplicates adjacent identical holiday labels
+  ---
+  duration_ms: 0.5936
+  type: 'test'
+  ...
+# Subtest: terminology helpers strip L-prefixes and humanize algorithm jargon
+ok 28 - terminology helpers strip L-prefixes and humanize algorithm jargon
+  ---
+  duration_ms: 2.2101
+  type: 'test'
+  ...
+# Subtest: promo revenue strictly equals delta_qty * unit_price in 元 (never 箱)
+ok 29 - promo revenue strictly equals delta_qty * unit_price in 元 (never 箱)
+  ---
+  duration_ms: 0.8546
+  type: 'test'
+  ...
+# Subtest: single-SKU consensus edit is strictly isolated from other SKUs and group rows
+ok 30 - single-SKU consensus edit is strictly isolated from other SKUs and group rows
+  ---
+  duration_ms: 0.773
+  type: 'test'
+  ...
+# Subtest: freeze-week guard blocks edits inside freeze horizon unless supervisor overrides
+ok 31 - freeze-week guard blocks edits inside freeze horizon unless supervisor overrides
+  ---
+  duration_ms: 0.2059
+  type: 'test'
+  ...
+# Subtest: ±30% deviation guard triggers confirmation for large swings and passes mild edits
+ok 32 - ±30% deviation guard triggers confirmation for large swings and passes mild edits
+  ---
+  duration_ms: 0.1133
+  type: 'test'
+  ...
+# Subtest: FVA and Bias follow SSOT definitions without 100x scaling distortion
+ok 33 - FVA and Bias follow SSOT definitions without 100x scaling distortion
+  ---
+  duration_ms: 0.1709
+  type: 'test'
+  ...
+# Subtest: formatWeekAxis renders clean MM/DD calendar dates without ISO W-code noise
+ok 34 - formatWeekAxis renders clean MM/DD calendar dates without ISO W-code noise
+  ---
+  duration_ms: 2.421
+  type: 'test'
+  ...
+# Subtest: formatMonthAxis renders natural Chinese month labels
+ok 35 - formatMonthAxis renders natural Chinese month labels
+  ---
+  duration_ms: 0.3403
+  type: 'test'
+  ...
+# Subtest: formatWeekRange and formatWeekTooltipTitle format week, month, quarter, and anchor labels
+ok 36 - formatWeekRange and formatWeekTooltipTitle format week, month, quarter, and anchor labels
+  ---
+  duration_ms: 0.4728
+  type: 'test'
+  ...
+# Subtest: resolveGranularity transitions smoothly across week, month, and quarter horizons
+ok 37 - resolveGranularity transitions smoothly across week, month, and quarter horizons
+  ---
+  duration_ms: 1.438
+  type: 'test'
+  ...
+# Subtest: validateDateRange accepts ordered/empty ranges and returns clear message on inverted dates
+ok 38 - validateDateRange accepts ordered/empty ranges and returns clear message on inverted dates
+  ---
+  duration_ms: 1.4253
+  type: 'test'
+  ...
+# Subtest: 28-day DOS formula equals on_hand / (fc4w / 28) with zero-demand guard
+ok 39 - 28-day DOS formula equals on_hand / (fc4w / 28) with zero-demand guard
+  ---
+  duration_ms: 1.2672
+  type: 'test'
+  ...
+# Subtest: PAB exact conservation identity ending = beg + inflow - demand holds across every week
+ok 40 - PAB exact conservation identity ending = beg + inflow - demand holds across every week
+  ---
+  duration_ms: 1.1211
+  type: 'test'
+  ...
+# Subtest: partial kitting (部分齐套) is excluded from 100% full kitting rate
+ok 41 - partial kitting (部分齐套) is excluded from 100% full kitting rate
+  ---
+  duration_ms: 0.3303
+  type: 'test'
+  ...
+# Subtest: dynamic industry pack UOM formatting supports 箱, 件, and 吨 without hardcoded units
+ok 42 - dynamic industry pack UOM formatting supports 箱, 件, and 吨 without hardcoded units
+  ---
+  duration_ms: 22.9585
+  type: 'test'
+  ...
+# Subtest: natural line sorting orders L1..L12 numerically instead of lexicographic L1, L10, L11, L12, L2
+ok 43 - natural line sorting orders L1..L12 numerically instead of lexicographic L1, L10, L11, L12, L2
+  ---
+  duration_ms: 1.2388
+  type: 'test'
+  ...
+# Subtest: 80-SKU inventory pagination covers all 80 SKUs without truncation
+ok 44 - 80-SKU inventory pagination covers all 80 SKUs without truncation
+  ---
+  duration_ms: 0.2558
+  type: 'test'
+  ...
+# Subtest: net requirement formula clamps surplus inventory to 0
+ok 45 - net requirement formula clamps surplus inventory to 0
+  ---
+  duration_ms: 0.2523
+  type: 'test'
+  ...
+# Subtest: prebuild smoothing shifts peak load earlier while preserving total production volume
+ok 46 - prebuild smoothing shifts peak load earlier while preserving total production volume
+  ---
+  duration_ms: 0.3052
+  type: 'test'
+  ...
+# Subtest: isPartialPeriod detects partial months (<4 weeks) and partial quarters (<11 weeks)
+ok 47 - isPartialPeriod detects partial months (<4 weeks) and partial quarters (<11 weeks)
+  ---
+  duration_ms: 1.8748
+  type: 'test'
+  ...
+# Subtest: formatCalendarTickLabel appends partial week count only when positive
+ok 48 - formatCalendarTickLabel appends partial week count only when positive
+  ---
+  duration_ms: 1.247
+  type: 'test'
+  ...
+# Subtest: TermTip.tsx exports all 13 required supply-chain glossary terms
+ok 49 - TermTip.tsx exports all 13 required supply-chain glossary terms
+  ---
+  duration_ms: 1.6654
+  type: 'test'
+  ...
+# Subtest: every TermTip glossary entry includes zhName and plain-language explanation
+ok 50 - every TermTip glossary entry includes zhName and plain-language explanation
+  ---
+  duration_ms: 0.3191
+  type: 'test'
+  ...
+# Subtest: app.css defines sticky .v3-calc-actions bottom bar for /sop
+ok 51 - app.css defines sticky .v3-calc-actions bottom bar for /sop
+  ---
+  duration_ms: 0.3064
+  type: 'test'
+  ...
+# Subtest: app.css includes narrow-screen cockpit chart min-height >= 320px guard
+ok 52 - app.css includes narrow-screen cockpit chart min-height >= 320px guard
+  ---
+  duration_ms: 0.3649
+  type: 'test'
+  ...
+# Subtest: app.css defines opaque modal backdrop and solid modal card surface
+ok 53 - app.css defines opaque modal backdrop and solid modal card surface
+  ---
+  duration_ms: 0.4812
+  type: 'test'
+  ...
+# Subtest: frontend/src has 0 occurrences of forbidden .replace(/毛利 dirty relabeling
+ok 54 - frontend/src has 0 occurrences of forbidden .replace(/毛利 dirty relabeling
+  ---
+  duration_ms: 63.7749
+  type: 'test'
+  ...
+# Subtest: frontend/src has 0 occurrences of forbidden 预测净毛利 string
+ok 55 - frontend/src has 0 occurrences of forbidden 预测净毛利 string
+  ---
+  duration_ms: 54.0544
+  type: 'test'
+  ...
+# Subtest: frontend/src has 0 occurrences of forbidden 净利润同向变动 string
+ok 56 - frontend/src has 0 occurrences of forbidden 净利润同向变动 string
+  ---
+  duration_ms: 59.6615
+  type: 'test'
+  ...
+# Subtest: frontend/src has 0 occurrences of forbidden 销售金额率 string
+ok 57 - frontend/src has 0 occurrences of forbidden 销售金额率 string
+  ---
+  duration_ms: 73.0719
+  type: 'test'
+  ...
+# Subtest: frontend/src has 0 occurrences of forbidden undefined趋势 string
+ok 58 - frontend/src has 0 occurrences of forbidden undefined趋势 string
+  ---
+  duration_ms: 63.381
+  type: 'test'
+  ...
+# Subtest: U8 + Appendix B: formatDateTimeCST converts naive UTC timestamps to UTC+8 Beijing time
+ok 59 - U8 + Appendix B: formatDateTimeCST converts naive UTC timestamps to UTC+8 Beijing time
+  ---
+  duration_ms: 1.3045
+  type: 'test'
+  ...
+# Subtest: U8: formatCompactMoneyYuan, formatPct, formatQty normalize numbers consistently
+ok 60 - U8: formatCompactMoneyYuan, formatPct, formatQty normalize numbers consistently
+  ---
+  duration_ms: 18.7452
+  type: 'test'
+  ...
+# Subtest: U1-U15: ui-baseline-v5a.css enforces font floors, single-CTA, tabular-nums, and anti-occlusion
+ok 61 - U1-U15: ui-baseline-v5a.css enforces font floors, single-CTA, tabular-nums, and anti-occlusion
+  ---
+  duration_ms: 1.0445
+  type: 'test'
+  ...
+# Subtest: U1: no Gantt or SOP inline fontSize below 10px in patched components
+ok 62 - U1: no Gantt or SOP inline fontSize below 10px in patched components
+  ---
+  duration_ms: 1.6103
+  type: 'test'
+  ...
+# Subtest: Wave 5B U16-U28: ui-interaction-v5b.css is imported and defines responsive touch targets
+ok 63 - Wave 5B U16-U28: ui-interaction-v5b.css is imported and defines responsive touch targets
+  ---
+  duration_ms: 2.2825
+  type: 'test'
+  ...
+# Subtest: Wave 5B U17: CommandPalette indexes config sections & M1-M25 modeling hub and MfgModelingHubPanel has instant search
+ok 64 - Wave 5B U17: CommandPalette indexes config sections & M1-M25 modeling hub and MfgModelingHubPanel has instant search
+  ---
+  duration_ms: 1.5644
+  type: 'test'
+  ...
+# Subtest: Wave 5B U18/U23/U25/U27: App mounts QuickStartRail and ShortcutHelpModal
+ok 65 - Wave 5B U18/U23/U25/U27: App mounts QuickStartRail and ShortcutHelpModal
+  ---
+  duration_ms: 1.2042
+  type: 'test'
+  ...
+# Subtest: Wave 5B U19-U21/U27: DecisionCenterPage wires URL filter sync, pagination, sorting, bulk CSV & UndoStackBadge
+ok 66 - Wave 5B U19-U21/U27: DecisionCenterPage wires URL filter sync, pagination, sorting, bulk CSV & UndoStackBadge
+  ---
+  duration_ms: 2.4447
+  type: 'test'
+  ...
+# Subtest: Wave 5B U22: SearchableSelect provides accessible combobox filtering
+ok 67 - Wave 5B U22: SearchableSelect provides accessible combobox filtering
+  ---
+  duration_ms: 0.5327
+  type: 'test'
+  ...
+1..67
+# tests 67
+# suites 0
+# pass 67
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 611.73

@@ -1,0 +1,71 @@
+UNIFIED_UI_AUDIT PASS assertions=467 screenshots=24 console_errors=0 page_errors=0 http_errors=0 forbidden=0
+{
+  "downloads": [
+    {
+      "suggested": "SCM_v2_标准工单包_基线_SNP-C843DA70DBA846109E60.json",
+      "bytes": 31829,
+      "work_order_count": 28,
+      "profit_amount_nullable": null,
+      "external_write_performed": false,
+      "profit_calculation_performed": false
+    },
+    {
+      "suggested": "SCM_v2_标准工单包_方案C_SNP-69AE22A83EDE407A8188.json",
+      "bytes": 31049,
+      "work_order_count": 27,
+      "profit_amount_nullable": null,
+      "external_write_performed": false,
+      "profit_calculation_performed": false
+    }
+  ],
+  "cost_rates": {
+    "configured_after_save": {
+      "overtime_cost_per_hour": 120,
+      "changeover_cost_per_event": 15,
+      "shortage_penalty_per_unit": 8
+    },
+    "plan_operational_cost_deltas": {
+      "A": 372,
+      "B": 1780,
+      "C": 180
+    }
+  },
+  "network": [
+    {
+      "label": "1440x900",
+      "api_calls": 104,
+      "bad": []
+    },
+    {
+      "label": "1280x800",
+      "api_calls": 52,
+      "bad": []
+    }
+  ],
+  "screenshots": [
+    "01_cockpit_1440x900.png",
+    "02_demand_1440x900.png",
+    "03_sop_1440x900.png",
+    "04_mps_1440x900.png",
+    "05_aps_1440x900.png",
+    "05_aps_load_1440x900.png",
+    "05_aps_stages_1440x900.png",
+    "05_aps_snapshot_1440x900.png",
+    "06_inventory_1440x900.png",
+    "07_decisions_1440x900.png",
+    "07_decisions_brief_1440x900.png",
+    "07_decisions_derating_1440x900.png",
+    "07_decisions_qc_1440x900.png",
+    "08_config_1440x900.png",
+    "08_config_cost_configured_1440x900.png",
+    "07_decisions_cost_configured_1440x900.png",
+    "01_cockpit_1280x800.png",
+    "02_demand_1280x800.png",
+    "03_sop_1280x800.png",
+    "04_mps_1280x800.png",
+    "05_aps_1280x800.png",
+    "06_inventory_1280x800.png",
+    "07_decisions_1280x800.png",
+    "08_config_1280x800.png"
+  ]
+}
