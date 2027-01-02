@@ -19,6 +19,7 @@ import { SlideDrawer } from './components/SlideDrawer';
 import { LoginGate } from './components/common/PageStateBanner';
 import { SparklesIcon } from './components/Icons';
 import { AppProvider, useAppContext, useAsOfDate } from './store/AppContext';
+import { useV2Scope } from './hooks/useV2Scope';
 
 const ApsPage = lazy(() => import('./pages/ApsPage'));
 const CockpitPage = lazy(() => import('./pages/CockpitPage'));
@@ -33,8 +34,6 @@ const ExecutionLoopPage = lazy(() => import('./pages/ExecutionLoopPage'));
 const WorkspaceHubPage = lazy(() => import('./pages/WorkspaceHubPage'));
 const ReviewReportPage = lazy(() => import('./pages/ReviewReportPage'));
 const ExecutiveShareViewPage = lazy(() => import('./pages/ExecutiveShareViewPage'));
-const V2WorkbenchPage = lazy(() => import('./pages/V2WorkbenchPage'));
-const V2ConfigCenterPage = lazy(() => import('./pages/V2ConfigCenterPage'));
 
 interface FreshnessLine {
   key: string; label: string; status: string;
@@ -48,18 +47,11 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { path: '/v2', label: 'V2 轻量计划', permPath: '/' },
-  { path: '/v2/config', label: 'V2 配置中心', permPath: '/config' },
   { path: '/', label: '经营总览', permPath: '/' },
-  { path: '/demand', label: '需求预测', permPath: '/demand' },
-  { path: '/sop', label: '产销平衡', permPath: '/sop' },
-  { path: '/mps', label: '主生产计划 (MPS)', permPath: '/aps' },
-  { path: '/aps', label: '高级排程 (APS)', permPath: '/aps' },
+  { path: '/mps', label: '需求与主计划', permPath: '/aps' },
+  { path: '/aps', label: '高级排程', permPath: '/aps' },
   { path: '/inventory', label: '库存齐套', permPath: '/sop' },
-  { path: '/execution', label: '执行闭环', permPath: '/execution' },
   { path: '/decisions', label: '异常决策中心', permPath: '/' },
-  { path: '/workspace', label: '协同工作台', permPath: '/workspace' },
-  { path: '/review', label: '复盘与汇报', permPath: '/review' },
 ];
 
 
@@ -143,6 +135,12 @@ function ShellLayout() {
   const [freshLoading, setFreshLoading] = useState(false);
   const [recalcBusy, setRecalcBusy] = useState(false);
   const [isBlankTenant, setIsBlankTenant] = useState(false);
+  const { scope: v2Scope, options: v2ScopeOptions, loading: v2ScopeLoading, setScope: setV2Scope } = useV2Scope();
+  const hasV2RealScope = !v2ScopeLoading && Boolean(v2Scope) && v2ScopeOptions.length > 0;
+
+  useEffect(() => {
+    if (hasV2RealScope) setIsBlankTenant(false);
+  }, [hasV2RealScope]);
 
   useEffect(() => {
     apiGet<{ is_blank?: boolean }>('/demo-pack/status')
@@ -188,7 +186,10 @@ function ShellLayout() {
   const [activeJob, setActiveJob] = useState<{ job_id: string; title: string; progress_pct: number; stage_label: string; status: string } | null>(null);
   const allowedRoutes = currentUser.allowed_routes || ['/'];
   const inGovernance = pathname === '/config' || pathname === '/governance';
-  const isV2Route = pathname === '/v2' || pathname.startsWith('/v2/');
+  const showBlankBanner = isBlankTenant && !hasV2RealScope && pathname !== '/onboarding';
+  const selectedV2ScopeIdx = v2Scope
+    ? v2ScopeOptions.findIndex((o) => o.tenant_id === v2Scope.tenantId && o.factory_code === v2Scope.factoryCode)
+    : -1;
 
   const openFreshness = () => {
     setFreshOpen(true);
@@ -348,7 +349,7 @@ function ShellLayout() {
   }, [aiOpen, setAiOpen]);
 
   return (
-    <div className={`app-shell v136-top-shell ${isV2Route ? 'v2-shell-mode' : ''}`}>
+    <div className="app-shell v136-top-shell">
       {netBusy && (
         <div
           aria-label="页面数据加载中"
@@ -487,6 +488,41 @@ function ShellLayout() {
 
               <NotificationCenter />
 
+              {v2ScopeOptions.length > 0 && (
+                <span className="v2u-scope-switcher" data-testid="global-v2-scope-switcher">
+                  <select
+                    className="v2u-scope-select"
+                    aria-label="全局账套与工厂切换"
+                    title="全局账套/工厂范围：同步经营总览、需求与主计划、高级排程、异常决策中心与配置中心"
+                    value={selectedV2ScopeIdx >= 0 ? String(selectedV2ScopeIdx) : ''}
+                    onChange={(e) => {
+                      const idx = Number(e.target.value);
+                      const picked = v2ScopeOptions[idx];
+                      if (picked) setV2Scope({ tenantId: picked.tenant_id, factoryCode: picked.factory_code });
+                    }}
+                    data-testid="global-v2-scope-select"
+                  >
+                    {v2ScopeOptions.map((o, idx) => (
+                      <option key={`${o.tenant_id}-${o.factory_code}-${idx}`} value={String(idx)}>
+                        {o.label ? `${o.label}（${o.tenant_id} · ${o.factory_code}）` : `${o.tenant_id} · ${o.factory_code}`}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              )}
+
+              {allowedRoutes.includes('/config') && (
+                <button
+                  type="button"
+                  className={`v125-hdr-link ${inGovernance ? 'active' : ''}`}
+                  onClick={() => navigate('/config')}
+                  title="管理员配置中心：版本化控制面、业务数据字典、经验规则库"
+                  data-testid="hdr-config-link"
+                >
+                  ⚙ 配置中心
+                </button>
+              )}
+
               <button
                 type="button"
                 className="v125-hdr-link"
@@ -621,8 +657,9 @@ function ShellLayout() {
           </div>
         )}
 
-        {isBlankTenant && pathname !== '/onboarding' && (
+        {showBlankBanner && (
           <div
+            data-testid="blank-tenant-banner"
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
               padding: '10px 18px', background: '#eff6ff', borderBottom: '1px solid #bfdbfe', fontSize: 13, color: '#1e3a8a',
@@ -659,7 +696,7 @@ function ShellLayout() {
           </div>
         )}
 
-        {!isBlankTenant && isAuthenticated && (
+        {!isBlankTenant && !hasV2RealScope && isAuthenticated && (
           <button
             type="button"
             data-demo-watermark="1"
@@ -690,7 +727,7 @@ function ShellLayout() {
 
         <div className="shell-body">
           <div className="main-col">
-            <main id="main-content" className={`page-scroll v136-viewport-main ${inGovernance || sandbox.active || isV2Route ? 'is-scrollable' : 'is-onepage'}`}>
+            <main id="main-content" className={`page-scroll v136-viewport-main ${inGovernance || sandbox.active ? 'is-scrollable' : 'is-onepage'}`}>
               {sessionChecked && !isAuthenticated ? (
                 <LoginGate
                   loginName={loginName}
@@ -725,15 +762,8 @@ function ShellLayout() {
                 <Suspense fallback={<div className="empty-state">页面模块加载中…</div>}>
                   <Routes>
                     <Route path="/" element={<CockpitPage />} />
-                    <Route path="/v2" element={<V2WorkbenchPage />} />
-                    <Route
-                      path="/v2/config"
-                      element={
-                        <RequireRole path="/config" allowedRoutes={allowedRoutes} role={currentUser.role} sessionChecked={sessionChecked} onOpenLogin={() => setLoginOpen(true)}>
-                          <V2ConfigCenterPage />
-                        </RequireRole>
-                      }
-                    />
+                    <Route path="/v2" element={<Navigate to="/" replace />} />
+                    <Route path="/v2/config" element={<Navigate to="/config" replace />} />
                     <Route
                       path="/demand"
                       element={

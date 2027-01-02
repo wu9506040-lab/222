@@ -10,6 +10,9 @@ import { compareLineCode } from '../utils/lineCode';
 import { apiDelete, apiGet, apiPost, apiPut, apiUpload, fmtNum, isAbortError } from '../api/client';
 import { TermTip } from '../components/TermTip';
 import { useAppContext, useUnitConfig, useTerminology } from '../store/AppContext'; import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { V2ControlPlanePanel } from '../components/v2/V2ControlPlanePanel';
+import { V2DictionaryPanel } from '../components/v2/V2DictionaryPanel';
+import { V2RulesPanel } from '../components/v2/V2RulesPanel';
 
 import { ConfigDataAuditAiTabs } from '../components/config/ConfigDataAuditAiTabs';
 import { ConfigModals } from '../components/config/ConfigModals'; import { ConfigProcessRoutingModal } from '../components/config/ConfigProcessRoutingModal'; import { ConfigDirtyBar } from '../components/config/ConfigDirtyBar'; import { PlatformExtensibilityDrawer } from '../components/config/PlatformExtensibilityDrawer'; import { SkuProfileDrawer } from '../components/common/SkuProfileDrawer';
@@ -27,7 +30,7 @@ import {
   type TraceSummary,
 } from '../components/config/configTypes';
 
-const VALID_SECTIONS: TabKey[] = ['overview', 'modeling', 'lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
+const VALID_SECTIONS: TabKey[] = ['overview', 'v2_control', 'v2_dictionary', 'v2_rules', 'modeling', 'lines', 'calendar', 'changeover', 'rules', 'features', 'customer', 'data', 'rollout', 'audit', 'ai'];
 function resolveSection(raw: string | null): TabKey {
   if (!raw) return 'overview';
   if (raw === 'master') return 'lines';
@@ -1068,6 +1071,15 @@ export default function ConfigCenterPage() {
       ],
     },
     {
+      title: '标准计划控制面（v2）',
+      isAdmin: true,
+      items: [
+        { key: 'v2_control', label: '版本化控制面与成本单价' },
+        { key: 'v2_dictionary', label: '业务数据字典' },
+        { key: 'v2_rules', label: '经验规则库' },
+      ],
+    },
+    {
       title: '工厂与主数据',
       items: [
         { key: 'lines', label: '产线与节拍' },
@@ -1097,6 +1109,9 @@ export default function ConfigCenterPage() {
 
   const sectionMeta: Record<TabKey, { title: string; desc: string }> = {
     overview: { title: '配置总览', desc: '按业务域快速浏览与精调全厂计划、库存、排产与治理参数，保存即刻生效。' },
+    v2_control: { title: '版本化控制面与成本单价', desc: '产线、班次、5M1E 约束与计划模式版本化管理：查看历史版本、新建草稿、确认生效或回滚，并维护加班/换型/缺货违约成本单价。' },
+    v2_dictionary: { title: '业务数据字典', desc: '统一维护指标白话解释与可配公式：纯术语只改释义；指标公式先做 30 天历史影响回测，勾选确认后再生效，驱动全站 ? 悬停提示。' },
+    v2_rules: { title: '经验规则库', desc: '默认 SOFT 软约束（带优先级权重）；HARD 仅限人工显式升格特例。支持冲突预检、人工确认生效与一键停用。' },
     lines: { title: '产线与节拍', desc: '维护工厂产线启停、日工时与单品工艺路线标准节拍，保存后即时驱动排产负荷。' },
     calendar: { title: '班次与停机', desc: '管理产线班次、加班规则与计划检修/故障停机窗口。' },
     changeover: { title: '换线与物料', desc: `配置${_t('changeover_short_label', '换线/CIP')}耗时、多级 BOM、SKU 多单位换算及新品冷启动类比。` },
@@ -1216,6 +1231,10 @@ export default function ConfigCenterPage() {
             </div>
           )}
         </header>
+
+        {tab === 'v2_control' && <V2ControlPlanePanel />}
+        {tab === 'v2_dictionary' && <V2DictionaryPanel />}
+        {tab === 'v2_rules' && <V2RulesPanel />}
 
         {/* ==================== 1. 产线与节拍 ==================== */}
         {tab === 'lines' && getSub('lines', 'list') === 'list' && (

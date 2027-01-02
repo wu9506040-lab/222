@@ -1484,6 +1484,7 @@ def _compute_financials(
     ot_rate = _financial_param_number(payload, "overtime_cost_per_hour") or 0.0
     co_cost = _financial_param_number(payload, "changeover_cost_per_event") or 0.0
     shortage_pen = _financial_param_number(payload, "shortage_penalty_per_unit") or 0.0
+    cost_rates_configured = any(rate > 0 for rate in (ot_rate, co_cost, shortage_pen))
     overtime_cost = round(total_overtime * ot_rate, 2)
     changeover_cost = round(total_co_count * co_cost, 2)
     shortage_cost = round(shortage_qty * shortage_pen, 2)
@@ -1512,6 +1513,7 @@ def _compute_financials(
         profit_mode = "COST_PROXY_MISSING_PRICE"
     return {
         "profit_mode": profit_mode,
+        "cost_rates_configured": cost_rates_configured,
         "estimated_net_profit": estimated_net_profit,
         "profit_delta": None,
         "operational_cost_delta": operational_cost,

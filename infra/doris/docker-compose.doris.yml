@@ -4,8 +4,10 @@
 # 启动前宿主机一次性准备（Windows WSL2 / Linux 宿主机必须执行，否则 BE 启动会报内存映射不足）：
 #   Windows (WSL2 PowerShell / CMD):
 #     wsl -d docker-desktop -u root sysctl -w vm.max_map_count=2000000
+#     wsl -d docker-desktop -u root swapoff -a   # Doris 2.1.7 BE 启动脚本检测到 swap 会拒绝启动
 #   Linux:
 #     sudo sysctl -w vm.max_map_count=2000000
+#     sudo swapoff -a
 #
 # 推荐资源：宿主机分配给 Docker 的内存 >= 8 GB（FE 2G + BE 4G + 预留 2G）
 # 启动命令：
@@ -26,11 +28,11 @@
 
 services:
   doris-fe:
-    image: apache/doris:2.1.7-fe
+    image: apache/doris:fe-ubuntu-2.1.7
     container_name: scm-doris-fe
     hostname: doris-fe
     environment:
-      - FE_SERVERS=fe1:doris-fe:9010
+      - FE_SERVERS=fe1:172.28.0.10:9010
       - FE_ID=1
       - TZ=Asia/Shanghai
     ports:
@@ -52,15 +54,15 @@ services:
     restart: unless-stopped
 
   doris-be:
-    image: apache/doris:2.1.7-be
+    image: apache/doris:be-ubuntu-2.1.7
     container_name: scm-doris-be
     hostname: doris-be
     depends_on:
       doris-fe:
         condition: service_healthy
     environment:
-      - FE_SERVERS=fe1:doris-fe:9010
-      - BE_ADDR=doris-be:9050
+      - FE_SERVERS=fe1:172.28.0.10:9010
+      - BE_ADDR=172.28.0.11:9050
       - TZ=Asia/Shanghai
     ports:
       - "8040:8040"   # BE HTTP / Stream Load

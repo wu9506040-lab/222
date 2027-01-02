@@ -63,7 +63,7 @@ export default function AiSidebar() {
       text:
         `### ${BRAND.name} · 智能产销决策助手\n` +
         '- 实时直连经营总览、全网多仓库存与效期、全厂产线智能排产及物料齐套台账，全站数字 100% 同口径。\n' +
-        '- 每条结论均提供**可点击跳转的来源徽章**与**默认折叠的白盒算式依据**，并严守前 3 天冻结区安全红线。\n' +
+        '- 每条结论均提供**可点击跳转的来源徽章**与**默认折叠的算式依据**，并严守前 3 天冻结区安全红线。\n' +
         '- 支持自然语言预测调数与模拟推演（如「将主力产品下周预测上调 20% 并模拟影响」），生成改前/改后确认卡，支持**一键入沙箱推演**或**确认执行生效**。',
     },
   ]);
@@ -624,10 +624,10 @@ export default function AiSidebar() {
                 </div>
               )}
 
-              {/* 默认折叠的「数据来源与计算依据」纯中文白盒算式 */}
+              {/* 默认折叠的「数据来源与计算依据」纯中文算式 */}
               {m.meta?.structured_card?.whitebox_calc && m.meta.structured_card.whitebox_calc.length > 0 && (
                 <details className="ai-whitebox-acc" data-ai-whitebox="1">
-                  <summary>数据来源与计算依据（{m.meta.structured_card.whitebox_calc.length} 项白盒核验）</summary>
+                  <summary>数据来源与计算依据（{m.meta.structured_card.whitebox_calc.length} 项算式核验）</summary>
                   <div className="ai-whitebox-body">
                     {m.meta.structured_card.whitebox_calc.map((wb, idx) => (
                       <div key={idx} className="ai-whitebox-item">

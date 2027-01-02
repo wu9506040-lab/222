@@ -65,6 +65,8 @@ export interface V2PlanKpis {
 
 export interface V2Financials {
   profit_mode: string;
+  /** 控制面是否配置了任一作业成本单价（加班/换型/缺货违约）；false 时禁止把 0 元当成真实成本。 */
+  cost_rates_configured?: boolean;
   estimated_net_profit: number | null;
   profit_delta: number | null;
   operational_cost_delta: number;

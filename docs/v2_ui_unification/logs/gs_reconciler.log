@@ -1,0 +1,58 @@
+[PASS] GS01-01 forecast_daily[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04] == expected=[20.0, 15.0, 40.0, 25.0] actual=[20.0, 15.0, 40.0, 25.0]
+[PASS] GS01-02 usable_available_initial[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04] == expected=[160.0, 80.0, 300.0, 100.0] actual=[160.0, 80.0, 300.0, 100.0]
+[PASS] GS01-03 inventory_conservation_max_error == expected=0.0 actual=0.0
+[PASS] GS01-04 capacity_violation_days == expected=0 actual=0
+[PASS] GS01-05 baseline_overtime_hours == expected=0.0 actual=0.0
+[PASS] GS01-06 otif_rate == expected=1.0 actual=1.0
+[PASS] GS01-07 moq_violations == expected=0 actual=0
+[PASS] GS01-08 baseline_kpi.inventory_dos_days_total == expected=2.3 actual=2.3
+[PASS] GS01-09 baseline_kpi.changeover_count == expected=12 actual=12
+[PASS] GS01-10 baseline_kpi.changeover_minutes == expected=530 actual=530
+[PASS] GS01-11 baseline_kpi.ending_fg_inventory == expected=450.0 actual=450.0
+[PASS] GS01-12 baseline_kpi.profit_amount_nullable == expected=None actual=None
+[PASS] GS02-01 planning_mode[FG-MTS-02] == expected='MTO' actual='MTO'
+[PASS] GS02-02 forecast_weight[FG-MTS-02] == expected=0 actual=0
+[PASS] GS02-03 forecast_driven_work_orders[FG-MTS-02] == expected=0 actual=0
+[PASS] GS02-04 gross_requirement_total[FG-MTS-02] == expected=200.0 actual=200.0
+[PASS] GS02-05 effective_safety_stock[FG-MTS-02] == expected=0.0 actual=0.0
+[PASS] GS02-06 planned_production_total[FG-MTS-02] == expected=120.0 actual=120.0
+[PASS] GS02-07 mto_output_bound_to_real_order_pct[FG-MTS-02] == expected=1.0 actual=1.0
+[PASS] GS02-08 bound_order_lines[FG-MTS-02] == expected=['SO-2606:45', 'SO-2610:155'] actual=['SO-2606:45', 'SO-2610:155']
+[PASS] GS03-01 plans_hard_constraints == expected=['A:OK', 'B:OK', 'C:OK'] actual=['A:OK', 'B:OK', 'C:OK']
+[PASS] GS03-02 plan_A.otif_rate >= expected=0.8746 actual=1.0
+[PASS] GS03-03 plan_B.changeover_count <= expected=12 actual=12
+[PASS] GS03-04 plan_B.overtime_hours == expected=0.0 actual=0.0
+[PASS] GS03-05 plan_A.SO-2611_on_time_qty == expected=120.0 actual=120.0
+[PASS] GS03-06 plans_kpi_not_all_equal == expected=True actual=True
+[PASS] GS03-07 plans_brief_four_parts_present == expected=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why'] actual=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why']
+[PASS] GS04-01 outage_window_output_and_load == expected=0.0 actual=0.0
+[PASS] GS04-02 plans_hard_constraints == expected=['A:OK', 'B:OK', 'C:OK'] actual=['A:OK', 'B:OK', 'C:OK']
+[PASS] GS04-03 plan_B.deferred_orders contains expected='SO-2610:155' actual=['SO-2610:155']
+[PASS] GS04-04 plan_B.cust_a_deferred_count >= expected=1 actual=1
+[PASS] GS04-05 plan_B.overtime_hours == expected=0.0 actual=0.0
+[PASS] GS04-06 plans_kpi_not_all_equal == expected=True actual=True
+[PASS] GS04-07 plans_brief_four_parts_present == expected=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why'] actual=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why']
+[PASS] GS05-01 rejected_batch[B-RM01-2606].qc_status == expected='REJECTED' actual='REJECTED'
+[PASS] GS05-02 rejected_batch[B-RM01-2606].allocated_qty == expected=0.0 actual=0.0
+[PASS] GS05-03 inventory_effect.RM-01 == expected={'usable_available_qty': 2000.0, 'qc_blocked_qty': 600.0, 'total_on_hand_qty': 2600.0} actual={'usable_available_qty': 2000.0, 'qc_blocked_qty': 600.0, 'total_on_hand_qty': 2600.0}
+[PASS] GS05-04 pre_replan_blocked.count >= expected=1 actual=2
+[PASS] GS05-05 pre_replan_blocked.shortage_kg == expected=171.52 actual=171.52
+[PASS] GS05-06 plans.rejected_batch_allocs == expected=[0, 0, 0] actual=[0, 0, 0]
+[PASS] GS05-07 plans_hard_constraints == expected=['A:OK', 'B:OK', 'C:OK'] actual=['A:OK', 'B:OK', 'C:OK']
+[PASS] GS05-08 plans_kpi_not_all_equal == expected=True actual=True
+[PASS] GS05-09 plans_brief_four_parts_present == expected=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why'] actual=['A:changed,before_after,impact,why', 'B:changed,before_after,impact,why', 'C:changed,before_after,impact,why']
+[PASS] GS06-01 pre_rerun_deferred_cust_a_orders contains expected='SO-2610' actual=['SO-2610']
+[PASS] GS06-02 post_rerun_cust_a_on_time_pct[SO-2602|SO-2605|SO-2610] == expected=[1.0, 1.0, 1.0] actual=[1.0, 1.0, 1.0]
+[PASS] GS06-03 post_rerun_brief_why_contains contains expected='EXP-GS06-R01' actual='控成本换型优先：减少换型次数与加班，用单张非关键订单顺延换取产线可执行；命中经验规则：EXP-GS06-R01'
+[PASS] GS06-04 EXP-GS06-R01.hit_count == expected={'before': 0, 'after': 1} actual={'before': 0, 'after': 1}
+[PASS] GS06-05 default_rule_strength == expected='SOFT' actual='SOFT'
+[PASS] GS06-06 EXP-GS06-R01.manual_escalation_note contains expected='人工显式升格 HARD 特例' actual='人工显式升格 HARD 特例；默认规则强度为 SOFT'
+[PASS] GS07-01 otif_rate.v1.value == expected=0.9 actual=0.9
+[PASS] GS07-02 otif_rate.v2.value == expected=0.875 actual=0.875
+[PASS] GS07-03 otif_rate.v2.delta == expected=-0.025 actual=-0.025
+[PASS] GS07-04 otif_rate.v2.by_item[FG-MTS-01|FG-MTS-02|FG-MTS-03|FG-MTS-04] == expected=[0.9, 0.8, 1.0, 0.8] actual=[0.9, 0.8, 1.0, 0.8]
+[PASS] GS07-05 history_snapshot[2027-01-03].otif_rate == expected=0.9 actual=0.9
+[PASS] GS07-06 effective_otif_rate_version == expected=1 actual=1
+[PASS] GS07-07 otif_rate.v2.status == expected='DRAFT' actual='DRAFT'
+[PASS] GS07-08 profit_amount_nullable == expected=None actual=None
+GS_RECONCILIATION: PASS scenarios=7 checks=57 passed=57 failed=0

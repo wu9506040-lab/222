@@ -14,6 +14,7 @@ import { DecisionTasksTable } from '../components/DecisionTasksTable';
 import { UndoStackBadge, type UndoStackItem } from '../components/common/QuickStartAndShortcuts';
 import { downloadCsv } from '../utils/csv';
 import { buildDecisionRows, countDecisionCategories, type DecisionRow } from '../utils/decisionRows';
+import { V2ExceptionCenter } from '../components/v2/V2ExceptionCenter';
 
 interface IntelItem {
   id?: string | number;
@@ -389,6 +390,8 @@ export default function DecisionCenterPage() {
           </button>
         </div>
       </div>
+
+      <V2ExceptionCenter />
 
       <div className="decision-summary-bar" data-testid="decision-autonomy-summary-bar">
         <span style={{ fontSize: 12.5, color: '#334155' }}><b>基准日（{asOfDate}）自动方案分支</b>：待处置 <b>{rows.length}</b> 条 · 点击右侧展开绿/黄/红自治看板</span>

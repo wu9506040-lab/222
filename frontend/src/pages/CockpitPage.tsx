@@ -38,6 +38,7 @@ import { TermTip } from '../components/TermTip';
 import { useAppContext, useAsOfDate, useFactoryLabel, useTerminology, useUnitConfig } from '../store/AppContext';
 import ChartToolbarActions from '../components/ChartToolbarActions';
 import { formatWeekTooltipTitle } from '../utils/weekFormat';
+import { V2KpiStrip } from '../components/v2/V2KpiStrip';
 
 import {
   type AlertItem,
@@ -1089,6 +1090,8 @@ export default function CockpitPage() {
         </div>
         <span className="v3-updated tnum" data-cockpit-updated-at="1">实绩截至 · {data.filter_meta.updated_at || '—'}</span>
       </section>
+
+      <V2KpiStrip />
 
       <CockpitKpiChain
         activeKpiCards={activeKpiCards}

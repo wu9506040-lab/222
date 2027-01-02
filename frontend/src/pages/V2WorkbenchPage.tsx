@@ -606,6 +606,7 @@ function PlanCard({
   const netProfit = fin?.estimated_net_profit ?? plan.estimated_net_profit;
   const profitDelta = fin?.profit_delta ?? plan.profit_delta;
   const opCost = fin?.operational_cost_delta ?? plan.operational_cost_delta ?? 0;
+  const costConfigured = fin?.cost_rates_configured === true;
   const appliedCount = (plan.applied_rules || []).length;
   return (
     <button
@@ -648,7 +649,13 @@ function PlanCard({
           <strong>{fmtInt(k.ending_fg_inventory)} {unitLabel}</strong>
         </div>
         <div className="v2-kpi-finance" data-testid={`v2-plan-finance-${plan.label}`}>
-          {profitMode === 'NET_PROFIT' && netProfit != null ? (
+          {!costConfigured ? (
+            <>
+              <span className="v2-kpi-label">未配置成本单价（去配置中心维护）</span>
+              <strong>加班 {fmtNum(k.overtime_hours, 2)}h · 缺口 {fmtInt(k.shortage_qty)} {unitLabel}</strong>
+              <em className="v2-kpi-delta">换型 {fmtInt(k.changeover_count)} 次 / {fmtInt(k.changeover_minutes)} 分</em>
+            </>
+          ) : profitMode === 'NET_PROFIT' && netProfit != null ? (
             <>
               <span className="v2-kpi-label">预计净边际利润</span>
               <strong>{fmtNum(netProfit, 2)} 元</strong>
@@ -658,7 +665,7 @@ function PlanCard({
             </>
           ) : (
             <>
-              <span className="v2-kpi-label">运营成本影响（缺毛利单价）</span>
+              <span className="v2-kpi-label">运营成本影响</span>
               <strong>{fmtNum(opCost, 2)} 元</strong>
               <em className="v2-kpi-delta">加班 + 换型 + 缺货违约成本</em>
             </>

@@ -8,6 +8,7 @@ import { TermTip } from '../components/TermTip';
 import TraceNumber from '../components/TraceNumber';
 import { useAppContext, useUnitConfig } from '../store/AppContext';
 import { downloadCsv } from '../utils/csv';
+import { V2PlanWorkflowPanel } from '../components/v2/V2PlanWorkflowPanel';
 
 interface MpsLineLoad {
   line_code: string;
@@ -377,8 +378,10 @@ export default function MpsPage() {
   const selectableCount = filteredPreview.filter((x) => Number(x.suggested_qty || 0) > 0).length;
   const allShownSelected = selectableCount > 0 && filteredPreview.filter((x) => Number(x.suggested_qty || 0) > 0).every((x) => selectedSkus.has(x.sku_id));
 
+  const hasLegacyMpsData = Boolean(plan && (Number(plan.total_jobs || 0) > 0 || lines.length > 0 || filteredItems.length > 0));
+
   return (
-    <div className="v136-page" data-page-id="mps">
+    <div className={`v136-page${hasLegacyMpsData ? '' : ' v2u-legacy-empty'}`} data-page-id="mps">
       <div className="v136-toolbar">
         <div className="v136-toolbar-left">
           <span className="v136-page-badge">MPS 主生产计划 · 14天滚动窗口</span>
@@ -412,6 +415,7 @@ export default function MpsPage() {
         </div>
       </div>
 
+      <V2PlanWorkflowPanel compact showKpiCards />
       <ScheduleReadinessBanner factory={factory} />
       {isPeak && (
         <div className="banner banner-warn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
